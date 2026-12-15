@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub mod collector;
 #[cfg(feature = "native-ledger")]
 pub mod durable;
+pub mod request;
 #[cfg(feature = "native-ledger")]
 pub mod worker;
 
