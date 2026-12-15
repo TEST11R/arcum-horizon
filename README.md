@@ -10,3 +10,5 @@ Start with [AGENTS.md](AGENTS.md), [START-HERE.md](START-HERE.md), and [current 
 
 - [Application service federation](docs/APPLICATION-SERVICE-FEDERATION.md): application-owned MCP/HTTP services, dynamic discovery, master/zonal responsibilities and destination authority.
 - [Public gateway](docs/PUBLIC-GATEWAY.md): application domains, optional Cloudflare ingress, regional HTTP routing and separate private MCP/ANP/egress boundaries.
+
+- [Mandatory source reference and Rust migration guide](docs/REFERENCE-GUIDE.md): SSDB-GRID, original Arcum, required Horizon v3.7 archive, Sentinel, Auth and native upstreams; no legacy runtime dependencies.

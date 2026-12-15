@@ -5,14 +5,14 @@
     {
       "id": "H01",
       "title": "Source recovery and compatibility",
-      "acceptance": "Recover full v3.7 archive; record hashes, provenance, licenses, real runtime inventory; verify exact upstream workspaces and distinct dependency pins; no blind override.",
+      "acceptance": "Recover full v3.7 archive; record hashes, provenance, licenses, real runtime inventory; verify exact upstream workspaces and distinct dependency pins; no blind override. Follow docs/REFERENCE-GUIDE.md; recover exact owner archive and record SHA-256, safe inventory, behavior-to-Rust mapping and provenance. No H01 closure while archive missing.",
       "qualified": false,
       "status": "open"
     },
     {
       "id": "H02",
       "title": "Rust catalogue and zone foundation",
-      "acceptance": "Native registry with persistent tenant/zone/worker identities and revision fences; preserve original Arcum operational types and disabled research entries; one Mini per zone; real SSDB tests including restart and cross-scope denial. Persist versioned tenant/application/zone service and distinct public route records; prevent duplicate/spoofed announcements.",
+      "acceptance": "Native registry with persistent tenant/zone/worker identities and revision fences; preserve original Arcum operational types and disabled research entries; one Mini per zone; real SSDB tests including restart and cross-scope denial. Persist versioned tenant/application/zone service and distinct public route records; prevent duplicate/spoofed announcements. Port legacy operational behaviors to Rust; no legacy runtime sidecar or alternative authoritative store.",
       "qualified": false,
       "status": "open"
     },
@@ -75,7 +75,7 @@
     {
       "id": "H11",
       "title": "Packaging and qualification",
-      "acceptance": "Signed central and zonal packages, separate process/key/storage isolation, rollback, recovery, Ubuntu lab and multi-zone acceptance; owner-approved deployment only. Qualify domain/TLS/ingress provider configuration, rollback, load and failure tests before authorized publication.",
+      "acceptance": "Signed central and zonal packages, separate process/key/storage isolation, rollback, recovery, Ubuntu lab and multi-zone acceptance; owner-approved deployment only. Qualify domain/TLS/ingress provider configuration, rollback, load and failure tests before authorized publication. Verify shipped first-party executable runtime is Rust, no legacy backend or hidden persistence fallback; document reviewed native dependencies and external boundaries.",
       "qualified": false,
       "status": "open"
     }

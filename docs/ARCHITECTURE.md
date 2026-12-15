@@ -59,3 +59,7 @@ Cloudflare DNS/WAF/Tunnel is an optional public HTTPS ingress adapter, not an AN
 ## Application federation and public access
 
 See [Application service federation](APPLICATION-SERVICE-FEDERATION.md) for dynamic application-owned MCP/HTTP/custom namespaces, versioned service registration, master versus zonal responsibilities and exact destination authorization. See [Public Gateway](PUBLIC-GATEWAY.md) for application domains, optional Cloudflare ingress, HTTP routing, multi-zone placement, explicit exposure and separate egress. These are required integration targets, not implemented services.
+
+## Mandatory implementation sources
+
+Follow [Reference guide](REFERENCE-GUIDE.md). All new Horizon-owned executable components are Rust; legacy Arcum and historical v3.7 behavior must be preserved through source mapping and tests, not by running a legacy backend. SSDB-GRID is the sole authoritative store. External applications and provider services are separate boundaries.

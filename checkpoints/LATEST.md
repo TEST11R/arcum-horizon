@@ -22,8 +22,14 @@ The exact committed script blob `cb50ae0872e5296380bcaad7c0b192bc093c6919` was r
 
 Recorded application-owned MCP/HTTP service federation and public domain ingress architecture in docs/APPLICATION-SERVICE-FEDERATION.md and docs/PUBLIC-GATEWAY.md. Extended H02/H03/H05/H06/H08/H09/H10/H11 acceptance requirements. Builders must read both contracts before implementing registration, routing or gateways. Documentation-only change; no runtime code, test, DNS, credential, tunnel, listener or deployment change. 0/11 gates remain closed.
 
+## Mandatory source and Rust migration addendum — 2026-12-15
+
+Added docs/REFERENCE-GUIDE.md and linked it from builder rules, startup, architecture and README. Verified selected pinned Arcum, Sentinel, SSDB, AMF and Terminal source paths and current native manifests; recorded separate dependency pins and Rust-only first-party runtime requirement. Exact owner v3.7 ZIP not accessible in current attachment mount or file search; no extraction/import or source parity claimed. Research PDF not inspected directly. Documentation-only; no runtime source changes, build or new test qualification. H01 remains blocked by source recovery; 0/11 closed.
+
 ## Next builder prompt
 
 Synchronize arcum-horizon main and read AGENTS.md, START-HERE.md and this checkpoint. Run read-only preflight on separate pinned local checkouts, capture real results, recover full historical v3.7 source and compare its actual operational catalogues and decision pipeline against the reference repo. In bulk mode complete H01 source/compatibility inventory, then implement H02 Rust catalogue/zone contracts and native persistence with actual positive/negative tests. Reuse Auth/Sentinel/Mini/ANP/AMF; keep their existing pins until compatibility evidence supports changes. Keep all external gateways, ZERO and ANP execution gated. Continue existing Mini Horizon and Terminal V4 work independently; no unnecessary features, no GitHub Actions, no host installation, no unsupported PASS claims. Record source revisions, commands, failure evidence and next continuation.
 
 Preserve dynamic application namespaces (Terminal V4 and SellxBuy are examples only), global/zonal MCP federation and explicit public HTTP domain routing. Use the new integration contracts and H05/H06/H10 acceptance requirements; keep Cloudflare optional, private tools inaccessible from public ingress, egress separately gated and application authority intact.
+
+Read the mandatory REFERENCE-GUIDE.md first. Recover exact owner ZIP, map actual legacy behavior to Rust, reuse native Sentinel/Auth/SSDB/AMF/ANP, verify dependency compatibility and never deploy a legacy backend or alternate authoritative store.
