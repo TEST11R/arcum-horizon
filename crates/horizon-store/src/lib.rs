@@ -9,6 +9,7 @@ use libssdb::client::{
 };
 use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 pub mod nonce;
+pub mod zone;
 
 pub const TABLE: &str = "horizon-services";
 pub const SCHEMA: [&str; 6] = ["!text", "integer", "integer", "bytes", "integer", "boolean"];
@@ -66,19 +67,11 @@ pub struct Store {
 
 impl Store {
     pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
-        let session = Session::open(endpoint).map_err(read_error)?;
-        if session.profile() != Profile::Private {
-            return Err(Error::Scope);
-        }
-        if !session.endpoint().tables.iter().any(|table| {
-            table.name == TABLE && table.columns as usize == SCHEMA.len() && table.revision > 0
-        }) {
-            return Err(Error::Schema);
-        }
+        let session = open_private_table(endpoint, TABLE, SCHEMA.len())?;
         Ok(Self {
             origin: Arc::new(()),
             tenant,
-            session: session.bind(TABLE).map_err(read_error)?,
+            session,
         })
     }
 
@@ -171,6 +164,23 @@ impl Store {
             },
         ))
     }
+}
+
+fn open_private_table(
+    endpoint: impl AsRef<Path>,
+    table_name: &str,
+    columns: usize,
+) -> Result<Session, Error> {
+    let session = Session::open(endpoint).map_err(read_error)?;
+    if session.profile() != Profile::Private {
+        return Err(Error::Scope);
+    }
+    if !session.endpoint().tables.iter().any(|table| {
+        table.name == table_name && usize::from(table.columns) == columns && table.revision > 0
+    }) {
+        return Err(Error::Schema);
+    }
+    session.bind(table_name).map_err(read_error)
 }
 
 fn ensure_origin(expected: &Arc<()>, found: &Arc<()>) -> Result<(), Error> {

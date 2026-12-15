@@ -1,6 +1,6 @@
 //! Insert-only native receipt storage for regional preflight. This module
 //! does not authenticate callers or atomically recheck authoritative policy.
-use super::{mutation, read_error, Error, Outcome, Profile, Scalar, ScalarRef, Session};
+use super::{mutation, open_private_table, read_error, Error, Outcome, Scalar, ScalarRef, Session};
 use horizon_core::{
     advisory::{IntentBinding, WorkerClass},
     catalogue::{Name, ZoneKey},
@@ -43,19 +43,8 @@ impl Journal {
     /// The operator must bind this endpoint to a private Central enrollment
     /// provisioned for this tenant. Do not take either field from a request.
     pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
-        let session = Session::open(endpoint).map_err(read_error)?;
-        if session.profile() != Profile::Private {
-            return Err(Error::Scope);
-        }
-        if !session.endpoint().tables.iter().any(|table| {
-            table.name == TABLE && usize::from(table.columns) == SCHEMA.len() && table.revision > 0
-        }) {
-            return Err(Error::Schema);
-        }
-        Ok(Self {
-            tenant,
-            session: session.bind(TABLE).map_err(read_error)?,
-        })
+        let session = open_private_table(endpoint, TABLE, SCHEMA.len())?;
+        Ok(Self { tenant, session })
     }
 
     /// Low-level insert only. A trusted allocator supplies the row and request

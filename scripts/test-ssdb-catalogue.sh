@@ -37,7 +37,7 @@ umask 077
 mkdir "$dir/src"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
-cp "$root/crates/horizon-store/src/nonce.rs" "$dir/src/nonce.rs"
+cp "$root/crates/horizon-store/src/nonce.rs" "$root/crates/horizon-store/src/zone.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-catalogue-proof"
@@ -65,6 +65,8 @@ probe="$target/debug/hz-catalogue-proof"
 "$SSDB_BIN" init "$db"
 owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+zones=$("$SSDB_BIN" enroll "$db" zones private wake_maximum=20)
+"$SSDB_BIN" table "$db" zones create horizon-zones "!text" "!text" "!text" integer boolean
 nonce_owner=$("$SSDB_BIN" enroll "$db" noncea private wake_maximum=20)
 nonce_other=$("$SSDB_BIN" enroll "$db" nonceb private wake_maximum=20)
 for caller in noncea nonceb; do
@@ -90,6 +92,7 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 "$probe" check-enrollment "$other"
 "$probe" nonce-enrollment "$nonce_owner"
 "$probe" nonce-enrollment "$nonce_other"
+"$probe" zone-enrollment "$zones"
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
 if [ "$mode" = --schema-only ]; then
     echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
@@ -100,7 +103,8 @@ start() {
     pid=$!
     i=0
     until [ -S "$db/apps/tenanta/nsoe.sock" ] && [ -S "$db/apps/tenantb/nsoe.sock" ] &&
-          [ -S "$db/apps/noncea/nsoe.sock" ] && [ -S "$db/apps/nonceb/nsoe.sock" ]; do
+          [ -S "$db/apps/noncea/nsoe.sock" ] && [ -S "$db/apps/nonceb/nsoe.sock" ] &&
+          [ -S "$db/apps/zones/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -117,11 +121,13 @@ stop() {
 start
 "$probe" create-update "$owner"
 "$probe" nonce-insert "$nonce_owner"
+"$probe" zone-register "$zones"
 "$probe" cross-rack "$other"
 stop
 start
 "$probe" restart-read-withdraw "$owner"
 "$probe" nonce-restart "$nonce_owner"
+"$probe" zone-retire "$zones"
 "$probe" nonce-other-rack "$nonce_other"
 "$probe" cross-rack "$other"
 stop

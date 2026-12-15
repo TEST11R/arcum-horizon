@@ -25,6 +25,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("zone-") {
+        return zone_run(&action, &endpoint, key.app.zone);
+    }
     if action.starts_with("nonce-") {
         return nonce_run(&action, &endpoint, key);
     }
@@ -198,6 +201,83 @@ fn nonce_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), Er
                 Outcome::Missing
             );
             println!("nonce-cross-rack-key-and-row-not-visible");
+        }
+        _ => return Err(Error::InvalidManifest),
+    }
+    Ok(())
+}
+
+fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
+    use horizon_core::catalogue::Zone;
+    use horizon_store::zone::Registry;
+    let n = |s| Name::parse(s).unwrap();
+    let store = Registry::open(key.tenant.clone(), endpoint)?;
+    let foreign = Registry::open(n("tenant-b"), endpoint)?;
+    let mut zone = Zone {
+        key,
+        zero_id: n("zero-a"),
+        mini_id: n("mini-a"),
+    };
+    let row = NonZeroU64::new(101).unwrap();
+    match action {
+        "zone-enrollment" => println!("zone-native-private-table-shape"),
+        "zone-register" => {
+            store.register([61; 16], row, &zone)?;
+            let mut alias = zone.clone();
+            alias.key.tenant = n("tenant-b");
+            alias.key.zone = n("EU2");
+            alias.mini_id = n("mini-b");
+            assert_eq!(
+                foreign.register([62; 16], row.saturating_add(1), &alias),
+                Err(Error::Rejected)
+            );
+            alias.zero_id = n("zero-b");
+            alias.mini_id = zone.mini_id.clone();
+            assert_eq!(
+                foreign.register([63; 16], row.saturating_add(1), &alias),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                foreign.read([64; 16], [65; 16], &zone.key),
+                Err(Error::Scope)
+            );
+            assert_eq!(foreign.read([66; 16], [67; 16], &alias.key)?, None);
+            let mut duplicate = zone.clone();
+            duplicate.zero_id = n("zero-unused");
+            duplicate.mini_id = n("mini-unused");
+            assert_eq!(
+                store.register([68; 16], row.saturating_add(1), &duplicate),
+                Err(Error::Rejected)
+            );
+            println!("zone-global-zero-mini-and-exact-zone-conflicts");
+        }
+        "zone-retire" => {
+            let existing = store
+                .read([69; 16], [70; 16], &zone.key)?
+                .ok_or(Error::UnexpectedReply)?;
+            assert_eq!(existing.active_zone(), Some(&zone));
+            assert_eq!(existing.revision(), 1);
+            let other_handle = Registry::open(zone.key.tenant.clone(), endpoint)?;
+            assert_eq!(other_handle.retire([71; 16], &existing), Err(Error::Scope));
+            store.retire([72; 16], &existing)?;
+            assert_eq!(store.retire([73; 16], &existing), Err(Error::Rejected));
+            let retired = store
+                .read([74; 16], [75; 16], &zone.key)?
+                .ok_or(Error::UnexpectedReply)?;
+            assert_eq!(retired.active_zone(), None);
+            assert_eq!(retired.revision(), 2);
+            assert_eq!(store.retire([76; 16], &retired), Err(Error::Withdrawn));
+            assert_eq!(
+                store.register([77; 16], row.saturating_add(1), &zone),
+                Err(Error::Rejected)
+            );
+            zone.key.zone = n("EU3");
+            zone.mini_id = n("mini-unused");
+            assert_eq!(
+                store.register([78; 16], row.saturating_add(1), &zone),
+                Err(Error::Rejected)
+            );
+            println!("zone-restart-read-retire-stale-and-reassignment-denied");
         }
         _ => return Err(Error::InvalidManifest),
     }

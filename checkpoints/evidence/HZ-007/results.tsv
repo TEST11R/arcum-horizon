@@ -1,0 +1,10 @@
+check	status	exit	evidence
+central_parent	PASS	0	Verified branch parent fb5b7870af8436e0e45f863b808651e93e23d99f and exact staged source tree
+core_build_and_test	PASS	0	sh scripts/build-local.sh; 18 tests
+format_and_clippy	PASS	0	Rust formatting, shell syntax and strict core/store Clippy
+storage_fixture	PASS	0	SSDB_SOURCE=<pinned client> sh scripts/test-ssdb-catalogue.sh --compile-only; 12 Rust store tests (3 new); fixture compiled
+engine_build	PASS	0	190 source blob hashes verified; cargo build --locked --offline -p ssdb-reception --bin ssdb; SHA-256 a8dddd8f7755f69e3ea6a758e830073bc68fd93eb1edec6e3ad98e67975e8bff
+native_schema	PASS	0	SSDB_BIN=<built engine> SSDB_SOURCE=<pinned workspace> sh scripts/test-ssdb-catalogue.sh --schema-only; 5 private enrollments, actual zones nonces catalogue setup and invalid or duplicate catalogue label denial
+canonical_unique_index	PASS	0	cargo test --locked --offline -p ssdb-storage --test bulk_index durable_unique_lookup_checks_every_row_and_rejects_staged_changes -- --exact; 1 pass (upstream engine only)
+native_runtime_and_restart	NOT_RUN	-	Fresh sandbox AF_UNIX EPERM recorded in HZ-006; live register, conflict, retire, restart, nonce replay and cross-RACK tests not qualified
+deployment	NOT_RUN	-	No live changes; no formal gates closed
