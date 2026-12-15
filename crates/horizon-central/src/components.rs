@@ -234,8 +234,9 @@ impl NativeLabPaths {
         })
     }
 
-    pub fn enrollment(&self) -> &Path {
-        &self.enrollment
+    pub fn checked_enrollment(&self) -> io::Result<&Path> {
+        private(&self.enrollment, false)?;
+        Ok(&self.enrollment)
     }
 
     /// Compare the real parsed client socket, not a second read of the
@@ -871,6 +872,60 @@ mod tests {
         fs::remove_file(&primary).unwrap();
         write(&primary, b"not a socket");
         assert!(auth.command(instance).is_err());
+    }
+
+    #[test]
+    fn native_lab_rejects_foreign_enrollments_and_state_overlap() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn dir(path: &Path) {
+            fs::create_dir(path).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "hz-labscope-{}",
+            u128::from_ne_bytes(fresh_ids().unwrap()[0]),
+        ));
+        dir(&root);
+        let _fixture = Fixture(root.clone());
+        let database = root.join("db");
+        let collector = root.join("collector");
+        let nested = database.join("collector");
+        let enrollment = database.join("apps/sentinel/connection");
+        let other = database.join("apps/second/connection");
+        for path in [
+            &database,
+            &collector,
+            &nested,
+            &database.join("apps"),
+            enrollment.parent().unwrap(),
+            other.parent().unwrap(),
+        ] {
+            dir(path);
+        }
+        for path in [&enrollment, &other] {
+            fs::write(path, b"unused path fixture").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let scope = NativeLabPaths::open(&database, &enrollment, &collector).unwrap();
+        assert!(scope
+            .check_opened_socket(&enrollment.with_file_name("nsoe.sock"))
+            .is_ok());
+        assert!(scope
+            .check_opened_socket(&other.with_file_name("nsoe.sock"))
+            .is_err());
+        assert!(NativeLabPaths::open(&database, &enrollment, &nested).is_err());
+        assert!(NativeLabPaths::open(&database, &enrollment, &root).is_err());
+        assert!(NativeLabPaths::open(&collector, &enrollment, &database).is_err());
+        fs::remove_dir(&collector).unwrap();
+        symlink(&nested, &collector).unwrap();
+        assert!(scope.checked_collector_state().is_err());
     }
 
     #[test]

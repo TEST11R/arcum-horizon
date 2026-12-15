@@ -414,6 +414,72 @@ fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reopened_ledger_binding_detects_same_socket_enrollment_change() {
+        use libssdb::client::{Profile, TableBinding};
+        use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::SystemTime};
+
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp =
+            std::env::temp_dir().join(format!("hz-ledger-binding-{}-{nonce}", std::process::id()));
+        fs::create_dir(&temp).unwrap();
+        let _scratch = Scratch(temp.clone());
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o700)).unwrap();
+        let seed = temp.join("fixture-seed");
+        fs::write(&seed, [1u8; 32]).unwrap();
+        fs::set_permissions(&seed, fs::Permissions::from_mode(0o600)).unwrap();
+        let descriptor = temp.join("connection");
+        let mut endpoint = Endpoint {
+            socket: temp.join("fixture.sock"),
+            uid: 1000,
+            gid: 1000,
+            key: seed,
+            reception: [2; 16],
+            principal: [3; 16],
+            read_delegation: [4; 16],
+            write_delegation: [5; 16],
+            building: [6; 16],
+            floor: [7; 16],
+            flat: [8; 16],
+            epoch: 1,
+            policy_epoch: 1,
+            table: 1,
+            request_bytes: 4096,
+            output_bytes: 4096,
+            records: 16,
+            profile: Profile::Private,
+            tables: vec![TableBinding {
+                name: TABLE.into(),
+                id: 1,
+                read: [4; 16],
+                write: [5; 16],
+                columns: SCHEMA.len() as u8,
+                revision: 1,
+            }],
+        };
+        endpoint.write(&descriptor).unwrap();
+        let open = || {
+            Ledger::open(name("owner"), [1; 16], &descriptor)
+                .unwrap()
+                .enrollment_binding()
+        };
+        let first = open();
+        assert!(first == open());
+        endpoint.policy_epoch += 1;
+        endpoint.write(&descriptor).unwrap();
+        assert!(first != open());
+    }
+
     fn name(value: &str) -> Name {
         Name::parse(value).unwrap()
     }

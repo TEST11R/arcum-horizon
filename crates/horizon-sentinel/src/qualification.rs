@@ -94,7 +94,9 @@ impl Lab<'_> {
         let ledger = Ledger::open(
             self.binding.zone.tenant.clone(),
             self.binding.sentinel_tenant,
-            self.paths.enrollment(),
+            self.paths
+                .checked_enrollment()
+                .map_err(|err| Error::Paths(err.kind()))?,
         )
         .map_err(Error::Ledger)?;
         self.paths
