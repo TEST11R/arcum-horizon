@@ -5,6 +5,8 @@
 pub mod collector_package;
 #[cfg(target_os = "linux")]
 pub mod collector_process;
+#[cfg(all(test, target_os = "linux"))]
+mod collector_process_tests;
 #[cfg(target_os = "linux")]
 pub mod collector_release;
 #[cfg(target_os = "linux")]
