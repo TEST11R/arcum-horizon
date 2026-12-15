@@ -1,0 +1,7 @@
+check	status	exit	evidence
+parent	PASS	0	Verified HZ-011 remote branch and exact indexed tree
+managed_child_and_auth_fixture	PASS	0	Pinned local libssdb source; 8 Central tests including real disposable Rust child handles and lost result tests; 8 local TLS contract scenarios
+strict_format_and_lint	PASS	0	Central fmt, strict Clippy and shell syntax; independent core format and strict Clippy
+core_build	PASS	0	22 Rust core tests and build
+release_launcher_and_service_adapters	NOT_RUN	-	Only controlled Rust dependency fixtures; no real Auth/Sentinel/SSDB services launched
+deployment	NOT_RUN	-	No host changes; no gate closure

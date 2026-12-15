@@ -9,7 +9,7 @@ Owner direction, 2026-12-15: Horizon operates and manages the complete Central d
 | Arcum Sentinel | Package, canonical collector and verifier integration, health and upgrades | Evidence origin, freshness, replay semantics and independent verification. An observation is not permission. |
 | Central Horizon | Single operator surface and reconciler, dependency orchestration, guarded rolling operations and rollback reporting | Registry, advisory coordination, and explicitly scoped operator actions; no unscoped bypass of Auth, Sentinel or SSDB |
 
-The Rust readiness planner in `horizon_core::managed` is the initial decision layer. Enacting its decisions requires a supervisor that owns the actual child handle and performs the declared probes. It is not a running supervisor or release.
+The Rust readiness planner in `horizon_core::managed` is the initial decision layer. The initial `horizon_central::supervisor` now manages owned child handles and has passed local process tests. It still needs a verified release launcher and real component-specific readiness and shutdown adapters; neither the planning layer nor the fixture is a deployed release.
 
 ## First-party and inbuilt does not mean shared authority
 

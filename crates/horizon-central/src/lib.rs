@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! Central's non-listening service catalogue read boundary. It composes the
 //! real Auth HTTP client and the native SSDB store; it does not dispatch.
+pub mod supervisor;
+
 use horizon_auth::{Client, Denial, Proofs};
 use horizon_core::catalogue::{Name, ServiceKey};
 use horizon_store::{Manifest, Store};

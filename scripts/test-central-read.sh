@@ -17,7 +17,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
 mkdir -p "$work/src" "$work/store/src" "$work/examples"
-cp "$root/crates/horizon-central/src/lib.rs" "$work/src/"
+cp "$root/crates/horizon-central/src/"*.rs "$work/src/"
 cp "$root/crates/horizon-store/src/"*.rs "$work/store/src/"
 cp -R "$root/crates/horizon-store/src/nonce" "$work/store/src/"
 cp "$root/crates/horizon-auth/examples/lab_probe.rs" "$work/examples/"

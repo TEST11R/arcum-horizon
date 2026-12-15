@@ -1,6 +1,6 @@
 //! Central's local managed-deployment policy. This module makes decisions;
 //! an operator-owned Rust supervisor must collect probes and enact them.
-use std::num::NonZeroU64;
+use std::num::NonZeroU128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
@@ -24,11 +24,11 @@ impl Component {
 }
 
 /// Package digest and distinct invocation identity. The supervisor assigns
-/// a new run ID for every start, including restarts of the same binary.
+/// a fresh unpredictable run ID on every start, including after restarts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Instance {
     pub digest: [u8; 32],
-    pub run_id: NonZeroU64,
+    pub run_id: NonZeroU128,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,6 +150,10 @@ impl Managed {
         })
     }
 
+    pub fn digest(&self, component: Component) -> [u8; 32] {
+        self.digests[component as usize]
+    }
+
     pub fn status(&self, observations: &[Observation; 4], now_ms: u64) -> [Status; 4] {
         let mut states = [Status::Stopped; 4];
         for c in Component::ALL {
@@ -237,7 +241,7 @@ mod tests {
     fn healthy(c: Component) -> Observation {
         let i = Instance {
             digest: [c as u8 + 1; 32],
-            run_id: NonZeroU64::MIN,
+            run_id: NonZeroU128::MIN,
         };
         let evidence = match c {
             Component::Ssdb => Evidence::Ssdb {
@@ -320,7 +324,7 @@ mod tests {
         let Process::Owned(mut new) = s[0].process else {
             panic!("fixture")
         };
-        new.run_id = NonZeroU64::new(2).unwrap();
+        new.run_id = NonZeroU128::new(2).unwrap();
         s[0].process = Process::Owned(new);
         assert_eq!(m.status(&s, 10)[0], Status::AwaitingFreshProbe);
         new.digest = [9; 32];

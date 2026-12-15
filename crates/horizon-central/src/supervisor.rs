@@ -1,0 +1,339 @@
+//! Local managed child lifecycle. All launch/shutdown adapters and probe
+//! producers are trusted operator code, never supplied by network callers.
+use horizon_core::managed::{
+    Action, Component, Goal, Instance, Managed, Observation, Probe, Process, Status,
+};
+use std::{io, num::NonZeroU128, process::Child};
+
+#[derive(Debug)]
+pub enum Error {
+    NotAllowed,
+    StaleInstance,
+    ActionOutcomeUnknown(io::Error),
+    RandomUnavailable,
+}
+
+struct Owned {
+    child: Child,
+    instance: Instance,
+    probe: Option<Probe>,
+    stopping: bool,
+}
+
+enum Slot {
+    Stopped,
+    Unknown,
+    Owned(Owned),
+}
+
+pub struct Supervisor {
+    managed: Managed,
+    slots: [Slot; 4],
+}
+
+impl Supervisor {
+    /// The caller must own an exclusive, freshly verified empty deployment
+    /// scope. This constructor must not adopt pre-existing host processes.
+    pub fn for_confirmed_empty_scope(managed: Managed) -> Self {
+        Self {
+            managed,
+            slots: std::array::from_fn(|_| Slot::Stopped),
+        }
+    }
+
+    /// Return only local readiness evidence; never infer readiness from a PID.
+    pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
+        let found = self.observe();
+        self.managed.status(&found, now_ms)
+    }
+
+    pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
+        let found = self.observe();
+        self.managed.plan(goal, &found, now_ms)
+    }
+
+    /// The release adapter must verify the exact approved binary before
+    /// returning its exclusive Child handle. If launch outcome is ambiguous,
+    /// the slot is unknown and there is no automatic second attempt.
+    pub fn start_owned(
+        &mut self,
+        component: Component,
+        now_ms: u64,
+        launch_verified: impl FnOnce(Component, Instance) -> io::Result<Child>,
+    ) -> Result<Instance, Error> {
+        if !self
+            .plan(Goal::Run, now_ms)
+            .contains(&Action::Start(component))
+        {
+            return Err(Error::NotAllowed);
+        }
+        let mut raw = [0; 16];
+        getrandom::fill(&mut raw).map_err(|_| Error::RandomUnavailable)?;
+        let run_id = NonZeroU128::new(u128::from_ne_bytes(raw)).ok_or(Error::RandomUnavailable)?;
+        if self
+            .slots
+            .iter()
+            .any(|slot| matches!(slot, Slot::Owned(owned) if owned.instance.run_id == run_id))
+        {
+            return Err(Error::RandomUnavailable);
+        }
+        let instance = Instance {
+            digest: self.managed.digest(component),
+            run_id,
+        };
+        self.slots[component as usize] = Slot::Unknown;
+        let child = launch_verified(component, instance).map_err(Error::ActionOutcomeUnknown)?;
+        self.slots[component as usize] = Slot::Owned(Owned {
+            child,
+            instance,
+            probe: None,
+            stopping: false,
+        });
+        Ok(instance)
+    }
+
+    /// Install evidence only for the current invocation. The readiness policy
+    /// separately checks its type, age and dependency state at disclosure.
+    pub fn record_probe(&mut self, component: Component, probe: Probe) -> Result<(), Error> {
+        let found = self.observe();
+        if found[component as usize].process != Process::Owned(probe.instance) {
+            return Err(Error::StaleInstance);
+        }
+        let Slot::Owned(owned) = &mut self.slots[component as usize] else {
+            return Err(Error::StaleInstance);
+        };
+        if owned.stopping
+            || owned
+                .probe
+                .is_some_and(|old| old.measured_at_ms >= probe.measured_at_ms)
+        {
+            return Err(Error::StaleInstance);
+        }
+        owned.probe = Some(probe);
+        Ok(())
+    }
+
+    /// Ask the component-specific adapter for a graceful stop, only after
+    /// its dependents have actually stopped. The adapter is handed the
+    /// verified owned handle, not a PID. No default signal or SIGKILL.
+    pub fn request_stop(
+        &mut self,
+        component: Component,
+        expected: Instance,
+        now_ms: u64,
+        shutdown: impl FnOnce(&mut Child) -> io::Result<()>,
+    ) -> Result<(), Error> {
+        if !self
+            .plan(Goal::Stop, now_ms)
+            .contains(&Action::Stop(component, expected))
+        {
+            return Err(Error::NotAllowed);
+        }
+        let Slot::Owned(owned) = &mut self.slots[component as usize] else {
+            return Err(Error::StaleInstance);
+        };
+        if owned.stopping || owned.instance != expected {
+            return Err(Error::StaleInstance);
+        }
+        // Suppress readiness immediately. A lost shutdown response does not
+        // permit another mutating shutdown request against this invocation.
+        owned.stopping = true;
+        owned.probe = None;
+        shutdown(&mut owned.child).map_err(Error::ActionOutcomeUnknown)
+    }
+
+    fn observe(&mut self) -> [Observation; 4] {
+        std::array::from_fn(|idx| {
+            let process = match &mut self.slots[idx] {
+                Slot::Stopped => Process::Stopped,
+                Slot::Unknown => Process::Unknown,
+                Slot::Owned(owned) => match owned.child.try_wait() {
+                    Ok(None) => Process::Owned(owned.instance),
+                    Ok(Some(_)) => {
+                        self.slots[idx] = Slot::Stopped;
+                        Process::Stopped
+                    }
+                    Err(_) => Process::Unknown,
+                },
+            };
+            let probe = match (&self.slots[idx], process) {
+                (Slot::Owned(owned), Process::Owned(_)) if !owned.stopping => owned.probe,
+                _ => None,
+            };
+            Observation { process, probe }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::managed::Evidence;
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    fn managed() -> Managed {
+        Managed::new([[1; 32], [2; 32], [3; 32], [4; 32]], 60).unwrap()
+    }
+    fn fixture() -> io::Result<Child> {
+        Command::new(std::env::current_exe()?)
+            .args(["--exact", "supervisor::tests::pipe_child"])
+            .env("HORIZON_OWNED_CHILD_FIXTURE", "yes")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    fn close_pipe(child: &mut Child) -> io::Result<()> {
+        drop(child.stdin.take());
+        Ok(())
+    }
+
+    #[test]
+    fn pipe_child() {
+        if std::env::var("HORIZON_OWNED_CHILD_FIXTURE").as_deref() == Ok("yes") {
+            // Child waits for an explicit close or its parent's exit.
+            io::stdin().read_to_end(&mut Vec::new()).unwrap();
+        }
+    }
+
+    #[test]
+    fn real_owned_children_start_and_stop_in_dependency_order() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        assert!(matches!(
+            s.start_owned(Component::Auth, 10, |_, _| panic!("must not spawn")),
+            Err(Error::NotAllowed)
+        ));
+        let db = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        s.record_probe(
+            Component::Ssdb,
+            Probe {
+                instance: db,
+                measured_at_ms: 10,
+                evidence: Evidence::Ssdb {
+                    native_round_trip: true,
+                },
+            },
+        )
+        .unwrap();
+        let auth = s
+            .start_owned(Component::Auth, 10, |_, _| fixture())
+            .unwrap();
+        assert_ne!(db.run_id, auth.run_id);
+        assert!(matches!(
+            s.request_stop(Component::Ssdb, db, 11, |_| panic!("must not signal")),
+            Err(Error::NotAllowed)
+        ));
+        assert!(matches!(
+            s.request_stop(Component::Auth, db, 11, |_| panic!("wrong invocation")),
+            Err(Error::NotAllowed)
+        ));
+        s.request_stop(Component::Auth, auth, 11, close_pipe)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while s.status(11)[Component::Auth as usize] != Status::Stopped {
+            assert!(Instant::now() < deadline, "fixture child did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+        s.request_stop(Component::Ssdb, db, 11, close_pipe).unwrap();
+        while s.status(11)[Component::Ssdb as usize] != Status::Stopped {
+            assert!(Instant::now() < deadline, "fixture child did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let restarted = s
+            .start_owned(Component::Ssdb, 12, |_, _| fixture())
+            .unwrap();
+        assert!(matches!(
+            s.record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance: db,
+                    measured_at_ms: 12,
+                    evidence: Evidence::Ssdb {
+                        native_round_trip: true
+                    }
+                }
+            ),
+            Err(Error::StaleInstance)
+        ));
+        s.request_stop(Component::Ssdb, restarted, 12, close_pipe)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while s.status(12)[Component::Ssdb as usize] != Status::Stopped {
+            assert!(Instant::now() < deadline, "fixture child did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn ambiguous_shutdown_is_not_resent_and_immediately_revokes_ready_status() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        let evidence = Evidence::Ssdb {
+            native_round_trip: true,
+        };
+        supervisor
+            .record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance: db,
+                    measured_at_ms: 10,
+                    evidence,
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            supervisor.record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance: db,
+                    measured_at_ms: 9,
+                    evidence
+                }
+            ),
+            Err(Error::StaleInstance)
+        ));
+        let reply = supervisor.request_stop(Component::Ssdb, db, 11, |child| {
+            close_pipe(child)?;
+            Err(io::Error::other("lost shutdown response"))
+        });
+        assert!(matches!(reply, Err(Error::ActionOutcomeUnknown(_))));
+        assert_ne!(
+            supervisor.status(11)[Component::Ssdb as usize],
+            Status::Ready
+        );
+        assert!(supervisor
+            .request_stop(Component::Ssdb, db, 11, |_| panic!("must not resend"))
+            .is_err());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor.status(11)[Component::Ssdb as usize] != Status::Stopped {
+            assert!(Instant::now() < deadline, "fixture child did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn ambiguous_launch_does_not_retry_or_assume_the_slot_empty() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        assert!(matches!(
+            s.start_owned(Component::Ssdb, 10, |_, _| Err(io::Error::other(
+                "uncertain"
+            ))),
+            Err(Error::ActionOutcomeUnknown(_))
+        ));
+        assert_eq!(
+            s.status(10)[Component::Ssdb as usize],
+            Status::UnknownProcess
+        );
+        assert!(s.plan(Goal::Run, 10).is_empty());
+        assert!(s.plan(Goal::Stop, 10).is_empty());
+    }
+}
