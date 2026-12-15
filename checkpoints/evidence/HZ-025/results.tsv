@@ -1,0 +1,7 @@
+action	status	evidence
+base tree	0	26a336add8136df0ebf7483b75eb1fb4f76455cd
+rustc --version	0	1.89.0 verified distribution archives
+sh scripts/test-central-read.sh	0	22 Central tests including real process exchange; 1 native descriptor fixture not run; 9 TLS fixtures and strict Clippy passed
+sh scripts/build-local.sh	0	23 core tests passed
+root strict Clippy and root and Central fmt	0	all passed
+production collector or native receipt	NOT_RUN	disposable child fixtures only

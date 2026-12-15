@@ -94,3 +94,13 @@ separately pinned and must not equal Central's key. This is not a collector
 observation key. Rights to install one Central release or sign observations
 do not imply permission to publish a collector executable. Preflight holds
 the verified binary descriptor and leaves the Sentinel slot unconfigured.
+
+An admitted collector now has a Linux one-shot exchange using the held ELF
+descriptor, an empty argument list and environment, and an operator-selected
+private working directory. The deadline bounds nonblocking pipe I/O and
+observation after spawn; it is not an operating-system spawn deadline. A
+failure requests termination only of the owned child and requires observed
+reap before another collection. It does not terminate process groups, force
+kill, adopt external processes, or supply durable supervision across a
+supervisor restart. A matching frame and zero exit still do not establish
+signature authenticity, native persistence, or readiness.
