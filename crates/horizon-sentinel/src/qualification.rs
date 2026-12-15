@@ -19,6 +19,7 @@ pub enum Error {
     Ledger(horizon_store::Error),
     Paths(io::ErrorKind),
     UnexpectedCheckpoint,
+    EnrollmentChanged,
     WrongScopeNotDenied,
     Worker(crate::worker::Error),
     Tick(managed_collector::Error),
@@ -71,8 +72,12 @@ impl Lab<'_> {
             return Err(Error::UnexpectedCheckpoint);
         }
         let first = self.once(&ledger, collector, ids[4..11].try_into().unwrap(), 0)?;
+        let enrollment = ledger.enrollment_binding();
         drop(ledger);
         let ledger = self.open()?;
+        if ledger.enrollment_binding() != enrollment {
+            return Err(Error::EnrollmentChanged);
+        }
         let reopened = self.once(&ledger, collector, ids[11..18].try_into().unwrap(), 1)?;
         if !ordered(
             first.sequence(),

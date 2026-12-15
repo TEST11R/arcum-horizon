@@ -2,7 +2,9 @@
 //! This is not an evidence verifier, telemetry collector, or routing authority.
 use super::{ensure_origin, mutation, nonce::ReceiptState, open_private_table, read_error, Error};
 use horizon_core::catalogue::{Name, ZoneKey};
-use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
+use libssdb::client::{
+    decode_scalars, Change, Endpoint, Operation, Outcome, Scalar, ScalarRef, Session,
+};
 use std::{fmt::Write, num::NonZeroU64, path::Path, sync::Arc};
 
 pub const TABLE: &str = "horizon-evidence";
@@ -55,6 +57,11 @@ impl Checkpoint {
     }
 }
 
+/// Opaque equality witness for the public metadata of the exact bound
+/// enrollment. Holds no signing key and is not a liveness proof.
+#[derive(Eq, PartialEq)]
+pub struct EnrollmentBinding(Endpoint);
+
 pub struct Ledger {
     tenant: Name,
     sentinel_tenant: [u8; 16],
@@ -85,6 +92,12 @@ impl Ledger {
     /// Socket path of this bound official client; never exposes the signer.
     pub fn socket_path(&self) -> &Path {
         &self.session.endpoint().socket
+    }
+
+    /// The lab's reopen test refuses to continue when the native
+    /// enrollment changed rather than reporting it as one continuous run.
+    pub fn enrollment_binding(&self) -> EnrollmentBinding {
+        EnrollmentBinding(self.session.endpoint().clone())
     }
 
     /// Only a trusted enrollment owner may establish this checkpoint. No
