@@ -39,6 +39,26 @@ pub enum Outcome {
     Confirmed(u64),
 }
 
+/// Created only when a canonical frame's exact native receipt was read back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConfirmedReceipt {
+    sequence: u64,
+    generation: u64,
+    nonce: [u8; 16],
+}
+
+impl ConfirmedReceipt {
+    pub fn sequence(self) -> u64 {
+        self.sequence
+    }
+    pub fn generation(self) -> u64 {
+        self.generation
+    }
+    pub fn nonce(self) -> [u8; 16] {
+        self.nonce
+    }
+}
+
 /// Readback uses its own native request identifiers, not replayed commit IDs.
 pub struct TickIds {
     commit: CommitIds,
@@ -85,6 +105,7 @@ pub struct Worker<'a> {
     verifier: &'a mut Verifier,
     state: Schedule,
     unresolved: Option<SignedMemory>,
+    confirmed: Option<ConfirmedReceipt>,
 }
 
 impl<'a> Worker<'a> {
@@ -112,7 +133,14 @@ impl<'a> Worker<'a> {
             verifier,
             state,
             unresolved: None,
+            confirmed: None,
         })
+    }
+
+    /// Evidence from the latest tick only; missed, failed, or not-due ticks
+    /// cannot reuse it. Reconciliation does not manufacture a new receipt.
+    pub fn latest_confirmed(&self) -> Option<ConfirmedReceipt> {
+        self.confirmed
     }
 
     /// Exact attempted metadata for read-only reconciliation with Ledger::inspect.
@@ -207,6 +235,7 @@ impl<'a> Worker<'a> {
         ids: TickIds,
         collect: impl FnOnce(SampleRequest) -> Result<SignedMemory, Error>,
     ) -> Result<Outcome, Error> {
+        self.confirmed = None;
         self.state.tick(Instant::now(), |sequence| {
             let memory = collect(SampleRequest {
                 node: NodeId(self.binding.node),
@@ -239,10 +268,22 @@ impl<'a> Worker<'a> {
                         .inspect(ids.lookup_receipt, ids.read_receipt, &expected)
                 },
             );
-            if result.as_ref().is_err_and(requires_reconciliation) {
-                self.unresolved = Some(memory);
+            match result {
+                Ok(generation) => {
+                    self.confirmed = Some(ConfirmedReceipt {
+                        sequence: expected.sequence,
+                        generation,
+                        nonce: expected.nonce,
+                    });
+                    Ok(generation)
+                }
+                Err(error) => {
+                    if requires_reconciliation(&error) {
+                        self.unresolved = Some(memory);
+                    }
+                    Err(error)
+                }
             }
-            result
         })
     }
 }
