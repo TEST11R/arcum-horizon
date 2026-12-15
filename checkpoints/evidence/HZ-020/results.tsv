@@ -1,0 +1,8 @@
+action	status	evidence
+base tree	0	f93afedd042cf8f828a95445a6315323604519ff
+rustc --version	0	1.89.0, exact distribution hashes verified
+sh scripts/test-central-read.sh	0	17 tests passed; 1 native descriptor fixture not run; strict Central Clippy and all 9 TLS scenarios passed; pinned libssdb
+sh scripts/build-local.sh	0	23 core tests passed
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings	0	root workspace
+cargo fmt --all -- --check and rustfmt --check for Central sources	0	format checks passed
+actual package deployment, live native read, component restart	NOT_RUN	no authorized live native target used and no services or host state changed

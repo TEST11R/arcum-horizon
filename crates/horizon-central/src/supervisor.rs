@@ -79,7 +79,7 @@ impl Supervisor {
             return Err(Error::RandomUnavailable);
         }
         let instance = Instance {
-            digest: self.managed.digest(component),
+            digest: self.managed.digest(component).ok_or(Error::NotAllowed)?,
             run_id,
         };
         self.slots[component as usize] = Slot::Unknown;

@@ -37,6 +37,18 @@ must be immutable in place and replaced by atomic rename. This envelope is a
 Central composition boundary, not the SSDB-GRID release transition or a way
 to bypass independent component signing and approval.
 
+The Linux `SignedDeployment::open_confirmed_empty_scope` entry point now
+loads the root-controlled manifest and signature as exact-length records.
+It derives both binary approvals and the supervisor's allowed components
+from one verified receipt before any launch. The two-component policy leaves
+Sentinel and Horizon explicitly unconfigured; it never substitutes dummy
+digests to start them. The operator must confirm the exclusive scope is
+empty, separately provision its native SSDB canary and its Auth TLS
+authorization canary, and supply the release key and exact sequence. No
+backdoor process lookup or readiness assertion is exposed by this entry
+point. SSDB's scoped stop still requires dependent processes to be observed
+stopped; this entry point does not provide a graceful Auth stop.
+
 This adds neither a production signing key nor a signed distributable
 bundle. The release sequence is configuration, not a durable anti-rollback
 journal. The bundle producer, complete composition and compatibility

@@ -111,6 +111,7 @@ pub struct Observation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Status {
+    NotConfigured,
     Stopped,
     UnknownProcess,
     WrongBuild,
@@ -133,7 +134,7 @@ pub enum Goal {
 }
 
 pub struct Managed {
-    digests: [[u8; 32]; 4],
+    digests: [Option<[u8; 32]>; 4],
     max_probe_age_ms: u64,
 }
 
@@ -141,7 +142,17 @@ impl Managed {
     /// Package digests must come from an already verified release manifest.
     /// This constructor does not verify signatures, launch, or take custody.
     pub fn new(digests: [[u8; 32]; 4], max_probe_age_ms: u64) -> Option<Self> {
-        if !(1..=60_000).contains(&max_probe_age_ms) || digests.contains(&[0; 32]) {
+        Self::scoped(digests.map(Some), max_probe_age_ms)
+    }
+
+    /// The current Central signed package envelope covers only SSDB and Auth.
+    /// Sentinel and Horizon cannot be started from this policy.
+    pub fn for_ssdb_auth(ssdb: [u8; 32], auth: [u8; 32], max_probe_age_ms: u64) -> Option<Self> {
+        Self::scoped([Some(ssdb), Some(auth), None, None], max_probe_age_ms)
+    }
+
+    fn scoped(digests: [Option<[u8; 32]>; 4], max_probe_age_ms: u64) -> Option<Self> {
+        if !(1..=60_000).contains(&max_probe_age_ms) || digests.contains(&Some([0; 32])) {
             return None;
         }
         Some(Self {
@@ -150,7 +161,7 @@ impl Managed {
         })
     }
 
-    pub fn digest(&self, component: Component) -> [u8; 32] {
+    pub fn digest(&self, component: Component) -> Option<[u8; 32]> {
         self.digests[component as usize]
     }
 
@@ -159,9 +170,10 @@ impl Managed {
         for c in Component::ALL {
             let slot = observations[c as usize];
             states[c as usize] = match slot.process {
+                Process::Stopped if self.digest(c).is_none() => Status::NotConfigured,
                 Process::Stopped => Status::Stopped,
                 Process::Unknown => Status::UnknownProcess,
-                Process::Owned(instance) if instance.digest != self.digests[c as usize] => {
+                Process::Owned(instance) if Some(instance.digest) != self.digest(c) => {
                     Status::WrongBuild
                 }
                 Process::Owned(instance) => {
@@ -292,6 +304,44 @@ mod tests {
         );
         s[3] = healthy(Component::Horizon);
         assert_eq!(m.status(&s, 10), [Status::Ready; 4]);
+    }
+
+    #[test]
+    fn partial_bundle_never_starts_unconfigured_components() {
+        let m = Managed::for_ssdb_auth([1; 32], [2; 32], 100).unwrap();
+        let observations = [healthy(Component::Ssdb), STOP, STOP, STOP];
+        assert_eq!(
+            m.status(&observations, 10),
+            [
+                Status::Ready,
+                Status::Stopped,
+                Status::NotConfigured,
+                Status::NotConfigured
+            ]
+        );
+        assert_eq!(
+            m.plan(Goal::Run, &observations, 10),
+            [Action::Start(Component::Auth)]
+        );
+        let mut observations = [
+            healthy(Component::Ssdb),
+            healthy(Component::Auth),
+            STOP,
+            STOP,
+        ];
+        assert!(m.plan(Goal::Run, &observations, 10).is_empty());
+        observations[Component::Sentinel as usize].process = Process::Unknown;
+        assert_eq!(m.status(&observations, 10)[2], Status::UnknownProcess);
+        let auth = match observations[1].process {
+            Process::Owned(instance) => instance,
+            _ => panic!("expected owned Auth"),
+        };
+        assert_eq!(
+            m.plan(Goal::Stop, &observations, 10),
+            [Action::Stop(Component::Auth, auth)]
+        );
+        observations[1] = STOP;
+        assert!(m.plan(Goal::Stop, &observations, 10).is_empty());
     }
 
     #[test]

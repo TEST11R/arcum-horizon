@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 pub mod components;
 #[cfg(target_os = "linux")]
+pub mod deployment;
+#[cfg(target_os = "linux")]
 pub mod release;
 pub mod supervisor;
 

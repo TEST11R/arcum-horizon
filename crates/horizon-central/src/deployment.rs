@@ -1,0 +1,266 @@
+//! Linux operator entry point for the currently signed two-component subset.
+//! Deliberately no network listener, shell or arbitrary child adapter.
+use crate::{
+    components::{
+        open_controlled, Auth, AuthProbeError, AuthReadiness, NativeCanary, PackageBinary, Ssdb,
+        SsdbProbeError,
+    },
+    release::{PackageRole, ReleaseError, VerifiedRelease, MANIFEST_LEN},
+    supervisor::{self, Supervisor},
+};
+use horizon_core::managed::{Action, Goal, Instance, Managed, Status};
+use std::{
+    io::{self, Read},
+    net::SocketAddrV4,
+    path::Path,
+};
+
+/// A trusted local operator selects these paths, not the package or a caller.
+pub struct DeploymentPaths<'a> {
+    pub manifest: &'a Path,
+    pub signature: &'a Path,
+    pub ssdb_binary: &'a Path,
+    pub ssdb_state: &'a Path,
+    pub auth_binary: &'a Path,
+    pub auth_state: &'a Path,
+    pub auth_connection: &'a Path,
+}
+
+/// Provision this independently of the signed distribution.
+pub struct OperatorPolicy<'a> {
+    pub release_key: &'a [u8; 32],
+    pub release_sequence: u64,
+    pub max_probe_age_ms: u64,
+    pub auth_bind: SocketAddrV4,
+    pub auth_trust_domain: &'a str,
+}
+
+#[derive(Debug)]
+pub enum OpenError {
+    Io(io::Error),
+    Release(ReleaseError),
+    InvalidPolicy,
+    OverlappingState,
+}
+
+impl From<io::Error> for OpenError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// A single receipt determines both binaries and the supervisor's digests.
+/// The supervisor stays private so callers cannot inject arbitrary commands or
+/// assert readiness manually through this deployment entry point.
+pub struct SignedDeployment {
+    sequence: u64,
+    supervisor: Supervisor,
+    ssdb: Ssdb,
+    auth: Auth,
+}
+
+impl SignedDeployment {
+    /// The operator must independently confirm this exclusive scope is empty.
+    /// This does not run anything, adopt processes, or provision credentials.
+    pub fn open_confirmed_empty_scope(
+        paths: DeploymentPaths<'_>,
+        policy: OperatorPolicy<'_>,
+    ) -> Result<Self, OpenError> {
+        let release = read_release(
+            open_controlled(paths.manifest)?,
+            open_controlled(paths.signature)?,
+            &policy,
+        )?;
+        let managed = policy_for_release(&release, policy.max_probe_age_ms)?;
+        // All package and state validation must succeed before either can start.
+        let ssdb_binary = PackageBinary::open(paths.ssdb_binary, &release, PackageRole::Ssdb)?;
+        let auth_binary = PackageBinary::open(paths.auth_binary, &release, PackageRole::Auth)?;
+        if paths.ssdb_state.starts_with(paths.auth_state)
+            || paths.auth_state.starts_with(paths.ssdb_state)
+        {
+            return Err(OpenError::OverlappingState);
+        }
+        let ssdb = Ssdb::new(ssdb_binary, paths.ssdb_state)?;
+        let auth = Auth::new(
+            auth_binary,
+            paths.auth_state,
+            paths.auth_connection,
+            policy.auth_bind,
+            policy.auth_trust_domain,
+        )?;
+        Ok(Self {
+            sequence: release.sequence(),
+            supervisor: Supervisor::for_confirmed_empty_scope(managed),
+            ssdb,
+            auth,
+        })
+    }
+
+    pub fn release_sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
+        self.supervisor.status(now_ms)
+    }
+
+    pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
+        self.supervisor.plan(goal, now_ms)
+    }
+
+    pub fn start_ssdb(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
+        self.ssdb.start(&mut self.supervisor, now_ms)
+    }
+
+    pub fn probe_ssdb(
+        &mut self,
+        instance: Instance,
+        measured_at_ms: u64,
+        canary: &NativeCanary,
+    ) -> Result<(), SsdbProbeError> {
+        self.ssdb
+            .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
+    }
+
+    pub fn start_auth(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
+        self.auth.start(&mut self.supervisor, now_ms)
+    }
+
+    pub fn probe_auth(
+        &mut self,
+        instance: Instance,
+        measured_at_ms: u64,
+        canary: AuthReadiness<'_>,
+    ) -> Result<(), AuthProbeError> {
+        self.auth
+            .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
+    }
+
+    /// Requests only SSDB's canonical stop. The supervisor refuses until
+    /// the owned Auth process is confirmed stopped. The pinned Auth binary
+    /// does not yet expose a qualified graceful shutdown adapter.
+    pub fn request_ssdb_stop(
+        &mut self,
+        instance: Instance,
+        now_ms: u64,
+    ) -> Result<(), supervisor::Error> {
+        self.ssdb
+            .request_stop(&mut self.supervisor, instance, now_ms)
+    }
+}
+
+fn record<const N: usize>(mut reader: impl Read) -> io::Result<[u8; N]> {
+    let mut value = [0; N];
+    reader.read_exact(&mut value)?;
+    let mut tail = [0; 1];
+    if reader.read(&mut tail)? != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "release record has trailing bytes",
+        ));
+    }
+    Ok(value)
+}
+
+fn read_release(
+    manifest: impl Read,
+    signature: impl Read,
+    policy: &OperatorPolicy<'_>,
+) -> Result<VerifiedRelease, OpenError> {
+    VerifiedRelease::verify(
+        &record::<MANIFEST_LEN>(manifest)?,
+        &record::<64>(signature)?,
+        policy.release_key,
+        policy.release_sequence,
+    )
+    .map_err(OpenError::Release)
+}
+
+fn policy_for_release(
+    release: &VerifiedRelease,
+    max_probe_age_ms: u64,
+) -> Result<Managed, OpenError> {
+    Managed::for_ssdb_auth(
+        release.digest(PackageRole::Ssdb),
+        release.digest(PackageRole::Auth),
+        max_probe_age_ms,
+    )
+    .ok_or(OpenError::InvalidPolicy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::managed::Component;
+
+    fn policy(key: &[u8; 32]) -> OperatorPolicy<'_> {
+        OperatorPolicy {
+            release_key: key,
+            release_sequence: 23,
+            max_probe_age_ms: 500,
+            auth_bind: "127.0.0.1:8080".parse().unwrap(),
+            auth_trust_domain: "arcum.local",
+        }
+    }
+
+    #[test]
+    fn exact_operator_pinned_release_drives_one_scoped_supervisor() {
+        let (manifest, signature, key) = crate::release::fixture_release(23, [5; 32], [6; 32]);
+        let policy = policy(&key);
+        let release = read_release(&manifest[..], &signature[..], &policy).unwrap();
+        assert_eq!(release.sequence(), 23);
+        assert!(matches!(
+            policy_for_release(&release, 0),
+            Err(OpenError::InvalidPolicy)
+        ));
+        let managed = policy_for_release(&release, policy.max_probe_age_ms).unwrap();
+        assert_eq!(managed.digest(Component::Auth), Some([6; 32]));
+        assert_eq!(managed.digest(Component::Sentinel), None);
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed);
+        assert_eq!(
+            supervisor.plan(Goal::Run, 0),
+            [Action::Start(Component::Ssdb)]
+        );
+        for component in [Component::Auth, Component::Sentinel, Component::Horizon] {
+            assert!(matches!(
+                supervisor.start_owned(component, 0, |_, _| panic!("must not launch")),
+                Err(supervisor::Error::NotAllowed)
+            ));
+        }
+        // The trusted launcher sees the exact digest chosen by the signature.
+        let outcome = supervisor.start_owned(Component::Ssdb, 0, |_, instance| {
+            assert_eq!(instance.digest, [5; 32]);
+            Err(io::Error::other("deliberate unavailable fixture"))
+        });
+        assert!(matches!(
+            outcome,
+            Err(supervisor::Error::ActionOutcomeUnknown(_))
+        ));
+        assert!(supervisor.plan(Goal::Run, 1).is_empty());
+    }
+
+    #[test]
+    fn loader_rejects_partial_records_trailing_bytes_and_stale_sequence() {
+        let (manifest, signature, key) = crate::release::fixture_release(23, [5; 32], [6; 32]);
+        let mut policy = policy(&key);
+        let signature_with_tail = [signature.as_slice(), &[0]].concat();
+        for sig in [&signature[..63], &signature_with_tail] {
+            assert!(matches!(
+                read_release(&manifest[..], sig, &policy),
+                Err(OpenError::Io(_))
+            ));
+        }
+        let manifest_with_tail = [manifest.as_slice(), &[0]].concat();
+        for wire in [&manifest[..79], &manifest_with_tail] {
+            assert!(matches!(
+                read_release(wire, &signature[..], &policy),
+                Err(OpenError::Io(_))
+            ));
+        }
+        policy.release_sequence = 24;
+        assert!(matches!(
+            read_release(&manifest[..], &signature[..], &policy),
+            Err(OpenError::Release(ReleaseError::WrongSequence))
+        ));
+    }
+}

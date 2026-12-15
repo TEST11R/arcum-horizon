@@ -30,6 +30,29 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+pub(crate) fn open_controlled(path: &Path) -> io::Result<File> {
+    if !path.is_absolute() || path.canonicalize()? != path {
+        return Err(invalid("not an exact canonical package path"));
+    }
+    for parent in path.ancestors().skip(1) {
+        let md = fs::symlink_metadata(parent)?;
+        if !md.is_dir() || md.uid() != 0 || md.mode() & 0o022 != 0 {
+            return Err(invalid("package ancestor is not root controlled"));
+        }
+    }
+    use rustix::fs::{open, Mode, OFlags};
+    let file = File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let md = file.metadata()?;
+    if !md.is_file() || md.uid() != 0 || md.mode() & 0o022 != 0 {
+        return Err(invalid("package file is not root controlled"));
+    }
+    Ok(file)
+}
+
 /// Holds the exact verified ELF file open for launch. The expected digest
 /// comes from a trusted, independently verified release manifest.
 /// Only root-controlled package paths are accepted; the release manager must
@@ -42,24 +65,7 @@ pub struct PackageBinary {
 
 impl PackageBinary {
     pub fn open(path: &Path, release: &VerifiedRelease, role: PackageRole) -> io::Result<Self> {
-        if !path.is_absolute() || path.canonicalize()? != path {
-            return Err(invalid("binary is not an exact canonical package path"));
-        }
-        for parent in path.ancestors().skip(1) {
-            let md = fs::symlink_metadata(parent)?;
-            if !md.is_dir() || md.uid() != 0 || md.mode() & 0o022 != 0 {
-                return Err(invalid("package ancestor is not root controlled"));
-            }
-        }
-        use rustix::fs::{open, Mode, OFlags};
-        let file = File::from(open(
-            path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?);
-        if file.metadata()?.uid() != 0 {
-            return Err(invalid("package binary is not root owned"));
-        }
+        let file = open_controlled(path)?;
         Self::verify_handle(file, release.digest(role), role)
     }
 
@@ -132,6 +138,12 @@ fn private(path: &Path, directory: bool) -> io::Result<PathBuf> {
     Ok(path.to_owned())
 }
 
+#[derive(Debug)]
+pub enum SsdbProbeError {
+    Supervisor(supervisor::Error),
+    Native(horizon_store::Error),
+}
+
 pub struct Ssdb {
     binary: PackageBinary,
     state: PathBuf,
@@ -162,6 +174,34 @@ impl Ssdb {
         })?;
         self.invocation = Some(instance);
         Ok(instance)
+    }
+
+    /// The operator provisions the canary for this exclusive engine state.
+    /// A failed native refresh cannot leave a previously ready engine cached.
+    pub fn probe_readiness(
+        &self,
+        supervisor: &mut Supervisor,
+        instance: Instance,
+        measured_at_ms: u64,
+        canary: &NativeCanary,
+    ) -> Result<(), SsdbProbeError> {
+        if self.invocation != Some(instance) {
+            return Err(SsdbProbeError::Supervisor(supervisor::Error::StaleInstance));
+        }
+        supervisor
+            .invalidate_probe(Component::Ssdb, instance)
+            .map_err(SsdbProbeError::Supervisor)?;
+        let evidence = canary.probe().map_err(SsdbProbeError::Native)?;
+        supervisor
+            .record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance,
+                    measured_at_ms,
+                    evidence,
+                },
+            )
+            .map_err(SsdbProbeError::Supervisor)
     }
 
     /// Requests the canonical stop marker only for the same operator-owned
