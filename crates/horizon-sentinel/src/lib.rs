@@ -10,6 +10,7 @@ use sentinel_verify::{accept_signed, EvidenceError, EvidenceHeader, ReplayGuard}
 use std::collections::{HashMap, HashSet};
 
 pub mod collector;
+pub mod collector_io;
 #[cfg(feature = "native-ledger")]
 pub mod durable;
 pub mod request;
