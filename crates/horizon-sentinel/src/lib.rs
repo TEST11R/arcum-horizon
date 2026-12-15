@@ -15,6 +15,8 @@ pub mod collector_io;
 pub mod durable;
 #[cfg(all(target_os = "linux", feature = "managed-collector"))]
 pub mod managed_collector;
+#[cfg(all(target_os = "linux", feature = "managed-collector"))]
+pub mod qualification;
 pub mod request;
 #[cfg(feature = "native-ledger")]
 pub mod worker;
