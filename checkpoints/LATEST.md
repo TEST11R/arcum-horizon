@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-030
+# Current checkpoint: HZ-031
 
-See [HZ-030](HZ-030.md) and [test evidence](evidence/HZ-030/results.tsv).
-The collector lab fences both phases to one canonical SSDB enrollment
-and separate process state. Isolated tests passed; no live signed
-collector/native ledger run. Formal acceptance remains 0/11.
+See [HZ-031](HZ-031.md) and [test evidence](evidence/HZ-031/results.tsv).
+Central resolves exact-version operation metadata through the existing
+Auth gate and native service directory. No execution grant or live native
+qualification. Formal acceptance remains 0/11.

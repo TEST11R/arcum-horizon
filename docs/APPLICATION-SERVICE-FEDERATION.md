@@ -48,3 +48,20 @@ For an approved same-zone request the Mini can resolve and dispatch locally with
 ## Acceptance under H02/H03/H06/H08/H09/H10
 
 Demonstrate two independently registered application namespaces, dynamic versioned service discovery without rebuilding Horizon, duplicate/spoofed/cross-tenant/stale announcements denied, discovery without execution grant denied, wrong audience/operation/schema/arguments denied, revoked and replayed requests denied, local/direct/relay path equivalence, and a real destination-authorized typed operation with bounded receipt. Test with actual canonical upstream gates; do not activate ANP or ZERO before their release conditions pass. No public MCP exposure by default.
+
+## Central exact-operation metadata lookup
+
+The Rust Central catalogue can now resolve a declared operation against one
+exact service key, catalogue revision, protocol and proposed payload length.
+It checks the same Arcum Auth catalogue-read grant as ordinary discovery
+and reads the native SSDB service row before projecting a metadata match.
+Expired grants cannot release either a match or an absence. Unpublished,
+withdrawn and nonmatching rows return no match after authorization.
+The regional advisory reuses the same operation listing predicate; its
+separate worker, grant and intent checks are still required.
+
+This API does not validate payload contents, expose an endpoint or grant
+execution. It is not a listener, catalogue announcement receiver or
+replacement for destination authorization. The historical signed snapshot
+announcement, native anti-replay write and live multi-zone tests remain
+separate work.

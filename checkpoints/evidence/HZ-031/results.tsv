@@ -1,0 +1,5 @@
+command	exit	result
+sh scripts/build-local.sh	0	24 core tests and offline build, including the 7 regional advisory regressions
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (fresh target)	0	28 passed, 1 intentionally ignored; both new lookup tests executed; strict Clippy and 9 TLS cases
+SSDB_SOURCE=<SSDB> sh scripts/test-ssdb-catalogue.sh --compile-only (fresh target)	0	24 native-client tests, strict Clippy and compiled native fixture; no socket
+live native service-directory integration	NOT RUN	no approved disposable socket-capable lab; no native reads, changes or deployment claimed
