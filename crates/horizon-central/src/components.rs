@@ -16,7 +16,10 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     net::SocketAddrV4,
-    os::unix::{fs::MetadataExt, io::AsRawFd},
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt},
+        io::AsRawFd,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -165,6 +168,39 @@ pub(crate) fn private(path: &Path, directory: bool) -> io::Result<PathBuf> {
     Ok(path.to_owned())
 }
 
+/// The pinned SSDB engine publishes exactly <deployment>/apps/<name>/nsoe.sock.
+/// The socket need not yet exist when validating provisioning. Parent aliases,
+/// paths to other engines, and an occupied non-socket pathname fail closed.
+fn check_managed_socket(deployment: &Path, socket: &Path) -> io::Result<()> {
+    let apps = deployment.join("apps");
+    let parent = socket
+        .parent()
+        .filter(|parent| parent.parent() == Some(apps.as_path()))
+        .ok_or_else(|| invalid("SSDB endpoint is outside the managed app directory"))?;
+    let app = parent
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| invalid("SSDB endpoint does not name an enrolled app"))?;
+    let bytes = app.as_bytes();
+    if bytes.len() > 32
+        || !bytes.first().is_some_and(u8::is_ascii_lowercase)
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        || socket.as_os_str() != apps.join(app).join("nsoe.sock").as_os_str()
+    {
+        return Err(invalid("SSDB endpoint is not canonical"));
+    }
+    private(&apps, true)?;
+    private(parent, true)?;
+    match fs::symlink_metadata(socket) {
+        Ok(meta) if meta.file_type().is_socket() => Ok(()),
+        Ok(_) => Err(invalid("managed SSDB endpoint is not a socket")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 #[derive(Debug)]
 pub enum SsdbProbeError {
     Supervisor(supervisor::Error),
@@ -218,6 +254,8 @@ impl Ssdb {
         supervisor
             .invalidate_probe(Component::Ssdb, instance)
             .map_err(SsdbProbeError::Supervisor)?;
+        check_managed_socket(&self.state, canary.store.socket_path())
+            .map_err(|_| SsdbProbeError::Native(horizon_store::Error::Scope))?;
         let evidence = canary.probe().map_err(SsdbProbeError::Native)?;
         supervisor
             .record_probe(
