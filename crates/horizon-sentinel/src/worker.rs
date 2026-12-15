@@ -29,6 +29,7 @@ pub enum Error {
     ReceiptReadFailed(horizon_store::Error),
     Storage(horizon_store::Error),
     Capture(CaptureError),
+    CollectorIo(std::io::ErrorKind),
     Record(AdmissionError),
 }
 
@@ -165,7 +166,7 @@ impl<'a> Worker<'a> {
         ids: TickIds,
         sign: impl FnOnce(&[u8]) -> Result<[u8; 64], CaptureError>,
     ) -> Result<Outcome, Error> {
-        self.tick_with_sample(ids, |request| request.capture(sign))
+        self.tick_with_sample(ids, |request| request.capture(sign).map_err(Error::Capture))
     }
 
     /// Ingest only the bounded response to the worker-allocated request.
@@ -176,21 +177,42 @@ impl<'a> Worker<'a> {
         ids: TickIds,
         collect: impl FnOnce(SampleRequest) -> Result<[u8; SIGNED_MEMORY_LEN], CaptureError>,
     ) -> Result<Outcome, Error> {
-        self.tick_with_sample(ids, |request| request.decode_response(&collect(request)?))
+        self.tick_with_sample(ids, |request| {
+            request
+                .decode_response(&collect(request).map_err(Error::Capture)?)
+                .map_err(Error::Capture)
+        })
+    }
+
+    /// Preserve transport errors separately from signed-frame denials and native
+    /// storage ambiguity. The caller owns launch, authentication and deadlines.
+    pub fn tick_with_collector_io(
+        &mut self,
+        ids: TickIds,
+        exchange: impl FnOnce(
+            SampleRequest,
+        ) -> Result<[u8; SIGNED_MEMORY_LEN], crate::collector_io::Error>,
+    ) -> Result<Outcome, Error> {
+        self.tick_with_sample(ids, |request| {
+            let response = exchange(request).map_err(|err| match err {
+                crate::collector_io::Error::Io(err) => Error::CollectorIo(err.kind()),
+                crate::collector_io::Error::Capture(err) => Error::Capture(err),
+            })?;
+            request.decode_response(&response).map_err(Error::Capture)
+        })
     }
 
     fn tick_with_sample(
         &mut self,
         ids: TickIds,
-        collect: impl FnOnce(SampleRequest) -> Result<SignedMemory, CaptureError>,
+        collect: impl FnOnce(SampleRequest) -> Result<SignedMemory, Error>,
     ) -> Result<Outcome, Error> {
         self.state.tick(Instant::now(), |sequence| {
             let memory = collect(SampleRequest {
                 node: NodeId(self.binding.node),
                 tenant: TenantId(self.binding.sentinel_tenant),
                 sequence,
-            })
-            .map_err(Error::Capture)?;
+            })?;
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .ok()
