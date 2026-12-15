@@ -18,8 +18,11 @@ pub mod release;
 pub mod supervisor;
 
 use horizon_auth::{Client, Denial, Proofs};
-use horizon_core::catalogue::{Name, ServiceKey};
-use horizon_store::{Manifest, Store};
+use horizon_core::{
+    advisory::{CurrentService, OperationName, OperationSelection},
+    catalogue::{Name, Protocol, ServiceKey},
+};
+use horizon_store::{Manifest, Store, Stored};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,6 +35,28 @@ pub enum ReadError {
 pub struct CatalogueEntry {
     pub revision: i64,
     pub manifest: Manifest,
+}
+
+/// A fact about one exact directory revision, not a reusable authorization.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ListedOperation {
+    operation: OperationName,
+    protocol: Protocol,
+    revision: u64,
+}
+
+impl ListedOperation {
+    pub fn operation(&self) -> &OperationName {
+        &self.operation
+    }
+
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
 }
 
 pub struct Catalogue {
@@ -62,6 +87,41 @@ impl Catalogue {
         key: &ServiceKey,
         proofs: Proofs<'_>,
     ) -> Result<Option<CatalogueEntry>, ReadError> {
+        self.read_with(token, principal, key, proofs, |row| {
+            row.manifest().map(|manifest| CatalogueEntry {
+                revision: row.revision(),
+                manifest: manifest.clone(),
+            })
+        })
+    }
+
+    /// Resolve a declared operation under the existing catalogue-read grant
+    /// and a pinned revision. This neither accepts payload bytes nor grants
+    /// execution. Missing, withdrawn or nonmatching metadata returns None
+    /// only after a scoped, unexpired Auth decision.
+    pub fn lookup_operation(
+        &self,
+        token: &str,
+        principal: &Name,
+        selector: OperationSelection<'_>,
+        proofs: Proofs<'_>,
+    ) -> Result<Option<ListedOperation>, ReadError> {
+        if !selector.is_well_formed() {
+            return Err(ReadError::Denied);
+        }
+        self.read_with(token, principal, selector.key, proofs, |row| {
+            listed_operation(row.current_service(), &selector)
+        })
+    }
+
+    fn read_with<T>(
+        &self,
+        token: &str,
+        principal: &Name,
+        key: &ServiceKey,
+        proofs: Proofs<'_>,
+        project: impl FnOnce(Stored) -> Option<T>,
+    ) -> Result<Option<T>, ReadError> {
         gated(
             &self.tenant,
             key,
@@ -77,15 +137,22 @@ impl Catalogue {
                     .store
                     .read(locate, read, key)
                     .map_err(|_| ReadError::Unavailable)?;
-                Ok(stored.and_then(|row| {
-                    row.manifest().map(|manifest| CatalogueEntry {
-                        revision: row.revision(),
-                        manifest: manifest.clone(),
-                    })
-                }))
+                Ok(stored.and_then(project))
             },
         )
     }
+}
+
+fn listed_operation(
+    service: Option<CurrentService<'_>>,
+    selector: &OperationSelection<'_>,
+) -> Option<ListedOperation> {
+    let current = service.filter(|service| service.lists(selector))?;
+    Some(ListedOperation {
+        operation: selector.operation.clone(),
+        protocol: current.protocol,
+        revision: current.revision,
+    })
 }
 
 fn auth_error(error: Denial) -> ReadError {
