@@ -14,6 +14,10 @@ Observed twelve upstream branch revisions through GitHub; these are audit refere
 - SSDB branch HEAD is a reference only; preserve each consumer's existing exact engine pin. No resolution by fiat.
 - No Rust/Cargo available in the current chat sandbox; no native compile or test claimed. No authorized Horizon lab path selected.
 
+## Local preflight fixture evidence
+
+The exact committed script blob `cb50ae0872e5296380bcaad7c0b192bc093c6919` was reconstructed in the chat sandbox, matched by `git hash-object`, and passed `sh -n`. Six disposable local Git fixtures returned the expected exit codes: matching clean checkout 0; dirty checkout 1; incorrect revision 1; missing checkout 1; symlink checkout 1; relative checkout root 2. The original research catalogue blob also matches the imported blob `30513c4c1cc6f5f3e7d51040d7187b7e846abd46`. This validates the preflight utility and source preservation only. Real pinned checkouts, native builds, integration tests and the authorized Arcum lab remain unverified. No milestone closes.
+
 ## Next builder prompt
 
 Synchronize arcum-horizon main and read AGENTS.md, START-HERE.md and this checkpoint. Run read-only preflight on separate pinned local checkouts, capture real results, recover full historical v3.7 source and compare its actual operational catalogues and decision pipeline against the reference repo. In bulk mode complete H01 source/compatibility inventory, then implement H02 Rust catalogue/zone contracts and native persistence with actual positive/negative tests. Reuse Auth/Sentinel/Mini/ANP/AMF; keep their existing pins until compatibility evidence supports changes. Keep all external gateways, ZERO and ANP execution gated. Continue existing Mini Horizon and Terminal V4 work independently; no unnecessary features, no GitHub Actions, no host installation, no unsupported PASS claims. Record source revisions, commands, failure evidence and next continuation.
