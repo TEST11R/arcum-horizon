@@ -166,3 +166,19 @@ A missed freshness deadline or an observed lost or unknown provider clears
 dependent evidence on observation. New dependent evidence is accepted only
 while its required providers are ready. A fresh provider probe alone
 cannot restore previously cached dependent readiness.
+
+### Native endpoint ownership
+
+Managed SSDB readiness and the standalone Auth enrollment must both point
+inside the exact selected SSDB deployment. This follows the pinned
+SSDB-GRID layout `<deployment>/apps/<app>/nsoe.sock`. Auth checks the
+official private descriptor at admission and again when constructing its
+launch. SSDB checks the socket of the bound native session before any
+readiness traffic. A descriptor that parses correctly but names a
+different engine is not usable for either purpose.
+
+The application directories must be canonical and private. The socket
+may be absent at preflight; an existing path must be a socket, not a
+symlink or other file. Path checks are not peer authentication, do not
+replace the signed release or libssdb authority checks, and do not
+make an untrusted or shared writable state directory safe.

@@ -1,0 +1,6 @@
+command	exit	result
+sh scripts/build-local.sh	0	24 core tests and offline build
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (initial)	101	test fixture lacked PermissionsExt import; fixed before publish
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (final)	0	25 passed, 1 intentionally ignored; strict Clippy and 9 TLS cases
+HZ_MANAGED_COLLECTOR=1 SSDB_SOURCE=<SSDB> SENTINEL_SOURCE=<Sentinel> sh scripts/test-sentinel-verifier.sh	0	20 Sentinel and 2 CLI tests; strict Clippy, fmt and signed process fixture
+signed native service startup or recovery	NOT RUN	no approved disposable socket-capable SSDB lab; no native requests made by the endpoint fixture
