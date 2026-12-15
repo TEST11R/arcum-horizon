@@ -55,3 +55,7 @@ The exact 66-entry prior research catalogue is retained in catalogues/research/u
 ## External connectivity
 
 Cloudflare DNS/WAF/Tunnel is an optional public HTTPS ingress adapter, not an ANP mesh or general internet exit. Direct Internet egress, private gateways and future providers use distinct policy-qualified adapters; AGP external protocol boundary stays disabled pending acceptance. No provider credentials or public listeners are enabled by this specification.
+
+## Application federation and public access
+
+See [Application service federation](APPLICATION-SERVICE-FEDERATION.md) for dynamic application-owned MCP/HTTP/custom namespaces, versioned service registration, master versus zonal responsibilities and exact destination authorization. See [Public Gateway](PUBLIC-GATEWAY.md) for application domains, optional Cloudflare ingress, HTTP routing, multi-zone placement, explicit exposure and separate egress. These are required integration targets, not implemented services.

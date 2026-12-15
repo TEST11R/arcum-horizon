@@ -12,14 +12,14 @@
     {
       "id": "H02",
       "title": "Rust catalogue and zone foundation",
-      "acceptance": "Native registry with persistent tenant/zone/worker identities and revision fences; preserve original Arcum operational types and disabled research entries; one Mini per zone; real SSDB tests including restart and cross-scope denial.",
+      "acceptance": "Native registry with persistent tenant/zone/worker identities and revision fences; preserve original Arcum operational types and disabled research entries; one Mini per zone; real SSDB tests including restart and cross-scope denial. Persist versioned tenant/application/zone service and distinct public route records; prevent duplicate/spoofed announcements.",
       "qualified": false,
       "status": "open"
     },
     {
       "id": "H03",
       "title": "Central Auth",
-      "acceptance": "Compose existing Auth service, enroll zones/apps/workers; validate audience, expiry, scopes, revocation and fail-closed behavior; no duplicated identity authority.",
+      "acceptance": "Compose existing Auth service, enroll zones/apps/workers; validate audience, expiry, scopes, revocation and fail-closed behavior; no duplicated identity authority. Bind application identities, service audiences and separate authorized public route publishing.",
       "qualified": false,
       "status": "open"
     },
@@ -33,14 +33,14 @@
     {
       "id": "H05",
       "title": "Master router and gateways",
-      "acceptance": "Implement bounded route selection using current registry, exact grant, independently verified topology; optional separately authorized Cloudflare ingress and explicit outbound/AGP adapter; no implicit transport or public exit.",
+      "acceptance": "Implement bounded route selection using current registry, exact grant, independently verified topology; optional separately authorized Cloudflare ingress and explicit outbound/AGP adapter; no implicit transport or public exit. Qualify Public Gateway Registry, domain ownership, exact host/path/method HTTP ingress, TLS/trusted origins, optional replaceable Cloudflare adapter, rate limits, health/residency/session-aware zonal selection, explicit publish/revoke, origin bypass and private endpoint denial; verify egress independently. Follow docs/PUBLIC-GATEWAY.md.",
       "qualified": false,
       "status": "open"
     },
     {
       "id": "H06",
       "title": "Master MCP, AMF and ANP",
-      "acceptance": "Reuse canonical implementations; scope discovery separately from execution; reconcile zeroize pins and obtain reviewed ANP_READY; no duplicate engine or alternate insecure protocol.",
+      "acceptance": "Reuse canonical implementations; scope discovery separately from execution; reconcile zeroize pins and obtain reviewed ANP_READY; no duplicate engine or alternate insecure protocol. Federate application-owned MCP/HTTP/custom manifests and tool schemas dynamically without hardcoded applications; master discovery is not execution. Follow docs/APPLICATION-SERVICE-FEDERATION.md.",
       "qualified": false,
       "status": "open"
     },
@@ -54,28 +54,28 @@
     {
       "id": "H08",
       "title": "Mini Horizon zone integration",
-      "acceptance": "Register EU-1/EU-2 lab zones; local runtime discovers existing single zonal Mini; exact peer identity, application isolation, revocation and stale-link behavior.",
+      "acceptance": "Register EU-1/EU-2 lab zones; local runtime discovers existing single zonal Mini; exact peer identity, application isolation, revocation and stale-link behavior. Register multiple application namespaces through one Mini per zone; reject stale/cross-tenant/spoofed announcements.",
       "qualified": false,
       "status": "open"
     },
     {
       "id": "H09",
       "title": "Two-zone native data plane",
-      "acceptance": "Demonstrate canonical direct and central relay separately, destination operation authority, replay rejection, fail-closed partition/reconnect, bounded streams and no unauthorized exit; complete Mini acceptance.",
+      "acceptance": "Demonstrate canonical direct and central relay separately, destination operation authority, replay rejection, fail-closed partition/reconnect, bounded streams and no unauthorized exit; complete Mini acceptance. Verify local/direct/relay permission equivalence, and qualified HTTP carrier to exact backend; no unsafe retry on failover.",
       "qualified": false,
       "status": "open"
     },
     {
       "id": "H10",
       "title": "Application integration",
-      "acceptance": "Terminal V4 uses the zonal runtime without replacing its Ship permissions; test real remote typed operations and receipts; ZERO execution only after upstream PASS.",
+      "acceptance": "Terminal V4 uses the zonal runtime without replacing its Ship permissions; test real remote typed operations and receipts; ZERO execution only after upstream PASS. Demonstrate two distinct application namespaces, scoped discovery and destination-approved tool call; public test hostname reaches exact zonal HTTP backend without exposing private MCP/ANP/workers; test failover and revocation.",
       "qualified": false,
       "status": "open"
     },
     {
       "id": "H11",
       "title": "Packaging and qualification",
-      "acceptance": "Signed central and zonal packages, separate process/key/storage isolation, rollback, recovery, Ubuntu lab and multi-zone acceptance; owner-approved deployment only.",
+      "acceptance": "Signed central and zonal packages, separate process/key/storage isolation, rollback, recovery, Ubuntu lab and multi-zone acceptance; owner-approved deployment only. Qualify domain/TLS/ingress provider configuration, rollback, load and failure tests before authorized publication.",
       "qualified": false,
       "status": "open"
     }

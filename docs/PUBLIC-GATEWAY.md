@@ -1,0 +1,57 @@
+# Public access, domains and external gateway architecture
+
+Status: H05/H09/H10/H11 integration requirements only. No domains, DNS, Cloudflare account, tunnel, listeners, egress or public deployment are configured by this document.
+
+The public visits an application's own domain through a browser, mobile app or HTTP API. Users need not know the zone, node or Mini Horizon. Central Arcum Horizon owns the domain registry and route policy. One logical global router may have multiple qualified regional ingress instances; central decisions do not require every byte to traverse one machine.
+
+```mermaid
+flowchart TD
+  U[Public browser / mobile / API] --> DNS[Application domain]
+  DNS --> EDGE[Optional Cloudflare DNS / CDN / WAF / Tunnel]
+  EDGE --> GW[Horizon public HTTP ingress]
+  DNS -. alternative approved provider .-> GW
+  GW --> R[Master route policy and eligible deployment selection]
+  R --> E[EU-1 Zero OS / one Mini Horizon]
+  R --> S[US-1 Zero OS / one Mini Horizon]
+  E --> T[Terminal V4 HTTP backend]
+  S --> B[SellxBuy HTTP backend]
+  E <-->|Private authorized ANP| S
+  AUTH[Arcum Auth] -. identity / grants .-> GW
+  SEN[Sentinel] -. health evidence .-> R
+  REG[Public Gateway Registry] -. approved mappings .-> R
+```
+
+The gateway is an HTTP ingress role, not the ANP protocol itself. A qualified private carrier to the zone and a typed HTTP destination adapter are needed; do not assume a Cloudflare tunnel implements canonical ANP or that a control advisory is a stream ticket. Cloudflare is replaceable and optional. The default master has no public listener until qualification and explicit approval.
+
+## Public Gateway Registry
+
+A route is a distinct versioned record binding verified domain ownership, normalized hostname/path/method policy, tenant/application/service/deployment identity, eligible zones, exposure class, authentication policy, approved upstream endpoint reference, TLS/origin trust, rate/body/time/concurrency limits, health/freshness requirements, residency and session/consistency constraints, revision, publisher identity, lifecycle and audit evidence. A public web route is not an MCP, database, worker or ANP grant.
+
+Example mappings only, not live DNS or verified domain ownership:
+
+| Host | Application | Eligible zones | Exposure |
+|---|---|---|---|
+| sellxbuy.com | SellxBuy web | US-1 / US-2 | Public web |
+| api.sellxbuy.com | SellxBuy API | US-1 / US-2 | Application-scoped API |
+| terminal.example.com | Terminal V4 | EU-1 | Authenticated |
+| vault.example.com | Vault | EU-2 | Restricted |
+| auth.example.com | Arcum Auth sign-in | Central | Selected authentication endpoints only |
+| horizon.example.com | Horizon administration | Central | Restricted administrators; private access preferred |
+
+## Publish and revoke lifecycle
+
+Register application and service; verify owner/domain control; approve exact route and eligible deployments; configure authentication, TLS, trusted origin and limits; stage the selected provider adapter; verify DNS/origin reachability and negative access cases; explicitly publish a revision; monitor using Sentinel; drain/revoke or roll back safely. Pending or unhealthy is not active. Provider failures or uncertain mutations require reconciliation, not blind retry. Preserve earlier route/audit evidence.
+
+Cloudflare may provide public DNS, proxy/CDN, WAF and Tunnel to a qualified private origin, using separately scoped operator credentials. Verify provider-specific configuration against actual supported capabilities during implementation. The origin should accept only approved ingress; no direct-origin bypass. Public DNS/HTTPS ingress does not provide general outbound Internet routing. Egress/AGP is a separate disabled-by-default boundary requiring explicit destination policy and qualification. No arbitrary proxy, open relay or anonymous internal-service access.
+
+## Routing and isolation
+
+Resolve exact approved host/path/method; reject unknown, ambiguous or unauthorized routes. Enforce TLS, trusted forwarding headers, origin authentication, resource limits, safe redirects and application authorization. Strip untrusted identity/forwarded headers; never choose arbitrary upstreams from caller input. Use separate namespaces/listeners/policies for public HTTP, private MCP, internal ANP and egress. AMF is workflow coordination, not a public transport. Public route publication must never expose internal tools, SSDB, administrative interfaces or worker endpoints implicitly. Central Auth remains one logical authority, but applications retain their own resource-level authorization; public customers do not receive administrator identity.
+
+Select only healthy eligible deployments using approved geography, capacity, policy and fresh evidence. For multi-zone replicas require explicit application eligibility, data residency, session handling and write consistency. Do not automatically replicate data or replay writes on failover. No eligible route means explicit unavailable response. Regional ingress can scale later while the master registry/policy remains logically unified.
+
+## Acceptance
+
+H05: versioned domain registry with ownership proof and authorized publish/revoke; approved HTTP gateway and replaceable provider adapter; duplicate/cross-tenant/unknown-host rejection; trusted origin and TLS checks; spoofed headers, origin bypass and internal-route exposure denied; bounded requests, rate limits and health-aware eligibility. Prove public HTTP independently of egress; keep Cloudflare optional and egress gated.
+H09/H10: verify a real request through an approved public test hostname to an exact zonal HTTP backend, separate private MCP/ANP access, healthy replica selection and fail-closed outage, revocation and no unsafe write replay. Test real application auth and data boundaries.
+H11: record DNS/TLS/provider configuration, rollback and revocation evidence, lab load/failure tests and owner-approved deployment. No production claim before acceptance.

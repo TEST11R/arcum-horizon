@@ -1,0 +1,50 @@
+# Application service federation — target contract
+
+Status: design requirement, not an implemented wire protocol or qualified service.
+
+Terminal V4, SellxBuy and future applications are independent application principals. Any zone may host multiple applications, and an application may have multiple eligible zonal deployments. One Mini Horizon per Zero OS zone serves them all. Do not hardcode application names, create a second Mini per application, or move application business logic into Horizon.
+
+## Registration and ownership
+
+An application registers its versioned service manifest with its local Mini Horizon through an authenticated local boundary. Mini validates the deployment and forwards an authenticated, revision-fenced announcement to Central Horizon. Central owns the global directory; Mini owns the local endpoint inventory; the application owns its actual tools and operation authority. Application identity is issued by Arcum Auth. A workload name or caller-supplied grant is not identity.
+
+A manifest records tenant, stable application ID, deployment/instance ID, zone, namespace, manifest revision and expiry, service ID, protocol (MCP, HTTP or approved custom adapter), version and schema/digest references, operation names and risk classes, scoped permission requirements, endpoint reference, route restrictions, workforce dependencies and freshness. Endpoint secrets and raw credentials never appear in the directory. Service names are unique within their tenant/application namespace; an untrusted application cannot overwrite another application's records. Health and capacity are separately sourced, time-bounded observations, not permissions. Registration, approval, availability, assignment, public exposure and execution are distinct states.
+
+Examples (illustrative, not actual published tools or domains): Terminal V4 advertises terminal.servers, terminal.files, terminal.monitoring and terminal.inventory; SellxBuy advertises sellxbuy.products, sellxbuy.orders, sellxbuy.sellers and sellxbuy.inventory. Adding an approved service or a compatible manifest revision should not require a Horizon software release. Existing application-owned MCP servers and their real schemas remain authoritative.
+
+## Logical master and local services
+
+- Master MCP: federated catalogue, scoped discovery, gateway/orchestration; not one monolithic implementation of every tool. Zonal MCP: authorized local discovery and dispatch. Reuse canonical MCP mechanisms; do not invent an incompatible wire protocol.
+- Master AMF: global workflow coordination and placement; local AMF executes only admitted steps with exact tool/argument/destination authorization.
+- ANP: canonical secure peer/session transport; Central coordinates discovery/trust, Mini can select eligible direct or central relay paths. Do not treat a transport session or signed advisory as execution permission.
+- Arcum Auth owns identity, scoped grants and revocation; destination application's own resource-level checks remain required (e.g., Terminal Ship/Inventory authority).
+- Sentinel supplies health, security and provenance evidence; catalogues supply eligible workers. Neither grants execution.
+
+## Request path
+
+```mermaid
+sequenceDiagram
+  participant A as Source application
+  participant M as Source Mini Horizon
+  participant H as Central Horizon / Master MCP
+  participant I as Arcum Auth
+  participant D as Destination Mini Horizon
+  participant B as Destination application MCP
+  A->>M: Authenticated exact service and operation intent
+  M->>H: Scoped discovery / route request
+  H->>I: Resolve current identity and grants
+  I-->>H: Scoped decision
+  H-->>M: Eligible destination / route decision (not execution)
+  M->>D: Authorized direct or central-relayed ANP request
+  D->>D: Recheck grant, audience, revision, freshness and replay
+  D->>B: Exact operation and input under destination policy
+  B-->>D: Bounded result / receipt
+  D-->>M: Bound response
+  M-->>A: Result
+```
+
+For an approved same-zone request the Mini can resolve and dispatch locally without central data transit, subject to valid current policy. Central unavailability cannot widen cached authority. Direct and relay paths enforce equivalent authorization and revocation; stale/unknown/unreachable conditions deny new work unless an explicitly qualified bounded offline policy permits it. No automatic replay of uncertain mutations.
+
+## Acceptance under H02/H03/H06/H08/H09/H10
+
+Demonstrate two independently registered application namespaces, dynamic versioned service discovery without rebuilding Horizon, duplicate/spoofed/cross-tenant/stale announcements denied, discovery without execution grant denied, wrong audience/operation/schema/arguments denied, revoked and replayed requests denied, local/direct/relay path equivalence, and a real destination-authorized typed operation with bounded receipt. Test with actual canonical upstream gates; do not activate ANP or ZERO before their release conditions pass. No public MCP exposure by default.

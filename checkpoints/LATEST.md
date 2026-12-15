@@ -18,6 +18,12 @@ Observed twelve upstream branch revisions through GitHub; these are audit refere
 
 The exact committed script blob `cb50ae0872e5296380bcaad7c0b192bc093c6919` was reconstructed in the chat sandbox, matched by `git hash-object`, and passed `sh -n`. Six disposable local Git fixtures returned the expected exit codes: matching clean checkout 0; dirty checkout 1; incorrect revision 1; missing checkout 1; symlink checkout 1; relative checkout root 2. The original research catalogue blob also matches the imported blob `30513c4c1cc6f5f3e7d51040d7187b7e846abd46`. This validates the preflight utility and source preservation only. Real pinned checkouts, native builds, integration tests and the authorized Arcum lab remain unverified. No milestone closes.
 
+## HZ-000 architecture addendum — 2026-12-15
+
+Recorded application-owned MCP/HTTP service federation and public domain ingress architecture in docs/APPLICATION-SERVICE-FEDERATION.md and docs/PUBLIC-GATEWAY.md. Extended H02/H03/H05/H06/H08/H09/H10/H11 acceptance requirements. Builders must read both contracts before implementing registration, routing or gateways. Documentation-only change; no runtime code, test, DNS, credential, tunnel, listener or deployment change. 0/11 gates remain closed.
+
 ## Next builder prompt
 
 Synchronize arcum-horizon main and read AGENTS.md, START-HERE.md and this checkpoint. Run read-only preflight on separate pinned local checkouts, capture real results, recover full historical v3.7 source and compare its actual operational catalogues and decision pipeline against the reference repo. In bulk mode complete H01 source/compatibility inventory, then implement H02 Rust catalogue/zone contracts and native persistence with actual positive/negative tests. Reuse Auth/Sentinel/Mini/ANP/AMF; keep their existing pins until compatibility evidence supports changes. Keep all external gateways, ZERO and ANP execution gated. Continue existing Mini Horizon and Terminal V4 work independently; no unnecessary features, no GitHub Actions, no host installation, no unsupported PASS claims. Record source revisions, commands, failure evidence and next continuation.
+
+Preserve dynamic application namespaces (Terminal V4 and SellxBuy are examples only), global/zonal MCP federation and explicit public HTTP domain routing. Use the new integration contracts and H05/H06/H10 acceptance requirements; keep Cloudflare optional, private tools inaccessible from public ingress, egress separately gated and application authority intact.

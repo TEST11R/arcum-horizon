@@ -5,3 +5,8 @@ Global control plane for independent Zero OS zones. One Mini Horizon runtime per
 This repository is the Rust-native integration line, not a release or a replacement for existing upstream development. No production activation or qualification is claimed.
 
 Start with [AGENTS.md](AGENTS.md), [START-HERE.md](START-HERE.md), and [current checkpoint](checkpoints/LATEST.md). Local-first only: no GitHub Actions, hosted CI, automatic deployment or host installation. Preserve Vault/DBFE ownership and existing upstream pins until reviewed.
+
+## Integration contracts
+
+- [Application service federation](docs/APPLICATION-SERVICE-FEDERATION.md): application-owned MCP/HTTP services, dynamic discovery, master/zonal responsibilities and destination authority.
+- [Public gateway](docs/PUBLIC-GATEWAY.md): application domains, optional Cloudflare ingress, regional HTTP routing and separate private MCP/ANP/egress boundaries.
