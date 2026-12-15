@@ -95,6 +95,36 @@ pub struct CurrentService<'a> {
     pub max_payload_bytes: u32,
 }
 
+/// Exact metadata selector for a versioned service-directory entry.
+#[derive(Clone, Copy, Debug)]
+pub struct OperationSelection<'a> {
+    pub key: &'a ServiceKey,
+    pub operation: &'a OperationName,
+    pub protocol: Protocol,
+    pub revision: u64,
+    pub payload_bytes: u32,
+}
+
+impl OperationSelection<'_> {
+    pub fn is_well_formed(&self) -> bool {
+        (1..=MAX_REVISION).contains(&self.revision) && self.payload_bytes <= MAX_PAYLOAD
+    }
+}
+
+impl CurrentService<'_> {
+    /// A match is only a metadata fact, never an operation grant, worker
+    /// selection, payload inspection, or admission to a destination.
+    pub fn lists(&self, request: &OperationSelection<'_>) -> bool {
+        request.is_well_formed()
+            && self.key == request.key
+            && self.revision == request.revision
+            && self.protocol == request.protocol
+            && self.operations.contains(request.operation)
+            && (64..=MAX_PAYLOAD).contains(&self.max_payload_bytes)
+            && request.payload_bytes <= self.max_payload_bytes
+    }
+}
+
 pub struct CurrentGrant<'a> {
     pub scope: &'a OperationScope,
     pub revision: u64,
@@ -182,12 +212,14 @@ pub fn evaluate(
         return Err(Denial::IntentTime);
     }
     let service = current.service.ok_or(Denial::ServiceChanged)?;
-    if service.key != &scope.service
-        || service.revision != request.catalogue_revision
-        || !service.operations.contains(&scope.operation)
-        || !scope.worker_class.supports(service.protocol)
-        || !(64..=MAX_PAYLOAD).contains(&service.max_payload_bytes)
-        || intent.payload_bytes > service.max_payload_bytes
+    if !scope.worker_class.supports(service.protocol)
+        || !service.lists(&OperationSelection {
+            key: &scope.service,
+            operation: &scope.operation,
+            protocol: service.protocol,
+            revision: request.catalogue_revision,
+            payload_bytes: intent.payload_bytes,
+        })
     {
         return Err(Denial::ServiceChanged);
     }
