@@ -11,7 +11,9 @@ publish = false
 native-ledger = ["dep:horizon-store"]
 
 [dependencies]
+getrandom = "=0.3.4"
 horizon-store = { path = "../horizon-store", optional = true }
 horizon-core = { path = "../horizon-core" }
 sentinel-core = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4" }
 sentinel-verify = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4" }
+sentinel-collect = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4" }

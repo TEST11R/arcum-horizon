@@ -13,15 +13,17 @@ check crates/sentinel-core/Cargo.toml 796653bd99e5caf40fcc991bdee485606ec2e9d5
 check crates/sentinel-core/src/lib.rs 3798b6bce85862b835e474d9df30ef7657269a36
 check crates/sentinel-verify/Cargo.toml 5ad147267c628e67e7d7c47329c540236bf56993
 check crates/sentinel-verify/src/lib.rs ca00d917d9f15a4bc62ead58d055500b3e62b5f3
+check crates/sentinel-collect/Cargo.toml 59ffc84d95322808beb8619b3ed8601c74af95a1
+check crates/sentinel-collect/src/lib.rs 1ee24f0ae3ad826752700b452b7ea88ac17a303e
 dir=$(mktemp -d /tmp/hz-sentinel.XXXXXXXX)
 trap 'rm -rf -- "$dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$dir/src" "$dir/vendor/crates"
 # Only the two exact upstream leaf packages participate in this compatibility lane.
-cp -R "$source/crates/sentinel-core" "$source/crates/sentinel-verify" "$dir/vendor/crates/"
+cp -R "$source/crates/sentinel-core" "$source/crates/sentinel-verify" "$source/crates/sentinel-collect" "$dir/vendor/crates/"
 {
-    printf '[workspace]\nresolver = "2"\nmembers = ["crates/sentinel-core", "crates/sentinel-verify"]\n'
+    printf '[workspace]\nresolver = "2"\nmembers = ["crates/sentinel-core", "crates/sentinel-verify", "crates/sentinel-collect"]\n'
     sed -n '/^\[workspace\.package\]$/,$p' "$source/Cargo.toml"
 } > "$dir/vendor/Cargo.toml"
 cp "$root/crates/horizon-sentinel/src/"*.rs "$dir/src/"
@@ -34,6 +36,8 @@ publish = false
 [features]
 native-ledger = []
 [dependencies]
+getrandom = "=0.3.4"
+sentinel-collect = { path = "vendor/crates/sentinel-collect" }
 horizon-core = { path = "$root/crates/horizon-core" }
 sentinel-core = { path = "vendor/crates/sentinel-core" }
 sentinel-verify = { path = "vendor/crates/sentinel-verify" }

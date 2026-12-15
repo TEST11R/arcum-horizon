@@ -1,0 +1,7 @@
+check	status	exit	evidence
+central_tree_and_toolchain	PASS	0	Verified exact HZ-013 parent tree and five official Rust 1.89.0 distribution component hashes
+canonical_sources	PASS	0	Pinned collector core verifier and client Git blob hashes checked
+sentinel_native	PASS	0	8 tests; strict Clippy and formatting; native recording path compiled
+sentinel_base	PASS	0	7 tests; strict Clippy and formatting; real host sample signed and verified, changed signed bytes rejected
+core	PASS	0	22 tests, build, format and strict Clippy
+live_write_and_supervision	NOT_RUN	-	Known AF_UNIX restriction; no native evidence write/readback, managed collector service, production changes or gate closure
