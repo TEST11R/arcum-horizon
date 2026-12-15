@@ -17,7 +17,7 @@ pub enum Error {
     RequestIds,
     Configuration(crate::Denial),
     Ledger(horizon_store::Error),
-    ExpectedEmptyCheckpoint,
+    UnexpectedCheckpoint,
     WrongScopeNotDenied,
     Worker(crate::worker::Error),
     Tick(managed_collector::Error),
@@ -50,7 +50,11 @@ impl Lab<'_> {
         let ids = fresh_ids::<18>()?;
         let ledger = self.open()?;
         let mut wrong = self.binding.clone();
-        wrong.sentinel_tenant = [0; 16];
+        wrong.sentinel_tenant = if self.binding.sentinel_tenant == [1; 16] {
+            [2; 16]
+        } else {
+            [1; 16]
+        };
         if !matches!(
             ledger.checkpoint(ids[0], ids[1], &wrong),
             Err(horizon_store::Error::Scope)
@@ -61,7 +65,7 @@ impl Lab<'_> {
             .checkpoint(ids[2], ids[3], self.binding)
             .map_err(Error::Ledger)?;
         if !checkpoint.is_some_and(|c| c.active() && c.sequence() == 0) {
-            return Err(Error::ExpectedEmptyCheckpoint);
+            return Err(Error::UnexpectedCheckpoint);
         }
         let first = self.once(&ledger, collector, ids[4..11].try_into().unwrap(), 0)?;
         drop(ledger);
@@ -121,6 +125,9 @@ impl Lab<'_> {
             Duration::from_secs(1),
         )
         .map_err(Error::Worker)?;
+        if !worker.starts_at(phase as u64) {
+            return Err(Error::UnexpectedCheckpoint);
+        }
         let ids = TickIds::new(
             CommitIds {
                 locate: ids[2],

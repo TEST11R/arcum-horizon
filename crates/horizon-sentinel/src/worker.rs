@@ -137,6 +137,13 @@ impl<'a> Worker<'a> {
         })
     }
 
+    #[cfg(all(target_os = "linux", feature = "managed-collector"))]
+    pub(crate) fn starts_at(&self, sequence: u64) -> bool {
+        self.state.last_attempt.is_none()
+            && !self.state.blocked
+            && self.state.last_sequence == sequence
+    }
+
     /// Evidence from the latest tick only; missed, failed, or not-due ticks
     /// cannot reuse it. Reconciliation does not manufacture a new receipt.
     pub fn latest_confirmed(&self) -> Option<ConfirmedReceipt> {
