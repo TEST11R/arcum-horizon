@@ -55,7 +55,9 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 return
             data = json.loads(self.rfile.read(int(self.headers["content-length"])))
             if self.path == "/v1/oauth/introspect" and data == {"token": "at_fixture"}:
-                if mode == "inactive":
+                if mode == "native-down":
+                    self.data(dict(error="unavailable"), 503)
+                elif mode == "inactive":
                     self.data(dict(active=False))
                 else:
                     self.data(dict(active=True, tenant="owner", principal_id="app-1", scope=ACTION,
@@ -105,6 +107,7 @@ def main():
         for mode, expected, routes in [
             ("allow", "allow:dec_fixture", full),
             ("fallback", "deny:NotReady", health),
+            ("native-down", "deny:Unavailable", full[:2]),
             ("inactive", "deny:Inactive", inspect),
             ("audience", "deny:WrongAudience", inspect),
             ("redirect", "deny:Unavailable", full),

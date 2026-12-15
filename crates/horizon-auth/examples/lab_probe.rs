@@ -36,7 +36,7 @@ fn main() {
         },
         service: name("items"),
     };
-    match client.catalogue_read(
+    match client.check_readiness_canary(
         "at_fixture",
         &name("app-1"),
         &key,

@@ -1,9 +1,10 @@
 //! Linux-local adapters for Horizon's operator-controlled bundle. No API
 //! caller chooses binaries, arguments, endpoints, ownership, or state paths.
 use crate::{fresh_ids, supervisor};
+use horizon_auth::{Client, Denial, Proofs};
 use horizon_core::{
-    catalogue::ServiceKey,
-    managed::{Component, Evidence, Instance},
+    catalogue::{Name, ServiceKey},
+    managed::{Component, Evidence, Instance, Probe},
 };
 use horizon_store::{Manifest, Store};
 use sha2::{Digest, Sha256};
@@ -251,6 +252,22 @@ pub struct Auth {
     connection: PathBuf,
     bind: SocketAddrV4,
     trust_domain: String,
+    invocation: Option<Instance>,
+}
+
+pub struct AuthReadiness<'a> {
+    pub client: &'a Client,
+    pub token: &'a str,
+    pub principal: &'a Name,
+    pub key: &'a ServiceKey,
+    pub proofs: Proofs<'a>,
+}
+
+#[derive(Debug)]
+pub enum AuthProbeError {
+    Supervisor(supervisor::Error),
+    WrongTrustDomain,
+    Auth(Denial),
 }
 
 impl Auth {
@@ -277,6 +294,7 @@ impl Auth {
             connection,
             bind,
             trust_domain: trust_domain.to_owned(),
+            invocation: None,
         })
     }
 
@@ -285,13 +303,57 @@ impl Auth {
     /// The pinned CLI lacks a qualified graceful shutdown adapter; an operator
     /// must arrange that separately before a full release.
     pub fn start(
-        &self,
+        &mut self,
         supervisor: &mut Supervisor,
         now_ms: u64,
     ) -> Result<Instance, supervisor::Error> {
-        supervisor.start_owned(Component::Auth, now_ms, |_, instance| {
+        let instance = supervisor.start_owned(Component::Auth, now_ms, |_, instance| {
             self.command(instance)?.spawn()
-        })
+        })?;
+        self.invocation = Some(instance);
+        Ok(instance)
+    }
+
+    /// The TLS origin and subject must be operator-provisioned to reach this
+    /// exact child, never selected by a request. Supply a dedicated scoped
+    /// canary token, not an administrator credential.
+    pub fn probe_readiness(
+        &self,
+        supervisor: &mut Supervisor,
+        instance: Instance,
+        measured_at_ms: u64,
+        canary: AuthReadiness<'_>,
+    ) -> Result<(), AuthProbeError> {
+        if self.invocation != Some(instance) {
+            return Err(AuthProbeError::Supervisor(supervisor::Error::StaleInstance));
+        }
+        supervisor
+            .invalidate_probe(Component::Auth, instance)
+            .map_err(AuthProbeError::Supervisor)?;
+        if self.trust_domain != canary.client.trust_domain().as_str() {
+            return Err(AuthProbeError::WrongTrustDomain);
+        }
+        let decision = canary
+            .client
+            .check_readiness_canary(canary.token, canary.principal, canary.key, canary.proofs)
+            .map_err(AuthProbeError::Auth)?;
+        if !decision.is_unexpired() {
+            return Err(AuthProbeError::Auth(Denial::Expired));
+        }
+        supervisor
+            .record_probe(
+                Component::Auth,
+                Probe {
+                    instance,
+                    measured_at_ms,
+                    evidence: Evidence::Auth {
+                        bootstrapped: true,
+                        normal: true,
+                        native_store_round_trip: true,
+                    },
+                },
+            )
+            .map_err(AuthProbeError::Supervisor)
     }
 
     fn command(&self, instance: Instance) -> io::Result<Command> {

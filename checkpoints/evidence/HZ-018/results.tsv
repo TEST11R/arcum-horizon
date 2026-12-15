@@ -1,0 +1,8 @@
+check	status	exit	evidence
+source_and_toolchain	PASS	0	Verified exact HZ-017 tree and pinned Rust 1.89 distribution hashes; verified pinned official libssdb sources
+canonical_auth_review	PASS	0	Pinned HTTP main.rs blob 9cb4101ea070b1f61a3380b72192f9d3015c2f3e; native Rack blob a259c54c9cfcec71f0b5e7bbc5c2b6bfc95b2508; credential introspection implementation in authority/standards.rs reviewed
+combined_central	PASS	0	12 tests with 1 engine-dependent probe ignored; strict Clippy; 9 actual loopback TLS fixture cases
+standalone_auth	PASS	0	7 unit tests with unchanged standalone lock, strict Clippy and format; 9 actual loopback TLS fixture cases
+negative_native_down_case	PASS	0	Healthy native posture then introspection 503; denied after exactly 2 expected requests and no authorize call
+core	PASS	0	22 tests, build, strict Clippy and formatting
+live_auth_and_deployment	NOT_RUN	-	Known AF_UNIX restriction; no observed native Auth readback, real service startup, or release

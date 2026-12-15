@@ -17,6 +17,7 @@ struct Owned {
     child: Child,
     instance: Instance,
     probe: Option<Probe>,
+    last_probe_ms: Option<u64>,
     stopping: bool,
 }
 
@@ -87,9 +88,31 @@ impl Supervisor {
             child,
             instance,
             probe: None,
+            last_probe_ms: None,
             stopping: false,
         });
         Ok(instance)
+    }
+
+    /// Revoke a cached positive probe before starting a live refresh. The
+    /// timestamp high-water mark is retained even while readiness is absent.
+    pub fn invalidate_probe(
+        &mut self,
+        component: Component,
+        instance: Instance,
+    ) -> Result<(), Error> {
+        let found = self.observe();
+        if found[component as usize].process != Process::Owned(instance) {
+            return Err(Error::StaleInstance);
+        }
+        let Slot::Owned(owned) = &mut self.slots[component as usize] else {
+            return Err(Error::StaleInstance);
+        };
+        if owned.stopping {
+            return Err(Error::StaleInstance);
+        }
+        owned.probe = None;
+        Ok(())
     }
 
     /// Install evidence only for the current invocation. The readiness policy
@@ -104,11 +127,12 @@ impl Supervisor {
         };
         if owned.stopping
             || owned
-                .probe
-                .is_some_and(|old| old.measured_at_ms >= probe.measured_at_ms)
+                .last_probe_ms
+                .is_some_and(|old| old >= probe.measured_at_ms)
         {
             return Err(Error::StaleInstance);
         }
+        owned.last_probe_ms = Some(probe.measured_at_ms);
         owned.probe = Some(probe);
         Ok(())
     }
@@ -313,6 +337,53 @@ mod tests {
         assert!(supervisor
             .request_stop(Component::Ssdb, db, 11, |_| panic!("must not resend"))
             .is_err());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor.status(11)[Component::Ssdb as usize] != Status::Stopped {
+            assert!(Instant::now() < deadline, "fixture child did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn invalidating_health_does_not_reopen_the_timestamp_fence() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        let evidence = Evidence::Ssdb {
+            native_round_trip: true,
+        };
+        let first = Probe {
+            instance: db,
+            measured_at_ms: 10,
+            evidence,
+        };
+        supervisor.record_probe(Component::Ssdb, first).unwrap();
+        assert_eq!(
+            supervisor.status(10)[Component::Ssdb as usize],
+            Status::Ready
+        );
+        supervisor.invalidate_probe(Component::Ssdb, db).unwrap();
+        assert_eq!(
+            supervisor.status(10)[Component::Ssdb as usize],
+            Status::AwaitingFreshProbe
+        );
+        assert!(matches!(
+            supervisor.record_probe(Component::Ssdb, first),
+            Err(Error::StaleInstance)
+        ));
+        supervisor
+            .record_probe(
+                Component::Ssdb,
+                Probe {
+                    measured_at_ms: 11,
+                    ..first
+                },
+            )
+            .unwrap();
+        supervisor
+            .request_stop(Component::Ssdb, db, 11, close_pipe)
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         while supervisor.status(11)[Component::Ssdb as usize] != Status::Stopped {
             assert!(Instant::now() < deadline, "fixture child did not exit");

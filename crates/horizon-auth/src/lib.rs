@@ -182,6 +182,27 @@ impl Client {
         Ok(decision)
     }
 
+    pub fn trust_domain(&self) -> &Name {
+        &self.trust_domain
+    }
+
+    /// Health, native credential introspection and an exact policy decision.
+    /// The caller must configure this client for the intended Auth instance.
+    /// Auth can consume wake budget; do not blindly retry an unknown result.
+    pub fn check_readiness_canary(
+        &self,
+        token: &str,
+        principal: &Name,
+        key: &ServiceKey,
+        proofs: Proofs<'_>,
+    ) -> Result<ReadDecision, Denial> {
+        let decision = self.catalogue_read(token, principal, key, proofs)?;
+        if !decision.is_unexpired() {
+            return Err(Denial::Expired);
+        }
+        Ok(decision)
+    }
+
     /// Checks the pinned Auth health contract over authenticated TLS. This is
     /// not evidence of a live native storage round trip or of token authorization.
     pub fn verify_native_health(&self) -> Result<(), Denial> {
