@@ -24,6 +24,8 @@ pub struct VerifiedRelease {
     sequence: u64,
     ssdb: [u8; 32],
     auth: [u8; 32],
+    authority: [u8; 32],
+    binding: [u8; 32],
 }
 
 impl VerifiedRelease {
@@ -57,11 +59,24 @@ impl VerifiedRelease {
             sequence,
             ssdb,
             auth,
+            authority: *pinned_key,
+            binding: ring::digest::digest(&ring::digest::SHA256, manifest)
+                .as_ref()
+                .try_into()
+                .unwrap(),
         })
     }
 
     pub fn sequence(&self) -> u64 {
         self.sequence
+    }
+
+    pub fn manifest_digest(&self) -> [u8; 32] {
+        self.binding
+    }
+
+    pub(crate) fn authority(&self) -> [u8; 32] {
+        self.authority
     }
 
     pub(crate) fn digest(&self, role: PackageRole) -> [u8; 32] {
