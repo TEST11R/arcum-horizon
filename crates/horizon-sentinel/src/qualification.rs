@@ -6,10 +6,10 @@ use crate::{
     worker::{ConfirmedReceipt, TickIds, Worker},
     Placement, Verifier,
 };
-use horizon_central::collector_package::CollectorPackage;
+use horizon_central::{collector_package::CollectorPackage, components::NativeLabPaths};
 use horizon_store::evidence::{Binding, Ledger};
 use sentinel_core::{Enrollment, NodeId, TenantId};
-use std::{num::NonZeroU64, path::Path, time::Duration};
+use std::{io, num::NonZeroU64, time::Duration};
 
 #[derive(Debug)]
 pub enum Error {
@@ -17,6 +17,7 @@ pub enum Error {
     RequestIds,
     Configuration(crate::Denial),
     Ledger(horizon_store::Error),
+    Paths(io::ErrorKind),
     UnexpectedCheckpoint,
     WrongScopeNotDenied,
     Worker(crate::worker::Error),
@@ -32,8 +33,7 @@ pub struct Evidence {
 
 pub struct Lab<'a> {
     pub binding: &'a Binding,
-    pub endpoint: &'a Path,
-    pub collector_state: &'a Path,
+    pub paths: &'a NativeLabPaths,
     pub receipt_rows: [NonZeroU64; 2],
 }
 
@@ -47,6 +47,9 @@ impl Lab<'_> {
         if self.receipt_rows[0] == self.receipt_rows[1] {
             return Err(Error::Rows);
         }
+        self.paths
+            .checked_collector_state()
+            .map_err(|err| Error::Paths(err.kind()))?;
         let ids = fresh_ids::<18>()?;
         let ledger = self.open()?;
         let mut wrong = self.binding.clone();
@@ -83,12 +86,16 @@ impl Lab<'_> {
     }
 
     fn open(&self) -> Result<Ledger, Error> {
-        Ledger::open(
+        let ledger = Ledger::open(
             self.binding.zone.tenant.clone(),
             self.binding.sentinel_tenant,
-            self.endpoint,
+            self.paths.enrollment(),
         )
-        .map_err(Error::Ledger)
+        .map_err(Error::Ledger)?;
+        self.paths
+            .check_opened_socket(ledger.socket_path())
+            .map_err(|err| Error::Paths(err.kind()))?;
+        Ok(ledger)
     }
 
     fn once(
@@ -142,7 +149,9 @@ impl Lab<'_> {
         match managed_collector::tick(
             &mut worker,
             collector,
-            self.collector_state,
+            self.paths
+                .checked_collector_state()
+                .map_err(|err| Error::Paths(err.kind()))?,
             ids,
             Duration::from_secs(5),
         )

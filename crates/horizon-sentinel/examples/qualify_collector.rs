@@ -1,6 +1,7 @@
 //! Manual disposable lab entry point, not installed by the product.
 use horizon_central::{
     collector_package::{CollectorPackage, CollectorPaths},
+    components::NativeLabPaths,
     release::{VerifiedRelease, MANIFEST_LEN},
 };
 use horizon_core::catalogue::{Name, ZoneKey};
@@ -22,10 +23,10 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
-    let [ack, base, base_sig, base_key, base_seq, companion, companion_sig, elf, companion_key, state, enrollment, tenant, zone, tenant_id, node_id, node_key, key_epoch, row1, row2] =
+    let [ack, base, base_sig, base_key, base_seq, companion, companion_sig, elf, companion_key, state, deployment, enrollment, tenant, zone, tenant_id, node_id, node_key, key_epoch, row1, row2] =
         args
     else {
-        return Err("expected --write-disposable-ledger BASE BASE_SIG BASE_KEY BASE_SEQUENCE COMPANION COMPANION_SIG COLLECTOR_ELF COMPANION_KEY COLLECTOR_STATE SSDB_ENROLLMENT TENANT ZONE SENTINEL_TENANT_ID NODE_ID NODE_PUBLIC_KEY KEY_GENERATION ROW1 ROW2".into());
+        return Err("expected --write-disposable-ledger BASE BASE_SIG BASE_KEY BASE_SEQUENCE COMPANION COMPANION_SIG COLLECTOR_ELF COMPANION_KEY COLLECTOR_STATE SSDB_DEPLOYMENT SSDB_ENROLLMENT TENANT ZONE SENTINEL_TENANT_ID NODE_ID NODE_PUBLIC_KEY KEY_GENERATION ROW1 ROW2".into());
     };
     if ack != ACK {
         return Err("missing explicit disposable-ledger consent; no work performed".into());
@@ -61,10 +62,15 @@ fn run(args: &[String]) -> Result<(), String> {
         &hex(companion_key)?,
     )
     .map_err(|_| "signed collector companion admission failed")?;
+    let paths = NativeLabPaths::open(
+        Path::new(deployment),
+        Path::new(enrollment),
+        Path::new(state),
+    )
+    .map_err(|_| "invalid disposable SSDB or collector state boundary")?;
     let evidence = Lab {
         binding: &binding,
-        endpoint: Path::new(enrollment),
-        collector_state: Path::new(state),
+        paths: &paths,
         receipt_rows,
     }
     .run(&mut collector)
@@ -125,7 +131,7 @@ mod tests {
     #[test]
     fn requires_an_explicit_lab_run_before_opening_files() {
         assert!(run(&[]).unwrap_err().contains(ACK));
-        assert!(run(&vec![String::from("invalid"); 19])
+        assert!(run(&vec![String::from("invalid"); 20])
             .unwrap_err()
             .contains("no work performed"));
     }
