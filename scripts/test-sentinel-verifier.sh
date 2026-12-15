@@ -100,6 +100,14 @@ PY
     sed -i 's/^managed-collector = .*/managed-collector = ["native-ledger", "dep:horizon-central"]/' "$dir/Cargo.toml"
     printf '\n%s\n' 'horizon-central = { path = "central", optional = true }' >> "$dir/Cargo.toml"
     features=--features=managed-collector
+    cp "$root/crates/horizon-sentinel/examples/qualify_collector.rs" "$dir/examples/"
+    cat >> "$dir/Cargo.toml" <<'EXAMPLE'
+
+[[example]]
+name = "qualify_collector"
+required-features = ["managed-collector"]
+test = true
+EXAMPLE
 fi
 cargo generate-lockfile --manifest-path "$dir/Cargo.toml" --offline
 cargo test --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"}
