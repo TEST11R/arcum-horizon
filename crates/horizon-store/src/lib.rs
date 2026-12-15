@@ -2,7 +2,7 @@
 //! The Central service-record storage boundary. Not an authentication layer.
 //! A trusted operator binds each private endpoint to its owning tenant and
 //! provisions the schema below; never accept endpoints from a network caller.
-use horizon_core::advisory::OperationName;
+use horizon_core::advisory::{CurrentService, OperationName};
 use horizon_core::catalogue::{Name, Protocol, ServiceKey};
 use libssdb::client::{
     decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
@@ -63,6 +63,19 @@ impl Stored {
     }
     pub fn manifest(&self) -> Option<&Manifest> {
         self.active.then_some(&self.manifest)
+    }
+
+    /// Borrow only the active, scoped service metadata already validated by
+    /// the native row decoder. A tombstone has no directory projection.
+    pub fn current_service(&self) -> Option<CurrentService<'_>> {
+        let manifest = self.manifest()?;
+        Some(CurrentService {
+            key: &self.key,
+            operations: &manifest.operations,
+            protocol: manifest.protocol,
+            revision: u64::try_from(self.revision).ok()?,
+            max_payload_bytes: manifest.max_payload_bytes,
+        })
     }
 }
 
