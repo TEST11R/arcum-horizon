@@ -21,3 +21,8 @@ sentinel-collect = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "0
 
 [target.'cfg(target_os = "linux")'.dependencies]
 horizon-central = { path = "../horizon-central", optional = true }
+
+[[example]]
+name = "qualify_collector"
+required-features = ["managed-collector"]
+test = true
