@@ -1,7 +1,7 @@
 //! Operator-driven Sentinel collection ticks. This is not a daemon, network
 //! endpoint, credential issuer or deployment-readiness assertion.
 use crate::{
-    collector::{capture_host_memory, CaptureError, SignedMemory},
+    collector::{CaptureError, SampleRequest, SignedMemory, SIGNED_MEMORY_LEN},
     durable::{AdmissionError, CommitIds, SignedFrame},
     Verifier,
 };
@@ -165,13 +165,31 @@ impl<'a> Worker<'a> {
         ids: TickIds,
         sign: impl FnOnce(&[u8]) -> Result<[u8; 64], CaptureError>,
     ) -> Result<Outcome, Error> {
+        self.tick_with_sample(ids, |request| request.capture(sign))
+    }
+
+    /// Ingest only the bounded response to the worker-allocated request.
+    /// The trusted adapter is responsible for bounded I/O and authenticating
+    /// its collector transport. This does not move private keys into Central.
+    pub fn tick_from_collector(
+        &mut self,
+        ids: TickIds,
+        collect: impl FnOnce(SampleRequest) -> Result<[u8; SIGNED_MEMORY_LEN], CaptureError>,
+    ) -> Result<Outcome, Error> {
+        self.tick_with_sample(ids, |request| request.decode_response(&collect(request)?))
+    }
+
+    fn tick_with_sample(
+        &mut self,
+        ids: TickIds,
+        collect: impl FnOnce(SampleRequest) -> Result<SignedMemory, CaptureError>,
+    ) -> Result<Outcome, Error> {
         self.state.tick(Instant::now(), |sequence| {
-            let memory = capture_host_memory(
-                NodeId(self.binding.node),
-                TenantId(self.binding.sentinel_tenant),
+            let memory = collect(SampleRequest {
+                node: NodeId(self.binding.node),
+                tenant: TenantId(self.binding.sentinel_tenant),
                 sequence,
-                sign,
-            )
+            })
             .map_err(Error::Capture)?;
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -199,7 +217,7 @@ impl<'a> Worker<'a> {
                         .inspect(ids.lookup_receipt, ids.read_receipt, &expected)
                 },
             );
-            if result.is_err() {
+            if result.as_ref().is_err_and(requires_reconciliation) {
                 self.unresolved = Some(memory);
             }
             result
@@ -229,6 +247,15 @@ fn run_and_confirm(
     match readback().map_err(Error::ReceiptReadFailed)? {
         ReceiptState::Exact => Ok(generation),
         other => Err(Error::ReceiptNotConfirmed(other)),
+    }
+}
+
+fn requires_reconciliation(error: &Error) -> bool {
+    match error {
+        // The canonical verifier rejects this before the store is called.
+        Error::Record(AdmissionError::Verification(_)) => false,
+        Error::Record(_) | Error::ReceiptReadFailed(_) | Error::ReceiptNotConfirmed(_) => true,
+        _ => false,
     }
 }
 
@@ -303,10 +330,7 @@ impl Schedule {
         match attempt(next) {
             Ok(receipt) => Ok(Outcome::Confirmed(receipt)),
             Err(e) => {
-                if matches!(
-                    e,
-                    Error::Record(_) | Error::ReceiptReadFailed(_) | Error::ReceiptNotConfirmed(_)
-                ) {
+                if requires_reconciliation(&e) {
                     self.blocked = true;
                 }
                 Err(e)
@@ -318,6 +342,31 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_write_signature_denial_does_not_latch_reconciliation() {
+        let now = Instant::now();
+        let mut schedule = Schedule::new(Duration::from_secs(1), 8).unwrap();
+        assert_eq!(
+            schedule.tick(now, |_| Err(Error::Record(AdmissionError::Verification(
+                crate::Denial::BadEnvelope
+            )))),
+            Err(Error::Record(AdmissionError::Verification(
+                crate::Denial::BadEnvelope
+            )))
+        );
+        assert_eq!(
+            schedule.tick(now, |_| panic!("no immediate retry")),
+            Ok(Outcome::NotDue)
+        );
+        assert_eq!(
+            schedule.tick(now + Duration::from_secs(1), |next| {
+                assert_eq!(next.get(), 10);
+                Ok(17)
+            }),
+            Ok(Outcome::Confirmed(17))
+        );
+    }
 
     #[test]
     fn recovery_requires_an_exact_receipt_and_a_current_active_checkpoint() {

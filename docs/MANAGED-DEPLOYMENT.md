@@ -62,3 +62,17 @@ metadata, Sentinel executable packaging, installer, key rotation, actual
 component startup and upgrade/rollback qualification remain open.
 
 See [mandatory source references](REFERENCE-GUIDE.md); process lifecycle, package compatibility, actual startup, transactional policy publication, and release qualification remain open.
+
+## Sentinel collector handoff
+
+The Central worker allocates a node, tenant and sequence for each collection
+attempt. The collector can return an exact 149-byte local record: node and
+tenant (16 bytes each), big-endian sequence (8), nonce (16), big-endian
+Unix milliseconds (8), the 21-byte memory payload, and the original 64-byte
+Sentinel signature. The worker rejects length and identity mismatches and
+invalid memory statistics before calling native admission. It still uses
+canonical Sentinel verification and then an exact independent SSDB receipt
+read. A known verifier rejection precedes persistence and is not an
+ambiguous write; later uncertain storage outcomes still block writes until
+read-only reconciliation. The adapter must bound I/O and authenticate its
+collector; this contract installs no transport, daemon or signing key.

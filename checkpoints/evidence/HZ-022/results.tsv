@@ -1,0 +1,7 @@
+action	status	evidence
+base tree	0	89490fd8d1ad9a07e08b2b05d4c111bbe9059b38
+rustc --version	0	1.89.0 with verified distribution archives
+sh scripts/test-sentinel-verifier.sh (pinned Sentinel and libssdb)	0	16 tests with native-ledger, strict Clippy and fmt passed
+env -u SSDB_SOURCE sh scripts/test-sentinel-verifier.sh	0	8 base tests, strict Clippy and fmt passed
+sh scripts/build-local.sh	0	23 core tests passed
+live managed collector or native receipt	NOT_RUN	no process deployment or live SSDB transaction
