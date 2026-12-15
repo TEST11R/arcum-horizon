@@ -9,7 +9,9 @@ fn name(value: &str) -> Name {
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    assert_eq!(args.len(), 2);
+    assert!(matches!(args.len(), 2 | 3));
+    let publish = args.get(2).is_some_and(|mode| mode == "--publish");
+    assert!(args.len() == 2 || publish);
     let addr: std::net::SocketAddrV4 = args[0].parse().expect("loopback address");
     assert_eq!(*addr.ip(), Ipv4Addr::LOCALHOST);
     let origin = format!("https://{addr}");
@@ -36,19 +38,27 @@ fn main() {
         },
         service: name("items"),
     };
-    match client.check_readiness_canary(
-        "at_fixture",
-        &name("app-1"),
-        &key,
-        Proofs {
-            introspect: Some("proof-introspect"),
-            authorize: Some("proof-authorize"),
-        },
-    ) {
-        Ok(decision) => {
-            assert!(decision.is_unexpired());
-            println!("allow:{}", decision.id());
-        }
+    let proofs = Proofs {
+        introspect: Some("proof-introspect"),
+        authorize: Some("proof-authorize"),
+    };
+    let result = if publish {
+        client
+            .catalogue_publish("at_fixture", &name("app-1"), &key, proofs)
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                decision.id().to_owned()
+            })
+    } else {
+        client
+            .check_readiness_canary("at_fixture", &name("app-1"), &key, proofs)
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                decision.id().to_owned()
+            })
+    };
+    match result {
+        Ok(id) => println!("allow:{id}"),
         Err(denial) => println!("deny:{denial:?}"),
     }
 }

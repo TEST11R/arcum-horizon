@@ -11,6 +11,7 @@ import time
 
 AUD = "https://central.example.test/catalogue"
 ACTION = "mcp.horizon.catalogue.read"
+PUBLISH = "mcp.horizon.catalogue.publish"
 RESOURCE = "horizon.catalogue/owner/EU1/shop/one/items"
 
 
@@ -21,6 +22,8 @@ def openssl(directory, *args):
 def scenario(probe, directory, context, mode, outcome, expected_routes):
     seen = []
     issues = []
+    publish = mode.startswith("publish-")
+    action = PUBLISH if publish else ACTION
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -60,15 +63,15 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 elif mode == "inactive":
                     self.data(dict(active=False))
                 else:
-                    self.data(dict(active=True, tenant="owner", principal_id="app-1", scope=ACTION,
+                    self.data(dict(active=True, tenant="owner", principal_id="app-1", scope=ACTION if mode == "publish-read-token" else action,
                                    exp=int(time.time())+120, aud=["https://outside.example.test"] if mode == "audience" else [AUD]))
-            elif self.path == "/v1/authorize" and data == {"action": ACTION, "resource": RESOURCE}:
+            elif self.path == "/v1/authorize" and data == {"action": action, "resource": RESOURCE}:
                 if mode == "redirect":
                     self.data({}, 307, "/tripwire")
                 elif mode == "revoked":
                     self.data(dict(error="unauthenticated"), 401)
                 else:
-                    self.data(dict(id="dec_fixture", effect="allow", policy_version="v1", action=ACTION,
+                    self.data(dict(id="dec_fixture", effect="allow", policy_version="v1", action=ACTION if mode == "publish-read-echo" else action,
                                    resource=RESOURCE, tenant="owner", obligations=[],
                                    reason="x"*9000 if mode == "oversized" else "policy", cache_ms=60000))
             else:
@@ -80,8 +83,10 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            result = subprocess.run([probe, f"127.0.0.1:{server.server_port}", "--untrusted" if mode == "no-ca" else str(directory/"ca.pem")],
-                                    check=True, text=True, capture_output=True, timeout=15)
+            args = [probe, f"127.0.0.1:{server.server_port}", "--untrusted" if mode == "no-ca" else str(directory/"ca.pem")]
+            if publish:
+                args.append("--publish")
+            result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)
         finally:
             server.shutdown()
             worker.join()
@@ -114,6 +119,9 @@ def main():
             ("revoked", "deny:Rejected", full),
             ("oversized", "deny:InvalidReply", full),
             ("no-ca", "deny:Unavailable", []),
+            ("publish-allow", "allow:dec_fixture", full),
+            ("publish-read-token", "deny:WrongScope", inspect),
+            ("publish-read-echo", "deny:WrongScope", full),
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)
 

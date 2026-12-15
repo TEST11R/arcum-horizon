@@ -180,7 +180,7 @@ impl Client {
     }
 
     /// Uses canonical Auth authorize and introspection with a distinct exact
-    /// publication action. Read-only tokens and unbound bearer use are denied.
+    /// publication action. Read-only tokens and missing proofs are denied.
     pub fn catalogue_publish(
         &self,
         token: &str,
