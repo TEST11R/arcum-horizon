@@ -64,3 +64,25 @@ fn process_error_kind(failure: &collector_process::Error) -> io::ErrorKind {
         C::Io(err) => err.kind(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_busy_and_invalid_output_remain_transport_failures() {
+        use collector_process::Error as C;
+        for (error, kind) in [
+            (C::Timeout, io::ErrorKind::TimedOut),
+            (C::OutstandingChild, io::ErrorKind::WouldBlock),
+            (C::Request, io::ErrorKind::InvalidInput),
+            (C::Framing, io::ErrorKind::InvalidData),
+            (
+                C::Io(io::ErrorKind::PermissionDenied.into()),
+                io::ErrorKind::PermissionDenied,
+            ),
+        ] {
+            assert_eq!(process_error_kind(&error), kind);
+        }
+    }
+}
