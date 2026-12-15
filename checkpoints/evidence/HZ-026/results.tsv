@@ -1,0 +1,10 @@
+action	status	evidence
+base tree	0	e6712ef6349841e272977cc2400a9deabf3b3a98
+rustc --version	0	1.89.0 with verified distribution archives
+preliminary runner execution during edit	2	interrupted in-place shell parse, superseded by complete rerun
+sh -n scripts/test-sentinel-verifier.sh	0	final script syntax
+HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	19 tests, strict Clippy, fmt and pipe fixture
+sh scripts/test-sentinel-verifier.sh	0	18 native-enabled tests, strict Clippy, fmt and pipe fixture
+env -u SSDB_SOURCE sh scripts/test-sentinel-verifier.sh	0	10 base tests, strict Clippy, fmt and pipe fixture
+sh scripts/build-local.sh	0	23 core tests passed
+managed release and live native receipt	NOT_RUN	no native deployment touched

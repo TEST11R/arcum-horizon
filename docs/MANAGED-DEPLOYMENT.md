@@ -104,3 +104,13 @@ reap before another collection. It does not terminate process groups, force
 kill, adopt external processes, or supply durable supervision across a
 supervisor restart. A matching frame and zero exit still do not establish
 signature authenticity, native persistence, or readiness.
+
+The optional Linux `managed-collector` feature composes the admitted
+process with the canonical Sentinel worker. It frames a worker-allocated
+request, passes back only a bounded correlated sample, and returns a
+confirmed observation only after exact native receipt readback. Process
+errors leave the native write path untouched and are not considered commit
+ambiguity. Receipt evidence is per tick, not cached readiness or a restart
+journal. No signing private key passes through this adapter. Production
+process provisioning and independence of the signing boundary remain
+deployment requirements.
