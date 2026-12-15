@@ -1,0 +1,21 @@
+# Central Horizon managed deployment
+
+Owner direction, 2026-12-15: Horizon operates and manages the complete Central deployment. Arcum Auth and Arcum Sentinel ship with it as first-party components, not separately installed products that the operator must assemble by hand. The Horizon runtime, management code, and integration adapters are Rust. SSDB-GRID is the sole authoritative database. No legacy runtime, file-rack fallback, SQL service, or second engine is allowed.
+
+| Component | Managed by Horizon | Authority it retains |
+| --- | --- | --- |
+| SSDB-GRID | Package selection, isolated process lifecycle, typed schema provisioning, native readiness, maintenance | Authoritative storage, per-component credentials and custody, crash recovery |
+| Arcum Auth | Package, private service startup/configuration, health, upgrades | Standalone identity, token, key, scope and revocation authority. Horizon does not issue substitute credentials. |
+| Arcum Sentinel | Package, canonical collector and verifier integration, health and upgrades | Evidence origin, freshness, replay semantics and independent verification. An observation is not permission. |
+| Central Horizon | Single operator surface and reconciler, dependency orchestration, guarded rolling operations and rollback reporting | Registry, advisory coordination, and explicitly scoped operator actions; no unscoped bypass of Auth, Sentinel or SSDB |
+
+The Rust readiness planner in `horizon_core::managed` is the initial decision layer. Enacting its decisions requires a supervisor that owns the actual child handle and performs the declared probes. It is not a running supervisor or release.
+
+## First-party and inbuilt does not mean shared authority
+
+- Arcum Auth remains a standalone process bundled in the Central release. Its deployment must explicitly supply the private `ARCUM_SSDB_CONNECTION`; build-time components or a launch error must never cause it to fall back to the standalone application's air-gap file rack. Readiness requires a real native round trip as well as Auth reporting normal, bootstrapped and backed by SSDB-GRID, not merely the child PID or an HTTP 200.
+- Reuse the exact pinned Arcum Sentinel libraries and original components. The pinned `sentinel` binary provides diagnostics such as `version`, `sample`, and `posture`, not a long-running service command. `posture` opens a connection descriptor and can return exit 0 even when the store is down. Do not report a running collector/service, verified native persistence or a managed restart from those commands. The qualified collector/runtime composition is still to be built.
+- Provision separate SSDB enrollments and state scopes for Central, Auth and Sentinel, with private connection files and no shared master password, shared signing secrets or component-accessible database socket beyond its scope. Horizon may manage lifecycle without receiving the components' signing authority or exposing their internals.
+- Separate configured, started, ready, degraded, blocked and verified-upgrade states. Start SSDB first and prove the required native operations; then start eligible dependent components; gate readiness before reporting operational status. Shutdown and retirement follow dependency order. A verified lifecycle or upgrade needs supervised real processes, pinned signed manifests, readiness on the actual new build, fault/stop tests, and recovery evidence. A staged filesystem tree or a synthetic fixture alone is not deployment.
+
+See [mandatory source references](REFERENCE-GUIDE.md); process lifecycle, package compatibility, actual startup, transactional policy publication, and release qualification remain open.

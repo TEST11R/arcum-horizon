@@ -3,4 +3,5 @@
 //! No server, network, storage backend or execution authority.
 pub mod advisory;
 pub mod catalogue;
+pub mod managed;
 pub mod policy;

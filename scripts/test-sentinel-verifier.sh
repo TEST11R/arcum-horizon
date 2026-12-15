@@ -52,6 +52,7 @@ if [ -n "${SSDB_SOURCE:-}" ]; then
     check_ssdb compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
     mkdir -p "$dir/store/src"
     cp "$root/crates/horizon-store/src/"*.rs "$dir/store/src/"
+    cp -R "$root/crates/horizon-store/src/nonce" "$dir/store/src/"
     cat > "$dir/store/Cargo.toml" <<STORE
 [workspace]
 [package]

@@ -1,0 +1,531 @@
+//! Same-table policy-stamp fence and regional nonce receipt.
+//! Storage primitive only: a trusted policy producer must own all writes.
+//! Do not use receipts to disclose a preflight result or enable execution.
+use super::{material, Receipt, ReceiptState};
+use crate::{ensure_origin, mutation, open_private_table, read_error, Error};
+use horizon_core::catalogue::{Name, ZoneKey};
+use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
+use std::{num::NonZeroU64, path::Path, sync::Arc};
+
+pub const TABLE: &str = "horizon-preflight";
+pub const SCHEMA: [&str; 5] = ["!text", "integer", "bytes", "boolean", "bytes"];
+const COLUMNS: [u8; 5] = [0, 1, 2, 3, 4];
+
+/// Reference to a producer's complete authoritative snapshot, not a digest of
+/// caller input. No equality on this structure can establish authority by itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PolicyStamp {
+    pub revision: NonZeroU64,
+    pub fingerprint: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PolicyValue {
+    stamp: PolicyStamp,
+    active: bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Snapshot {
+    origin: Arc<()>,
+    zone: ZoneKey,
+    row: NonZeroU64,
+    row_version: NonZeroU64,
+    policy: PolicyValue,
+}
+
+impl Snapshot {
+    /// A blocked snapshot provides no eligible fingerprint.
+    pub fn active_stamp(&self) -> Option<PolicyStamp> {
+        self.policy.active.then_some(self.policy.stamp)
+    }
+}
+
+/// One enrollment is authoritative for this scope. Legacy nonce-only writes
+/// in the other table must not be used as an alternate admission path.
+pub struct Fence {
+    origin: Arc<()>,
+    tenant: Name,
+    session: Session,
+}
+
+struct NativeRow {
+    row: NonZeroU64,
+    version: NonZeroU64,
+    fields: Vec<Scalar>,
+}
+
+impl Fence {
+    /// Scope/profile must be supplied by trusted Central operator configuration.
+    pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+        let session = open_private_table(endpoint, TABLE, SCHEMA.len())?;
+        Ok(Self {
+            origin: Arc::new(()),
+            tenant,
+            session,
+        })
+    }
+
+    /// Bootstrap blocked: a producer must explicitly install current policy.
+    pub fn provision(&self, id: [u8; 16], row: NonZeroU64, zone: &ZoneKey) -> Result<u64, Error> {
+        let key = policy_key(&self.tenant, zone)?;
+        let blocked = PolicyValue {
+            stamp: PolicyStamp {
+                revision: NonZeroU64::MIN,
+                fingerprint: [0; 32],
+            },
+            active: false,
+        };
+        mutation(self.session.submit(
+            id,
+            &Operation::Insert {
+                row: row.get(),
+                values: &policy_fields(&key, &blocked)?,
+            },
+        ))
+    }
+
+    pub fn load(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        zone: &ZoneKey,
+    ) -> Result<Option<Snapshot>, Error> {
+        let key = policy_key(&self.tenant, zone)?;
+        let Some(row) = self.read_row(locate_id, read_id, &key)? else {
+            return Ok(None);
+        };
+        let policy = decode_policy(&key, &row.fields)?;
+        Ok(Some(Snapshot {
+            origin: self.origin.clone(),
+            zone: zone.clone(),
+            row: row.row,
+            row_version: row.version,
+            policy,
+        }))
+    }
+
+    /// Install the digest of a complete snapshot, or pass None to block. Both
+    /// use the same row CAS as nonce writes and advance the business revision.
+    /// A broken or disconnected producer must not keep a stale stamp active.
+    pub fn publish(
+        &self,
+        id: [u8; 16],
+        current: &Snapshot,
+        authoritative_digest: Option<[u8; 32]>,
+    ) -> Result<u64, Error> {
+        ensure_origin(&self.origin, &current.origin)?;
+        let key = policy_key(&self.tenant, &current.zone)?;
+        let next = successor(current.policy, authoritative_digest)?;
+        mutation(self.session.submit(
+            id,
+            &Operation::Update {
+                row: current.row.get(),
+                version: current.row_version.get(),
+                values: &policy_fields(&key, &next)?,
+            },
+        ))
+    }
+
+    /// Record the result of a trusted policy evaluation *if* the exact active
+    /// stamp is still current. This cannot replace the policy evaluation.
+    /// One native commit includes the policy row CAS and unique nonce insert.
+    /// No retry on ambiguity: inspect the original receipt with fresh IDs.
+    pub fn record_checked(
+        &self,
+        id: [u8; 16],
+        row: NonZeroU64,
+        current: &Snapshot,
+        stamp_used: PolicyStamp,
+        receipt: &Receipt<'_>,
+    ) -> Result<u64, Error> {
+        ensure_origin(&self.origin, &current.origin)?;
+        let pk = policy_key(&self.tenant, &current.zone)?;
+        check(current, stamp_used, &receipt.intent.scope.destination)?;
+        let (rk, evidence) = wrapped_material(&self.tenant, receipt)?;
+        let policy = policy_fields(&pk, &current.policy)?;
+        let receipt = receipt_fields(&rk, &stamp_used, &evidence)?;
+        let changes = pair(current, row, &policy, &receipt)?;
+        mutation(
+            self.session
+                .submit(id, &Operation::Commit { changes: &changes }),
+        )
+    }
+
+    /// Equality here is historical storage evidence. NotFound does not prove
+    /// that an in-flight mutation cannot commit. Neither result grants replay.
+    pub fn inspect(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        stamp_used: PolicyStamp,
+        receipt: &Receipt<'_>,
+    ) -> Result<ReceiptState, Error> {
+        let (key, evidence) = wrapped_material(&self.tenant, receipt)?;
+        let _ = receipt_fields(&key, &stamp_used, &evidence)?;
+        let Some(row) = self.read_row(locate_id, read_id, &key)? else {
+            return Ok(ReceiptState::NotFound);
+        };
+        compare_receipt(&key, stamp_used, &evidence, &row.fields)
+    }
+
+    fn read_row(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        key: &str,
+    ) -> Result<Option<NativeRow>, Error> {
+        let Some(row) = self
+            .session
+            .locate(locate_id, 0, ScalarRef::Text(key))
+            .map_err(read_error)?
+        else {
+            return Ok(None);
+        };
+        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+        let Outcome::Data { version, bytes } = self
+            .session
+            .read(read_id, row.get(), &COLUMNS)
+            .map_err(read_error)?
+        else {
+            return Err(Error::UnexpectedReply);
+        };
+        let version = NonZeroU64::new(version).ok_or(Error::UnexpectedReply)?;
+        Ok(Some(NativeRow {
+            row,
+            version,
+            fields: decode_scalars(&bytes).map_err(|_| Error::Schema)?,
+        }))
+    }
+}
+
+fn policy_key(tenant: &Name, zone: &ZoneKey) -> Result<String, Error> {
+    if tenant != &zone.tenant {
+        return Err(Error::Scope);
+    }
+    Ok(format!("p|{}|{}", tenant.as_str(), zone.zone.as_str()))
+}
+
+fn wrapped_material(tenant: &Name, receipt: &Receipt<'_>) -> Result<(String, Vec<u8>), Error> {
+    let (key, data) = material(tenant, receipt)?;
+    Ok((format!("r|{key}"), data))
+}
+
+fn revision(stamp: &PolicyStamp, active: bool) -> Result<i64, Error> {
+    if active == (stamp.fingerprint == [0; 32]) {
+        return Err(Error::InvalidManifest);
+    }
+    i64::try_from(stamp.revision.get()).map_err(|_| Error::InvalidManifest)
+}
+
+fn successor(current: PolicyValue, digest: Option<[u8; 32]>) -> Result<PolicyValue, Error> {
+    let next = current
+        .stamp
+        .revision
+        .get()
+        .checked_add(1)
+        .and_then(NonZeroU64::new)
+        .ok_or(Error::InvalidManifest)?;
+    let active = digest.is_some();
+    let stamp = PolicyStamp {
+        revision: next,
+        fingerprint: digest.unwrap_or([0; 32]),
+    };
+    revision(&stamp, active)?;
+    Ok(PolicyValue { stamp, active })
+}
+
+fn check(current: &Snapshot, used: PolicyStamp, zone: &ZoneKey) -> Result<(), Error> {
+    if &current.zone != zone {
+        return Err(Error::Scope);
+    }
+    if !current.policy.active {
+        return Err(Error::Withdrawn);
+    }
+    if current.policy.stamp != used {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn policy_fields<'a>(key: &'a str, value: &'a PolicyValue) -> Result<[ScalarRef<'a>; 5], Error> {
+    Ok([
+        ScalarRef::Text(key),
+        ScalarRef::Integer(revision(&value.stamp, value.active)?),
+        ScalarRef::Bytes(&value.stamp.fingerprint),
+        ScalarRef::Boolean(value.active),
+        ScalarRef::Bytes(&[]),
+    ])
+}
+
+fn receipt_fields<'a>(
+    key: &'a str,
+    stamp: &'a PolicyStamp,
+    bytes: &'a [u8],
+) -> Result<[ScalarRef<'a>; 5], Error> {
+    Ok([
+        ScalarRef::Text(key),
+        ScalarRef::Integer(revision(stamp, true)?),
+        ScalarRef::Bytes(&stamp.fingerprint),
+        ScalarRef::Boolean(true),
+        ScalarRef::Bytes(bytes),
+    ])
+}
+
+fn parse<'a>(key: &str, fields: &'a [Scalar]) -> Result<(PolicyValue, &'a [u8]), Error> {
+    let [Scalar::Text(found), Scalar::Integer(rev), Scalar::Bytes(fingerprint), Scalar::Boolean(active), Scalar::Bytes(data)] =
+        fields
+    else {
+        return Err(Error::Schema);
+    };
+    if found != key {
+        return Err(Error::Scope);
+    }
+    let stamp = PolicyStamp {
+        revision: u64::try_from(*rev)
+            .ok()
+            .and_then(NonZeroU64::new)
+            .ok_or(Error::Schema)?,
+        fingerprint: fingerprint
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::Schema)?,
+    };
+    revision(&stamp, *active).map_err(|_| Error::Schema)?;
+    Ok((
+        PolicyValue {
+            stamp,
+            active: *active,
+        },
+        data,
+    ))
+}
+
+fn decode_policy(key: &str, fields: &[Scalar]) -> Result<PolicyValue, Error> {
+    let (value, body) = parse(key, fields)?;
+    if !body.is_empty() {
+        return Err(Error::Schema);
+    }
+    Ok(value)
+}
+
+fn compare_receipt(
+    key: &str,
+    stamp: PolicyStamp,
+    evidence: &[u8],
+    fields: &[Scalar],
+) -> Result<ReceiptState, Error> {
+    let (value, body) = parse(key, fields)?;
+    if !value.active || !body.starts_with(b"HZNR\x01") {
+        return Err(Error::Schema);
+    }
+    if value.stamp == stamp && body == evidence {
+        Ok(ReceiptState::Exact)
+    } else {
+        Ok(ReceiptState::Conflicting)
+    }
+}
+
+fn pair<'a>(
+    current: &Snapshot,
+    receipt_row: NonZeroU64,
+    policy: &'a [ScalarRef<'a>],
+    receipt: &'a [ScalarRef<'a>],
+) -> Result<[Change<'a>; 2], Error> {
+    let update = Change::Update {
+        row: current.row.get(),
+        version: current.row_version.get(),
+        values: policy,
+    };
+    let insert = Change::Insert {
+        row: receipt_row.get(),
+        values: receipt,
+    };
+    match current.row.cmp(&receipt_row) {
+        std::cmp::Ordering::Less => Ok([update, insert]),
+        std::cmp::Ordering::Greater => Ok([insert, update]),
+        std::cmp::Ordering::Equal => Err(Error::InvalidManifest),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nonce::RecordedDecision;
+    use horizon_core::{
+        advisory::{IntentBinding, OperationName, OperationScope, WorkerClass},
+        catalogue::{AppKey, ServiceKey},
+    };
+    fn name(n: &str) -> Name {
+        Name::parse(n).unwrap()
+    }
+    fn zone(n: &str) -> ZoneKey {
+        ZoneKey {
+            tenant: name("owner"),
+            zone: name(n),
+        }
+    }
+    fn active() -> Snapshot {
+        Snapshot {
+            origin: Arc::new(()),
+            zone: zone("EU2"),
+            row: NonZeroU64::new(42).unwrap(),
+            row_version: NonZeroU64::new(9).unwrap(),
+            policy: PolicyValue {
+                stamp: PolicyStamp {
+                    revision: NonZeroU64::MIN,
+                    fingerprint: [1; 32],
+                },
+                active: true,
+            },
+        }
+    }
+    fn intent() -> IntentBinding {
+        IntentBinding {
+            scope: OperationScope {
+                service: ServiceKey {
+                    app: AppKey {
+                        zone: zone("EU1"),
+                        app: name("shop"),
+                        deployment: name("one"),
+                    },
+                    service: name("inventory"),
+                },
+                destination: zone("EU2"),
+                operation: OperationName::parse("list").unwrap(),
+                worker_class: WorkerClass::ActionMcp,
+            },
+            intent_nonce: [3; 16],
+            payload_sha256: [4; 32],
+            catalogue_revision: 2,
+            grant_revision: 3,
+            workflow_revision: 4,
+            worker: name("worker"),
+        }
+    }
+    fn receipt(intent: &IntentBinding) -> Receipt<'_> {
+        Receipt {
+            admission_nonce: [2; 16],
+            intent,
+            application_key: [5; 32],
+            region_key: [6; 32],
+            admitted_at_seconds: 111,
+            decision: RecordedDecision::PolicyEligibleAdvisory,
+        }
+    }
+
+    #[test]
+    fn stale_or_blocked_snapshot_and_wrong_region_deny() {
+        let mut snapshot = active();
+        let current = snapshot.active_stamp().unwrap();
+        assert_eq!(check(&snapshot, current, &zone("EU2")), Ok(()));
+        assert_eq!(check(&snapshot, current, &zone("US1")), Err(Error::Scope));
+        let mut forged = current;
+        forged.fingerprint = [2; 32];
+        assert_eq!(
+            check(&snapshot, forged, &snapshot.zone),
+            Err(Error::Rejected)
+        );
+        snapshot.policy = successor(snapshot.policy, None).unwrap();
+        assert_eq!(snapshot.active_stamp(), None);
+        assert_eq!(
+            check(&snapshot, current, &snapshot.zone),
+            Err(Error::Withdrawn)
+        );
+        snapshot.policy = successor(snapshot.policy, Some(current.fingerprint)).unwrap();
+        assert_eq!(snapshot.active_stamp().unwrap().revision.get(), 3);
+        assert_eq!(
+            check(&snapshot, current, &snapshot.zone),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            successor(snapshot.policy, Some([0; 32])),
+            Err(Error::InvalidManifest)
+        );
+        let max = PolicyValue {
+            stamp: PolicyStamp {
+                revision: NonZeroU64::new(i64::MAX as u64).unwrap(),
+                fingerprint: [3; 32],
+            },
+            active: true,
+        };
+        assert_eq!(successor(max, Some([4; 32])), Err(Error::InvalidManifest));
+    }
+
+    #[test]
+    fn key_is_regional_and_uses_the_admission_not_the_intent_nonce() {
+        let mut i = intent();
+        let tenant = name("owner");
+        let (first, body) = wrapped_material(&tenant, &receipt(&i)).unwrap();
+        i.intent_nonce = [7; 16];
+        let (second, edited) = wrapped_material(&tenant, &receipt(&i)).unwrap();
+        assert_eq!(first, second);
+        assert_ne!(body, edited);
+        assert!(first.starts_with("r|owner|EU2|"));
+        assert_eq!(
+            policy_key(&tenant, &i.scope.destination).unwrap(),
+            "p|owner|EU2"
+        );
+        assert_eq!(
+            wrapped_material(&name("other"), &receipt(&i)),
+            Err(Error::Scope)
+        );
+    }
+
+    #[test]
+    fn batch_carries_current_row_version_and_immutable_receipt() {
+        let p = active();
+        let policy = policy_fields("policy", &p.policy).unwrap();
+        let r = receipt_fields("receipt", &p.policy.stamp, b"HZNR\x01body").unwrap();
+        let update = Change::Update {
+            row: 42,
+            version: 9,
+            values: &policy,
+        };
+        for row in [1, 43] {
+            let insert = Change::Insert { row, values: &r };
+            let expected = if row < 42 {
+                [insert, update]
+            } else {
+                [update, insert]
+            };
+            assert_eq!(
+                pair(&p, NonZeroU64::new(row).unwrap(), &policy, &r),
+                Ok(expected)
+            );
+        }
+        assert_eq!(pair(&p, p.row, &policy, &r), Err(Error::InvalidManifest));
+    }
+
+    #[test]
+    fn audit_receipt_binds_policy_exactly_and_is_not_a_policy_row() {
+        let p = active();
+        let stamp = p.policy.stamp;
+        let evidence = b"HZNR\x01one";
+        let r = [
+            Scalar::Text("receipt".into()),
+            Scalar::Integer(1),
+            Scalar::Bytes(vec![1; 32]),
+            Scalar::Boolean(true),
+            Scalar::Bytes(evidence.to_vec()),
+        ];
+        assert_eq!(
+            compare_receipt("receipt", stamp, evidence, &r),
+            Ok(ReceiptState::Exact)
+        );
+        assert_eq!(
+            compare_receipt("receipt", stamp, b"HZNR\x01two", &r),
+            Ok(ReceiptState::Conflicting)
+        );
+        let changed = successor(p.policy, Some([2; 32])).unwrap().stamp;
+        assert_eq!(
+            compare_receipt("receipt", changed, evidence, &r),
+            Ok(ReceiptState::Conflicting)
+        );
+        assert_eq!(
+            compare_receipt("different", stamp, evidence, &r),
+            Err(Error::Scope)
+        );
+        assert_eq!(decode_policy("receipt", &r), Err(Error::Schema));
+    }
+}

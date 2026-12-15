@@ -8,6 +8,8 @@ use horizon_core::{
 use libssdb::client::{decode_scalars, Operation};
 use std::{fmt::Write, num::NonZeroU64, path::Path};
 
+pub mod fenced;
+
 pub const TABLE: &str = "horizon-nonces";
 pub const SCHEMA: [&str; 2] = ["!text", "bytes"];
 

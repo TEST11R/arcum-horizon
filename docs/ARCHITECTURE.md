@@ -63,3 +63,7 @@ See [Application service federation](APPLICATION-SERVICE-FEDERATION.md) for dyna
 ## Mandatory implementation sources
 
 Follow [Reference guide](REFERENCE-GUIDE.md). All new Horizon-owned executable components are Rust; legacy Arcum and historical v3.7 behavior must be preserved through source mapping and tests, not by running a legacy backend. SSDB-GRID is the sole authoritative store. External applications and provider services are separate boundaries.
+
+## Managed first-party deployment
+
+Horizon manages the whole Central deployment in Rust, with SSDB-GRID as the only authoritative database. Bundled Arcum Auth runs as its own authority service, and bundled Arcum Sentinel retains its independent verification boundary. See [Managed deployment](MANAGED-DEPLOYMENT.md) for ownership, process boundaries and readiness requirements.

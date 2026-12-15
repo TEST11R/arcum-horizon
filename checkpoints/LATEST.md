@@ -1,3 +1,3 @@
-# Current checkpoint: HZ-010
+# Current checkpoint: HZ-011
 
-See [HZ-010](HZ-010.md) and its [action record](evidence/HZ-010/results.tsv): the canonical Sentinel verifier is wired to native replay receipts with version-fenced checkpoints. Local tests and native schemas passed. The database transaction over the live socket, signed collector delivery, and atomic regional preflight remain unqualified. 0/11 formal gates closed.
+See [HZ-011](HZ-011.md), its [action record](evidence/HZ-011/results.tsv) and [managed deployment](../docs/MANAGED-DEPLOYMENT.md). Added a native regional policy/nonce transaction fence and Rust readiness planning for Horizon’s bundled components. Real policy publication, live transactions, managed startup and release are not yet qualified. 0/11 formal gates closed.

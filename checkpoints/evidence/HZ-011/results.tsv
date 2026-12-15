@@ -1,0 +1,12 @@
+check	status	exit	evidence
+central_source_snapshot	PASS	0	Verified exact HZ-010 source tree; unmodified archive object preserved by hash
+rust_toolchain	PASS	0	Fresh sandbox; Rust 1.89.0 five toolchain component hashes verified, local prefix only
+engine_build	PASS	0	190 exact upstream blobs verified; locked pinned SSDB build; SHA-256 b658a7a7591c3b688535919d0e7133df26023fa1a772cb4485ec1f86fae8e3ef
+first_preflight_fixture_build	FAILED	101	Borrow lifetime from fixture closure blocked mutation of test intent; explicit helper lifetime fixed it
+store_and_native_schema	PASS	0	23 tests including 4 new fence cases; strict Clippy; pinned engine created nine private fixture enrollments and typed preflight table
+rust_readiness_and_core	PASS	0	22 tests including 4 new managed-service cases; build, formatting and strict Clippy
+combined_central_regression	PASS	0	4 orchestration tests and 8 loopback TLS cases with the unchanged combined lock; strict Clippy passed
+managed_authority_reference	PASS	0	Reviewed exact Arcum Auth README and Sentinel pinned control and store source; posture lacks a live round trip and CLI lacks a daemon command
+live_runtime_tests	NOT_RUN	-	Known AF_UNIX denial applies; full fixture compiled but stale CAS rollback, replay across policy generations and restart not executed
+supervision_and_publisher	OPEN	-	Readiness plans and storage transaction only; no process executor or authoritative policy publisher installed
+deployment	NOT_RUN	-	No live changes and no formal gates closed

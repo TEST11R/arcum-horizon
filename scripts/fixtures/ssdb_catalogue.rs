@@ -25,6 +25,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("preflight-") {
+        return preflight_run(&action, &endpoint, key);
+    }
     if action.starts_with("evidence-") {
         return evidence_run(&action, &endpoint, key.app.zone);
     }
@@ -457,6 +460,129 @@ fn evidence_run(action: &str, endpoint: &str, zone: ZoneKey) -> Result<(), Error
                 Err(Error::Withdrawn)
             );
             println!("evidence-restart-receipt-reconciliation-and-revocation-cas");
+        }
+        _ => return Err(Error::InvalidManifest),
+    }
+    Ok(())
+}
+
+fn preflight_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), Error> {
+    use horizon_store::nonce::fenced::Fence;
+    let n = |s| Name::parse(s).unwrap();
+    let destination = service.app.zone.clone();
+    let mut binding = IntentBinding {
+        scope: OperationScope {
+            service,
+            destination: destination.clone(),
+            operation: OperationName::parse("GET /items").unwrap(),
+            worker_class: WorkerClass::Transport,
+        },
+        intent_nonce: [4; 16],
+        payload_sha256: [5; 32],
+        catalogue_revision: 2,
+        grant_revision: 3,
+        workflow_revision: 4,
+        worker: n("worker-a"),
+    };
+    let store = Fence::open(destination.tenant.clone(), endpoint)?;
+    let root = NonZeroU64::new(220).unwrap();
+    fn receipt(binding: &IntentBinding) -> Receipt<'_> {
+        Receipt {
+            admission_nonce: [7; 16],
+            intent: binding,
+            application_key: [8; 32],
+            region_key: [9; 32],
+            admitted_at_seconds: 112,
+            decision: RecordedDecision::PolicyEligibleAdvisory,
+        }
+    }
+    match action {
+        "preflight-enrollment" => println!("preflight-native-private-table-shape"),
+        "preflight-record" => {
+            store.provision([124; 16], root, &destination)?;
+            let blocked = store
+                .load([125; 16], [126; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            assert_eq!(blocked.active_stamp(), None);
+            store.publish([127; 16], &blocked, Some([10; 32]))?;
+            let active = store
+                .load([128; 16], [129; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            let stamp = active.active_stamp().ok_or(Error::UnexpectedReply)?;
+            assert_eq!(stamp.revision.get(), 2);
+            store.publish([130; 16], &active, Some([11; 32]))?;
+            assert_eq!(
+                store.record_checked(
+                    [131; 16],
+                    root.saturating_add(1),
+                    &active,
+                    stamp,
+                    &receipt(&binding)
+                ),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                store.inspect([132; 16], [133; 16], stamp, &receipt(&binding))?,
+                ReceiptState::NotFound
+            );
+            let fresh = store
+                .load([134; 16], [135; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            let next = fresh.active_stamp().ok_or(Error::UnexpectedReply)?;
+            assert_eq!(next.revision.get(), 3);
+            store.record_checked(
+                [136; 16],
+                root.saturating_add(1),
+                &fresh,
+                next,
+                &receipt(&binding),
+            )?;
+            println!("preflight-stale-policy-cas-does-not-insert-receipt");
+        }
+        "preflight-restart" => {
+            let saved = store
+                .load([137; 16], [138; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            let stamp = saved.active_stamp().ok_or(Error::UnexpectedReply)?;
+            assert_eq!(
+                store.inspect([139; 16], [140; 16], stamp, &receipt(&binding))?,
+                ReceiptState::Exact
+            );
+            store.publish([141; 16], &saved, Some([12; 32]))?;
+            let changed = store
+                .load([142; 16], [143; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            let next = changed.active_stamp().ok_or(Error::UnexpectedReply)?;
+            binding.intent_nonce[0] ^= 1;
+            assert_eq!(
+                store.record_checked(
+                    [144; 16],
+                    root.saturating_add(2),
+                    &changed,
+                    next,
+                    &receipt(&binding)
+                ),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                store.inspect([145; 16], [146; 16], next, &receipt(&binding))?,
+                ReceiptState::Conflicting
+            );
+            let current = store
+                .load([147; 16], [148; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            assert_eq!(current.active_stamp(), Some(next));
+            store.publish([149; 16], &current, None)?;
+            let blocked = store
+                .load([150; 16], [151; 16], &destination)?
+                .ok_or(Error::UnexpectedReply)?;
+            let mut new = receipt(&binding);
+            new.admission_nonce[0] ^= 1;
+            assert_eq!(
+                store.record_checked([152; 16], root.saturating_add(2), &blocked, next, &new),
+                Err(Error::Withdrawn)
+            );
+            println!("preflight-restart-duplicate-across-policy-revisions-and-blocked-denied");
         }
         _ => return Err(Error::InvalidManifest),
     }
