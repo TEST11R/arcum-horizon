@@ -12,6 +12,8 @@ use std::collections::{HashMap, HashSet};
 pub mod collector;
 #[cfg(feature = "native-ledger")]
 pub mod durable;
+#[cfg(feature = "native-ledger")]
+pub mod worker;
 
 const MAX_NODES: usize = 1024;
 const MAX_BYTES: usize = 16_384;

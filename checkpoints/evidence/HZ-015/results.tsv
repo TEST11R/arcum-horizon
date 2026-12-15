@@ -1,0 +1,7 @@
+check	status	exit	evidence
+source_and_toolchain	PASS	0	Verified exact HZ-014 tree, canonical client and Sentinel blobs, five pinned Rust 1.89.0 component hashes
+native_enabled_sentinel	PASS	0	11 tests (3 new guard tests), strict Clippy and fmt; no native listener
+base_sentinel	PASS	0	7 tests, strict Clippy and fmt
+core	PASS	0	22 tests, build, strict Clippy and fmt
+live_checkpoint_receipt_and_worker	NOT_RUN	-	Known AF_UNIX restriction; only local guard behavior, signed capture and native client compilation verified
+deployment	NOT_RUN	-	No hosts changed or formal gate closures

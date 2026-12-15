@@ -51,14 +51,48 @@ impl Verifier {
             )
             .map_err(AdmissionError::Verification)?;
         let observation = metadata(&observed);
-        let current = ledger
-            .checkpoint(ids.locate, ids.read, &observation.signer)
-            .map_err(AdmissionError::Store)?
-            .ok_or(AdmissionError::Unprovisioned)?;
-        ledger
-            .record_verified(ids.commit, ids.receipt_row, &current, &observation)
-            .map_err(AdmissionError::Store)
+        submit(ledger, &observation, ids)
     }
+
+    /// The worker's enrolled signer binding must match the canonical verifier,
+    /// not merely a same-named node at a different generation.
+    pub fn record_bound_observation(
+        &mut self,
+        ledger: &Ledger,
+        expected: &Binding,
+        frame: SignedFrame<'_>,
+        now_unix_ms: u64,
+        ids: CommitIds,
+    ) -> Result<u64, AdmissionError> {
+        let observed = self
+            .observe(
+                &expected.zone,
+                frame.header,
+                frame.payload,
+                frame.signature,
+                now_unix_ms,
+            )
+            .map_err(AdmissionError::Verification)?;
+        let observation = metadata(&observed);
+        if &observation.signer != expected {
+            return Err(AdmissionError::Store(horizon_store::Error::Scope));
+        }
+        submit(ledger, &observation, ids)
+    }
+}
+
+fn submit(
+    ledger: &Ledger,
+    observation: &Observation,
+    ids: CommitIds,
+) -> Result<u64, AdmissionError> {
+    let current = ledger
+        .checkpoint(ids.locate, ids.read, &observation.signer)
+        .map_err(AdmissionError::Store)?
+        .ok_or(AdmissionError::Unprovisioned)?;
+    ledger
+        .record_verified(ids.commit, ids.receipt_row, &current, observation)
+        .map_err(AdmissionError::Store)
 }
 
 fn metadata(observed: &AuthenticObservation<'_>) -> Observation {
