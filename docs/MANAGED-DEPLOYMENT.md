@@ -85,3 +85,12 @@ the exchange on malformed or mis-scoped input. Connect these helpers only
 to authenticated, deadline-bounded streams controlled by the deployment;
 they do not spawn a program or establish trust. A disposable real-process
 pipe test exercises the exchange, but it is not a signed managed deployment.
+
+The Linux deployment can additionally preflight a Sentinel companion. Its
+72-byte signed record is ASCII `HZSCOL01`, SHA-256 of the exact Central base
+manifest (32 bytes), then SHA-256 of the collector ELF (32 bytes), with a
+detached 64-byte Ed25519 signature. The Sentinel public release key must be
+separately pinned and must not equal Central's key. This is not a collector
+observation key. Rights to install one Central release or sign observations
+do not imply permission to publish a collector executable. Preflight holds
+the verified binary descriptor and leaves the Sentinel slot unconfigured.

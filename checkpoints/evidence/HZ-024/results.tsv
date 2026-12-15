@@ -1,0 +1,7 @@
+action	status	evidence
+base tree	0	e24e74d19d420f55fa6609be538056d4f49647b4
+rustc --version	0	1.89.0 with verified distribution archives
+sh scripts/test-central-read.sh	0	20 Central tests; 1 native descriptor fixture not run; strict Clippy and 9 TLS cases passed
+sh scripts/build-local.sh	0	23 core tests passed
+root strict Clippy, root and Central fmt	0	all passed
+managed collector launch or live receipt	NOT_RUN	no deployment or native transaction

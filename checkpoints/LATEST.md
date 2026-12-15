@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-023
+# Current checkpoint: HZ-024
 
-See [HZ-023](HZ-023.md) and [results](evidence/HZ-023/results.tsv).
-A real child process signed one Sentinel sample over local pipes and the
-parent verified the result; wrong-scope requests were rejected.
-No managed collector deployment or native receipt verified; 0/11 gates closed.
+See [HZ-024](HZ-024.md) and [test evidence](evidence/HZ-024/results.tsv).
+Central can preflight a separately signed Sentinel collector package bound
+to the exact opened base release. No managed collector launch or native
+receipt is verified; formal acceptance remains 0/11.
