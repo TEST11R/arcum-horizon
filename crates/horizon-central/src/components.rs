@@ -737,6 +737,88 @@ mod tests {
     }
 
     #[test]
+    fn private_auth_descriptor_stays_inside_the_owned_deployment_on_launch() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn dir(path: &Path) {
+            fs::create_dir(path).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fn write(path: &Path, contents: impl AsRef<[u8]>) {
+            fs::write(path, contents).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let dirpath = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "hz-enrollment-{}",
+            u128::from_ne_bytes(fresh_ids().unwrap()[0]),
+        ));
+        dir(&dirpath);
+        let _fixture = Fixture(dirpath.clone());
+        let database = dirpath.join("db");
+        let other = dirpath.join("other");
+        let auth_state = dirpath.join("auth");
+        let key = dirpath.join("test-seed");
+        let connection = dirpath.join("connection");
+        for root in [&database, &other] {
+            dir(root);
+            dir(&root.join("apps"));
+            dir(&root.join("apps/auth"));
+        }
+        dir(&auth_state);
+        let mut random_seed = [0u8; 32];
+        getrandom::fill(&mut random_seed).unwrap();
+        write(&key, random_seed);
+        let primary = database.join("apps/auth/nsoe.sock");
+        let secondary = other.join("apps/auth/nsoe.sock");
+        let descriptor = |socket: &Path| {
+            format!(
+                "SSDBCONN1\nsocket={}\nuid=1000\ngid=1000\nkey={}\nreception={:032x}\nprincipal={:032x}\nread_delegation={:032x}\nwrite_delegation={:032x}\nbuilding={:032x}\nfloor={:032x}\nflat={:032x}\nepoch=1\npolicy_epoch=1\ntable=1\nrequest_bytes=4096\noutput_bytes=4096\nrecords=16\nprofile=private\n",
+                socket.display(), key.display(), 1, 2, 3, 4, 5, 6, 7,
+            )
+        };
+        write(&connection, descriptor(&primary));
+        let (elf, digest) = system_fixture();
+        let binary =
+            PackageBinary::verify_handle(File::open(elf).unwrap(), digest, PackageRole::Auth)
+                .unwrap();
+        let auth = Auth::new(
+            binary,
+            &auth_state,
+            &connection,
+            &database,
+            "127.0.0.1:8080".parse().unwrap(),
+            "arcum.local",
+        )
+        .unwrap();
+        let instance = Instance {
+            digest,
+            run_id: NonZeroU128::MIN,
+        };
+        assert!(auth.command(instance).is_ok()); // no process or socket opened
+
+        write(&connection, descriptor(&secondary));
+        assert!(horizon_store::validate_private_enrollment(&connection).is_ok());
+        assert!(auth.command(instance).is_err());
+
+        // A canonical-looking app link and a linked or occupied socket are
+        // rejected by the same check used before SSDB canary I/O.
+        symlink(other.join("apps/auth"), database.join("apps/linked")).unwrap();
+        assert!(check_managed_socket(&database, &database.join("apps/linked/nsoe.sock")).is_err());
+        write(&connection, descriptor(&primary));
+        symlink(&secondary, &primary).unwrap();
+        assert!(auth.command(instance).is_err());
+        fs::remove_file(&primary).unwrap();
+        write(&primary, b"not a socket");
+        assert!(auth.command(instance).is_err());
+    }
+
+    #[test]
     fn auth_network_prevents_public_or_ambiguous_bindings() {
         for allowed in ["127.0.0.1:8080", "127.0.0.1:4433"] {
             assert!(validate_auth_network(allowed.parse().unwrap(), "arcum.local").is_ok());
