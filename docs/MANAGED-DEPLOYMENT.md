@@ -76,3 +76,12 @@ read. A known verifier rejection precedes persistence and is not an
 ambiguous write; later uncertain storage outcomes still block writes until
 read-only reconciliation. The adapter must bound I/O and authenticate its
 collector; this contract installs no transport, daemon or signing key.
+
+The versioned request is 48 bytes: ASCII `HZCOL001`, 16 node bytes, 16
+tenant bytes, and an 8-byte unsigned big-endian sequence. One exchange is
+one exact request followed by EOF and one exact response followed by EOF.
+The collector may sign only for its configured node and tenant and closes
+the exchange on malformed or mis-scoped input. Connect these helpers only
+to authenticated, deadline-bounded streams controlled by the deployment;
+they do not spawn a program or establish trust. A disposable real-process
+pipe test exercises the exchange, but it is not a signed managed deployment.
