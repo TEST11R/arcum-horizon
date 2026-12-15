@@ -58,18 +58,46 @@ pub(crate) fn open_controlled(path: &Path) -> io::Result<File> {
 /// Only root-controlled package paths are accepted; the release manager must
 /// replace files atomically, never write to a running package inode in place.
 pub struct PackageBinary {
+    executable: VerifiedElf,
+    role: PackageRole,
+}
+
+pub(crate) struct VerifiedElf {
     file: File,
     digest: [u8; 32],
-    role: PackageRole,
 }
 
 impl PackageBinary {
     pub fn open(path: &Path, release: &VerifiedRelease, role: PackageRole) -> io::Result<Self> {
-        let file = open_controlled(path)?;
-        Self::verify_handle(file, release.digest(role), role)
+        Ok(Self {
+            executable: VerifiedElf::open(path, release.digest(role))?,
+            role,
+        })
     }
 
-    fn verify_handle(mut file: File, expected: [u8; 32], role: PackageRole) -> io::Result<Self> {
+    #[cfg(test)]
+    fn verify_handle(file: File, expected: [u8; 32], role: PackageRole) -> io::Result<Self> {
+        Ok(Self {
+            executable: VerifiedElf::verify_handle(file, expected)?,
+            role,
+        })
+    }
+
+    fn command(&self, instance: Instance, cwd: &Path) -> io::Result<Command> {
+        self.executable.command(instance, cwd)
+    }
+}
+
+impl VerifiedElf {
+    pub(crate) fn open(path: &Path, expected: [u8; 32]) -> io::Result<Self> {
+        Self::verify_handle(open_controlled(path)?, expected)
+    }
+
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    fn verify_handle(mut file: File, expected: [u8; 32]) -> io::Result<Self> {
         let md = file.metadata()?;
         if !md.is_file()
             || md.mode() & 0o6022 != 0
@@ -104,7 +132,6 @@ impl PackageBinary {
         Ok(Self {
             file,
             digest: actual,
-            role,
         })
     }
 
@@ -114,7 +141,7 @@ impl PackageBinary {
                 "managed processes must use an unprivileged service account",
             ));
         }
-        if self.digest != instance.digest {
+        if self.digest() != instance.digest {
             return Err(invalid(
                 "supervisor invocation uses a different package digest",
             ));
