@@ -25,6 +25,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("intent-") {
+        return intent_run(&action, &endpoint, key);
+    }
     if action.starts_with("zone-") {
         return zone_run(&action, &endpoint, key.app.zone);
     }
@@ -278,6 +281,95 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
                 Err(Error::Rejected)
             );
             println!("zone-restart-read-retire-stale-and-reassignment-denied");
+        }
+        _ => return Err(Error::InvalidManifest),
+    }
+    Ok(())
+}
+
+fn intent_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), Error> {
+    use horizon_core::advisory::RecordedIntent;
+    use horizon_store::intent::Intents;
+    let n = |s| Name::parse(s).unwrap();
+    let mut dest = service.app.zone.clone();
+    dest.zone = n("EU2");
+    let mut r = RecordedIntent {
+        binding: IntentBinding {
+            scope: OperationScope {
+                service,
+                destination: dest,
+                operation: OperationName::parse("GET /items").unwrap(),
+                worker_class: WorkerClass::Transport,
+            },
+            intent_nonce: [21; 16],
+            payload_sha256: [22; 32],
+            catalogue_revision: 1,
+            grant_revision: 2,
+            workflow_revision: 3,
+            worker: n("worker-a"),
+        },
+        app_key: [23; 32],
+        created_at_seconds: 191,
+        payload_bytes: 16,
+        eligible: true,
+    };
+    let tenant = n(if action == "intent-other-rack" {
+        "tenant-b"
+    } else {
+        "tenant-a"
+    });
+    let store = Intents::open(tenant, endpoint)?;
+    let row = NonZeroU64::new(120).unwrap();
+    match action {
+        "intent-enrollment" => println!("intent-native-private-table-shape"),
+        "intent-insert" => {
+            let bound = r.binding.scope.destination.tenant.clone();
+            r.binding.scope.destination.tenant = n("tenant-b");
+            assert_eq!(store.record([81; 16], row, &r), Err(Error::Scope));
+            r.binding.scope.destination.tenant = bound;
+            store.record([82; 16], row, &r)?;
+            r.binding.grant_revision += 1;
+            assert_eq!(
+                store.record([83; 16], row.saturating_add(1), &r),
+                Err(Error::Rejected)
+            );
+            println!("intent-other-destination-and-duplicate-nonce-denied");
+        }
+        "intent-restart" => {
+            let app = &r.binding.scope.service.app;
+            let returned = store
+                .load([84; 16], [85; 16], app, r.binding.intent_nonce)?
+                .ok_or(Error::UnexpectedReply)?;
+            assert_eq!(returned.binding, r.binding);
+            assert_eq!(returned.app_key, r.app_key);
+            assert_eq!(returned.created_at_seconds, r.created_at_seconds);
+            assert_eq!(returned.payload_bytes, r.payload_bytes);
+            assert!(returned.eligible);
+            let mut other_app = app.clone();
+            other_app.deployment = n("two");
+            assert!(store
+                .load([86; 16], [87; 16], &other_app, r.binding.intent_nonce)?
+                .is_none());
+            println!("intent-restart-exact-binding-and-other-deployment-missing");
+        }
+        "intent-other-rack" => {
+            let app = &mut r.binding.scope.service.app;
+            let nonce = r.binding.intent_nonce;
+            assert!(matches!(
+                store.load([88; 16], [89; 16], app, nonce),
+                Err(Error::Scope)
+            ));
+            app.zone.tenant = n("tenant-b");
+            assert!(store.load([90; 16], [91; 16], app, nonce)?.is_none());
+            let view = Session::open(endpoint)
+                .and_then(|s| s.bind(horizon_store::intent::TABLE))
+                .map_err(|_| Error::Unavailable)?;
+            assert_eq!(
+                view.read([92; 16], row.get(), &[0])
+                    .map_err(|_| Error::Unavailable)?,
+                Outcome::Missing
+            );
+            println!("intent-other-rack-row-not-visible");
         }
         _ => return Err(Error::InvalidManifest),
     }

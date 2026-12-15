@@ -1,0 +1,9 @@
+check	status	exit	evidence
+base_source	PASS	0	Exact verified HZ-007 branch commit and local staged tree
+core_build_and_test	PASS	0	sh scripts/build-local.sh; 18 Rust tests
+format_lint_syntax	PASS	0	cargo fmt; rustfmt --check; strict core/store Clippy; sh -n; scoped Git diff check
+native_client_and_store	PASS	0	Pinned libssdb fixture compiled; 15 Rust store tests (3 new)
+engine_binary_provenance	PASS	0	Reused exact HZ-007 engine SHA-256 a8dddd8f7755f69e3ea6a758e830073bc68fd93eb1edec6e3ad98e67975e8bff; 190 verified upstream blobs
+native_schema	PASS	0	SSDB_BIN=<verified engine> SSDB_SOURCE=<verified source> sh scripts/test-ssdb-catalogue.sh --schema-only; seven private enrolments and physical typed catalogue, zone, nonce and intent table setup
+native_runtime_roundtrip	NOT_RUN	-	Known AF_UNIX EPERM; duplicate, restart and cross-RACK fixture scenarios compiled but not executed
+atomic_admission_and_deployment	OPEN	-	No network admission or deployment; no formal acceptance gate closed

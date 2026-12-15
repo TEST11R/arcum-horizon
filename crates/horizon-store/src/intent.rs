@@ -1,0 +1,339 @@
+//! Insert-only original service intents for the regional advisory kernel.
+//! This store does not authenticate authors, consume a regional nonce, or
+//! attest that current catalogue/grant/worker state still matches an intent.
+use super::{mutation, open_private_table, read_error, Error};
+use horizon_core::{
+    advisory::{IntentBinding, OperationName, OperationScope, RecordedIntent, WorkerClass},
+    catalogue::{AppKey, Name, ServiceKey, ZoneKey},
+};
+use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
+use std::{fmt::Write, num::NonZeroU64, path::Path};
+
+pub const TABLE: &str = "horizon-intents";
+pub const SCHEMA: [&str; 14] = [
+    "!text", "text", "text", "text", "integer", "text", "bytes", "integer", "integer", "integer",
+    "bytes", "integer", "integer", "boolean",
+];
+const COLUMNS: [u8; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+const MAX_PAYLOAD_BYTES: u32 = 65_536;
+
+pub struct Intents {
+    tenant: Name,
+    session: Session,
+}
+
+impl Intents {
+    /// Open an operator-provisioned private enrollment for this tenant.
+    pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+        let session = open_private_table(endpoint, TABLE, SCHEMA.len())?;
+        Ok(Self { tenant, session })
+    }
+
+    /// Write a previously authenticated app intent. The exact application
+    /// namespace and intent nonce are immutable. No retry on ambiguous status.
+    pub fn record(
+        &self,
+        request_id: [u8; 16],
+        row: NonZeroU64,
+        record: &RecordedIntent,
+    ) -> Result<u64, Error> {
+        let b = &record.binding;
+        let index = key(&self.tenant, &b.scope.service.app, b.intent_nonce)?;
+        if self.tenant != b.scope.destination.tenant {
+            return Err(Error::Scope);
+        }
+        let fields = encode(&index, record)?;
+        mutation(self.session.submit(
+            request_id,
+            &Operation::Insert {
+                row: row.get(),
+                values: &fields,
+            },
+        ))
+    }
+
+    /// Reads the original immutable record, not a fresh authorization. A
+    /// missing or malformed row must never be replaced with caller defaults.
+    pub fn load(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        app: &AppKey,
+        nonce: [u8; 16],
+    ) -> Result<Option<RecordedIntent>, Error> {
+        let index = key(&self.tenant, app, nonce)?;
+        let Some(row) = self
+            .session
+            .locate(locate_id, 0, ScalarRef::Text(&index))
+            .map_err(read_error)?
+        else {
+            return Ok(None);
+        };
+        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+        let Outcome::Data { version, bytes } = self
+            .session
+            .read(read_id, row.get(), &COLUMNS)
+            .map_err(read_error)?
+        else {
+            return Err(Error::UnexpectedReply);
+        };
+        if version == 0 {
+            return Err(Error::UnexpectedReply);
+        }
+        decode(
+            app,
+            nonce,
+            &index,
+            &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
+        )
+        .map(Some)
+    }
+}
+
+fn key(tenant: &Name, app: &AppKey, nonce: [u8; 16]) -> Result<String, Error> {
+    if tenant != &app.zone.tenant {
+        return Err(Error::Scope);
+    }
+    let mut key = format!(
+        "{}|{}|{}|{}|",
+        tenant.as_str(),
+        app.zone.zone.as_str(),
+        app.app.as_str(),
+        app.deployment.as_str()
+    );
+    for byte in nonce {
+        write!(&mut key, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    Ok(key)
+}
+
+fn encode<'a>(index: &'a str, record: &'a RecordedIntent) -> Result<[ScalarRef<'a>; 14], Error> {
+    let b = &record.binding;
+    let s = &b.scope;
+    let rev = |v| {
+        i64::try_from(v)
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or(Error::InvalidManifest)
+    };
+    if record.payload_bytes > MAX_PAYLOAD_BYTES {
+        return Err(Error::InvalidManifest);
+    }
+    Ok([
+        ScalarRef::Text(index),
+        ScalarRef::Text(s.service.service.as_str()),
+        ScalarRef::Text(s.destination.zone.as_str()),
+        ScalarRef::Text(s.operation.as_str()),
+        ScalarRef::Integer(class_tag(s.worker_class)),
+        ScalarRef::Text(b.worker.as_str()),
+        ScalarRef::Bytes(&b.payload_sha256),
+        ScalarRef::Integer(rev(b.catalogue_revision)?),
+        ScalarRef::Integer(rev(b.grant_revision)?),
+        ScalarRef::Integer(rev(b.workflow_revision)?),
+        ScalarRef::Bytes(&record.app_key),
+        ScalarRef::Integer(
+            i64::try_from(record.created_at_seconds).map_err(|_| Error::InvalidManifest)?,
+        ),
+        ScalarRef::Integer(i64::from(record.payload_bytes)),
+        ScalarRef::Boolean(record.eligible),
+    ])
+}
+
+fn decode(
+    app: &AppKey,
+    nonce: [u8; 16],
+    index: &str,
+    fields: &[Scalar],
+) -> Result<RecordedIntent, Error> {
+    use Scalar::{Boolean, Bytes, Integer, Text};
+    let [Text(found), Text(service), Text(zone), Text(operation), Integer(class), Text(worker), Bytes(digest), Integer(catalogue), Integer(grant), Integer(workflow), Bytes(app_key), Integer(created), Integer(size), Boolean(eligible)] =
+        fields
+    else {
+        return Err(Error::Schema);
+    };
+    if found != index {
+        return Err(Error::Scope);
+    }
+    let name = |v: &str| Name::parse(v).map_err(|_| Error::Schema);
+    let rev = |v: i64| {
+        u64::try_from(v)
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or(Error::Schema)
+    };
+    Ok(RecordedIntent {
+        binding: IntentBinding {
+            scope: OperationScope {
+                service: ServiceKey {
+                    app: app.clone(),
+                    service: name(service)?,
+                },
+                destination: ZoneKey {
+                    tenant: app.zone.tenant.clone(),
+                    zone: name(zone)?,
+                },
+                operation: OperationName::parse(operation).ok_or(Error::Schema)?,
+                worker_class: from_tag(*class)?,
+            },
+            intent_nonce: nonce,
+            payload_sha256: digest.as_slice().try_into().map_err(|_| Error::Schema)?,
+            catalogue_revision: rev(*catalogue)?,
+            grant_revision: rev(*grant)?,
+            workflow_revision: rev(*workflow)?,
+            worker: name(worker)?,
+        },
+        app_key: app_key.as_slice().try_into().map_err(|_| Error::Schema)?,
+        created_at_seconds: u64::try_from(*created).map_err(|_| Error::Schema)?,
+        payload_bytes: u32::try_from(*size)
+            .ok()
+            .filter(|v| *v <= MAX_PAYLOAD_BYTES)
+            .ok_or(Error::Schema)?,
+        eligible: *eligible,
+    })
+}
+
+fn class_tag(class: WorkerClass) -> i64 {
+    match class {
+        WorkerClass::Transport => 1,
+        WorkerClass::Passenger => 2,
+        WorkerClass::PassengerPlus => 3,
+        WorkerClass::Shield => 4,
+        WorkerClass::ActionMcp => 5,
+        WorkerClass::Custom => 6,
+    }
+}
+
+fn from_tag(tag: i64) -> Result<WorkerClass, Error> {
+    match tag {
+        1 => Ok(WorkerClass::Transport),
+        2 => Ok(WorkerClass::Passenger),
+        3 => Ok(WorkerClass::PassengerPlus),
+        4 => Ok(WorkerClass::Shield),
+        5 => Ok(WorkerClass::ActionMcp),
+        6 => Ok(WorkerClass::Custom),
+        _ => Err(Error::Schema),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn n(s: &str) -> Name {
+        Name::parse(s).unwrap()
+    }
+
+    fn recorded() -> RecordedIntent {
+        RecordedIntent {
+            binding: IntentBinding {
+                scope: OperationScope {
+                    service: ServiceKey {
+                        app: AppKey {
+                            zone: ZoneKey {
+                                tenant: n("a"),
+                                zone: n("EU1"),
+                            },
+                            app: n("shop"),
+                            deployment: n("one"),
+                        },
+                        service: n("items"),
+                    },
+                    destination: ZoneKey {
+                        tenant: n("a"),
+                        zone: n("EU2"),
+                    },
+                    operation: OperationName::parse("POST /items").unwrap(),
+                    worker_class: WorkerClass::PassengerPlus,
+                },
+                intent_nonce: [0x0a; 16],
+                payload_sha256: [0x0b; 32],
+                catalogue_revision: 17,
+                grant_revision: 23,
+                workflow_revision: 31,
+                worker: n("worker"),
+            },
+            app_key: [0x0c; 32],
+            created_at_seconds: 14,
+            payload_bytes: 16,
+            eligible: false,
+        }
+    }
+
+    fn owned(input: [ScalarRef<'_>; 14]) -> Vec<Scalar> {
+        input
+            .into_iter()
+            .map(|item| match item {
+                ScalarRef::Text(s) => Scalar::Text(s.into()),
+                ScalarRef::Integer(n) => Scalar::Integer(n),
+                ScalarRef::Bytes(b) => Scalar::Bytes(b.into()),
+                ScalarRef::Boolean(b) => Scalar::Boolean(b),
+                ScalarRef::Null => Scalar::Null,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn immutable_identity_is_exact_application_and_intent_nonce() {
+        let r = recorded();
+        let mut app = r.binding.scope.service.app;
+        let id = key(&n("a"), &app, r.binding.intent_nonce).unwrap();
+        assert_eq!(id, format!("a|EU1|shop|one|{}", "0a".repeat(16)));
+        assert_eq!(
+            key(&n("b"), &app, r.binding.intent_nonce),
+            Err(Error::Scope)
+        );
+        app.deployment = n("two");
+        assert_ne!(key(&n("a"), &app, r.binding.intent_nonce).unwrap(), id);
+        assert_ne!(
+            key(&n("a"), &app, [0; 16]).unwrap(),
+            key(&n("a"), &app, [1; 16]).unwrap()
+        );
+    }
+
+    #[test]
+    fn round_trip_preserves_every_binding_and_never_upgrades_ineligible() {
+        let r = recorded();
+        let b = &r.binding;
+        let app = &b.scope.service.app;
+        let k = key(&n("a"), app, b.intent_nonce).unwrap();
+        let v = owned(encode(&k, &r).unwrap());
+        let actual = decode(app, b.intent_nonce, &k, &v).unwrap();
+        assert_eq!(&actual.binding, b);
+        assert_eq!(actual.app_key, r.app_key);
+        assert_eq!(actual.created_at_seconds, r.created_at_seconds);
+        assert_eq!(actual.payload_bytes, r.payload_bytes);
+        assert!(!actual.eligible);
+    }
+
+    #[test]
+    fn legacy_partial_rows_and_corrupt_values_fail_closed() {
+        let mut r = recorded();
+        let b = &r.binding;
+        let app = &b.scope.service.app;
+        let k = key(&n("a"), app, b.intent_nonce).unwrap();
+        let v = owned(encode(&k, &r).unwrap());
+        for (column, bad) in [
+            (1, Scalar::Null),
+            (3, Scalar::Text(" /items".into())),
+            (4, Scalar::Integer(7)),
+            (6, Scalar::Bytes(vec![4; 31])),
+            (9, Scalar::Integer(0)),
+            (10, Scalar::Bytes(vec![4; 33])),
+            (11, Scalar::Integer(-1)),
+            (12, Scalar::Integer(65537)),
+            (13, Scalar::Null),
+        ] {
+            let mut v = v.clone();
+            v[column] = bad;
+            assert!(matches!(
+                decode(app, b.intent_nonce, &k, &v),
+                Err(Error::Schema)
+            ));
+        }
+        assert!(matches!(
+            decode(app, b.intent_nonce, "other-index", &v),
+            Err(Error::Scope)
+        ));
+        r.binding.workflow_revision = i64::MAX as u64 + 1;
+        assert_eq!(encode(&k, &r), Err(Error::InvalidManifest));
+    }
+}
