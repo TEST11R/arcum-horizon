@@ -1,0 +1,8 @@
+check	exit	result
+sentinel-source	0	GitHub blob hashes match exact Sentinel 06ade2e5 workspace manifest and core/verify packages
+sentinel-first-build	1	pinned ed25519-dalek 2.1.1 not in offline Cargo cache; fetched from the public Rust registry and matched upstream lock checksum
+sentinel-compatibility-test	0	5 passed against actual upstream signer, enrollment and verifier; no mock verifier
+sentinel-compatibility-clippy	0	all targets; warnings denied
+sentinel-compatibility-fmt	0	Rustfmt check
+core-regression	0	18 passed; locked offline build, strict Clippy and formatting pass
+scope	not-run	no Sentinel process ingestion, durable replay, live registry, Auth or release qualification

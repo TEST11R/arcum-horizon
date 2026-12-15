@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/horizon-core"]
-exclude = ["crates/horizon-store"]
+exclude = ["crates/horizon-store", "crates/horizon-sentinel"]
 [workspace.package]
 edition = "2021"
 rust-version = "1.88"

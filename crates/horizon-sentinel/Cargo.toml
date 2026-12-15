@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "horizon-sentinel"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+horizon-core = { path = "../horizon-core" }
+sentinel-core = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4" }
+sentinel-verify = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4" }
