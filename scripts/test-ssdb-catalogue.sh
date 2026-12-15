@@ -37,7 +37,7 @@ umask 077
 mkdir "$dir/src"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
-cp "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
+cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
    "$root/crates/horizon-store/src/zone.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
@@ -66,6 +66,8 @@ probe="$target/debug/hz-catalogue-proof"
 "$SSDB_BIN" init "$db"
 owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+evidence=$("$SSDB_BIN" enroll "$db" evidence private wake_maximum=40)
+"$SSDB_BIN" table "$db" evidence create horizon-evidence "!text" text bytes bytes integer integer integer boolean bytes
 intent_owner=$("$SSDB_BIN" enroll "$db" intenta private wake_maximum=20)
 intent_other=$("$SSDB_BIN" enroll "$db" intentb private wake_maximum=20)
 for caller in intenta intentb; do
@@ -101,6 +103,7 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 "$probe" zone-enrollment "$zones"
 "$probe" intent-enrollment "$intent_owner"
 "$probe" intent-enrollment "$intent_other"
+"$probe" evidence-enrollment "$evidence"
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
 if [ "$mode" = --schema-only ]; then
     echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
@@ -113,7 +116,7 @@ start() {
     until [ -S "$db/apps/tenanta/nsoe.sock" ] && [ -S "$db/apps/tenantb/nsoe.sock" ] &&
           [ -S "$db/apps/noncea/nsoe.sock" ] && [ -S "$db/apps/nonceb/nsoe.sock" ] &&
           [ -S "$db/apps/zones/nsoe.sock" ] && [ -S "$db/apps/intenta/nsoe.sock" ] &&
-          [ -S "$db/apps/intentb/nsoe.sock" ]; do
+          [ -S "$db/apps/intentb/nsoe.sock" ] && [ -S "$db/apps/evidence/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -132,6 +135,7 @@ start
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
 "$probe" intent-insert "$intent_owner"
+"$probe" evidence-insert "$evidence"
 "$probe" cross-rack "$other"
 stop
 start
@@ -140,6 +144,7 @@ start
 "$probe" zone-retire "$zones"
 "$probe" intent-restart "$intent_owner"
 "$probe" intent-other-rack "$intent_other"
+"$probe" evidence-restart "$evidence"
 "$probe" nonce-other-rack "$nonce_other"
 "$probe" cross-rack "$other"
 stop

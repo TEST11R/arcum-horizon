@@ -25,6 +25,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("evidence-") {
+        return evidence_run(&action, &endpoint, key.app.zone);
+    }
     if action.starts_with("intent-") {
         return intent_run(&action, &endpoint, key);
     }
@@ -370,6 +373,90 @@ fn intent_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), E
                 Outcome::Missing
             );
             println!("intent-other-rack-row-not-visible");
+        }
+        _ => return Err(Error::InvalidManifest),
+    }
+    Ok(())
+}
+
+fn evidence_run(action: &str, endpoint: &str, zone: ZoneKey) -> Result<(), Error> {
+    use horizon_store::{
+        evidence::{Binding, Ledger, Observation},
+        nonce::ReceiptState,
+    };
+    let binding = Binding {
+        zone,
+        sentinel_tenant: [1; 16],
+        node: [2; 16],
+        verifying_key: [3; 32],
+        generation: 1,
+    };
+    let ledger = Ledger::open(
+        binding.zone.tenant.clone(),
+        binding.sentinel_tenant,
+        endpoint,
+    )?;
+    let node = NonZeroU64::new(201).unwrap();
+    let mut obs = Observation {
+        signer: binding.clone(),
+        sequence: 1,
+        nonce: [4; 16],
+        observed_unix_ms: 1_000,
+        signature: [5; 64],
+    };
+    let some = |v: Option<_>| v.ok_or(Error::UnexpectedReply);
+    match action {
+        "evidence-enrollment" => println!("evidence-native-private-table-shape"),
+        "evidence-insert" => {
+            ledger.register([101; 16], node, &binding)?;
+            let p = some(ledger.checkpoint([102; 16], [103; 16], &binding)?)?;
+            assert_eq!(p.sequence(), 0);
+            ledger.record_verified([104; 16], node.saturating_add(1), &p, &obs)?;
+            let first = some(ledger.checkpoint([105; 16], [106; 16], &binding)?)?;
+            obs.sequence = 2;
+            assert_eq!(
+                ledger.record_verified([107; 16], node.saturating_add(2), &first, &obs),
+                Err(Error::Rejected)
+            );
+            let after = some(ledger.checkpoint([108; 16], [109; 16], &binding)?)?;
+            assert_eq!(after.sequence(), 1);
+            obs.nonce = [6; 16];
+            assert_eq!(
+                ledger.record_verified([110; 16], node.saturating_add(2), &p, &obs),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                ledger.inspect([111; 16], [112; 16], &obs)?,
+                ReceiptState::NotFound
+            );
+            println!("evidence-nonce-conflict-or-stale-cas-rolls-back-both-rows");
+        }
+        "evidence-restart" => {
+            let first = some(ledger.checkpoint([113; 16], [114; 16], &binding)?)?;
+            assert_eq!(first.sequence(), 1);
+            assert_eq!(
+                ledger.inspect([115; 16], [116; 16], &obs)?,
+                ReceiptState::Exact
+            );
+            obs.signature = [9; 64];
+            assert_eq!(
+                ledger.inspect([117; 16], [118; 16], &obs)?,
+                ReceiptState::Conflicting
+            );
+            ledger.revoke([119; 16], &first)?;
+            obs.sequence = 2;
+            obs.nonce = [7; 16];
+            assert_eq!(
+                ledger.record_verified([120; 16], node.saturating_add(3), &first, &obs),
+                Err(Error::Rejected)
+            );
+            let revoked = some(ledger.checkpoint([121; 16], [122; 16], &binding)?)?;
+            assert!(!revoked.active());
+            assert_eq!(
+                ledger.record_verified([123; 16], node.saturating_add(3), &revoked, &obs),
+                Err(Error::Withdrawn)
+            );
+            println!("evidence-restart-receipt-reconciliation-and-revocation-cas");
         }
         _ => return Err(Error::InvalidManifest),
     }

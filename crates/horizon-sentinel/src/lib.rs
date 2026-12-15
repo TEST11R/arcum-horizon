@@ -9,6 +9,9 @@ use sentinel_core::{
 use sentinel_verify::{accept_signed, EvidenceError, EvidenceHeader, ReplayGuard};
 use std::collections::{HashMap, HashSet};
 
+#[cfg(feature = "native-ledger")]
+pub mod durable;
+
 const MAX_NODES: usize = 1024;
 const MAX_BYTES: usize = 16_384;
 const MAX_AGE_MS: u64 = 60_000;
@@ -28,11 +31,17 @@ pub struct Placement {
     pub enrollment: Enrollment,
 }
 
+struct TrustedPlacement {
+    zone: ZoneKey,
+    verifying_key: [u8; 32],
+    generation: u64,
+}
+
 /// Tenant-scoped verifier. Replay protection is process-local; this must not
 /// be mounted as a durable admission or route authority.
 pub struct Verifier {
     tenant: TenantId,
-    zones: HashMap<NodeId, ZoneKey>,
+    zones: HashMap<NodeId, TrustedPlacement>,
     book: EnrollmentBook,
     guard: ReplayGuard,
     max_age_ms: u64,
@@ -43,11 +52,23 @@ pub struct AuthenticObservation<'a> {
     zone: &'a ZoneKey,
     header: EvidenceHeader,
     payload: &'a [u8],
+    verifying_key: [u8; 32],
+    generation: u64,
+    signature: [u8; 64],
 }
 
 impl<'a> AuthenticObservation<'a> {
     pub fn zone(&self) -> &ZoneKey {
         self.zone
+    }
+    pub fn verifying_key(&self) -> [u8; 32] {
+        self.verifying_key
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn signature(&self) -> [u8; 64] {
+        self.signature
     }
     pub fn header(&self) -> EvidenceHeader {
         self.header
@@ -86,8 +107,13 @@ impl Verifier {
                 return Err(Denial::Configuration);
             }
             let node = enrollment.node;
+            let placement = TrustedPlacement {
+                zone,
+                verifying_key: enrollment.public_key,
+                generation: enrollment.generation,
+            };
             book.enroll(enrollment).map_err(|_| Denial::Configuration)?;
-            zones.insert(node, zone);
+            zones.insert(node, placement);
         }
         Ok(Self {
             tenant,
@@ -114,10 +140,10 @@ impl Verifier {
         signature: &[u8; 64],
         now_unix_ms: u64,
     ) -> Result<AuthenticObservation<'a>, Denial> {
-        let zone = self
+        let placement = self
             .zones
             .get(&header.node)
-            .filter(|zone| *zone == expected_zone && header.tenant == self.tenant)
+            .filter(|placement| &placement.zone == expected_zone && header.tenant == self.tenant)
             .ok_or(Denial::WrongScope)?;
         if payload.is_empty()
             || payload.len() > MAX_BYTES
@@ -151,9 +177,12 @@ impl Verifier {
         )
         .map_err(Denial::Sentinel)?;
         Ok(AuthenticObservation {
-            zone,
+            zone: &placement.zone,
             header,
             payload,
+            verifying_key: placement.verifying_key,
+            generation: placement.generation,
+            signature: *signature,
         })
     }
 }
@@ -171,15 +200,15 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        verifier: Verifier,
-        key: IdentityMaterial,
-        zone: ZoneKey,
-        header: EvidenceHeader,
+    pub(super) struct Fixture {
+        pub(super) verifier: Verifier,
+        pub(super) key: IdentityMaterial,
+        pub(super) zone: ZoneKey,
+        pub(super) header: EvidenceHeader,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let tenant = TenantId([1; 16]);
             let node = NodeId([2; 16]);
             let key = IdentityMaterial::generate(node, tenant, 1);
@@ -207,7 +236,7 @@ mod tests {
                 },
             }
         }
-        fn sign(&self, header: EvidenceHeader, payload: &[u8]) -> [u8; 64] {
+        pub(super) fn sign(&self, header: EvidenceHeader, payload: &[u8]) -> [u8; 64] {
             self.key.sign(&canonical_message(&header, payload))
         }
     }

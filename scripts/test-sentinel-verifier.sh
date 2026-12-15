@@ -24,20 +24,50 @@ cp -R "$source/crates/sentinel-core" "$source/crates/sentinel-verify" "$dir/vend
     printf '[workspace]\nresolver = "2"\nmembers = ["crates/sentinel-core", "crates/sentinel-verify"]\n'
     sed -n '/^\[workspace\.package\]$/,$p' "$source/Cargo.toml"
 } > "$dir/vendor/Cargo.toml"
-cp "$root/crates/horizon-sentinel/src/lib.rs" "$dir/src/lib.rs"
+cp "$root/crates/horizon-sentinel/src/"*.rs "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
 name = "horizon-sentinel"
 version = "0.1.0"
 edition = "2021"
 publish = false
+[features]
+native-ledger = []
 [dependencies]
 horizon-core = { path = "$root/crates/horizon-core" }
 sentinel-core = { path = "vendor/crates/sentinel-core" }
 sentinel-verify = { path = "vendor/crates/sentinel-verify" }
 MANIFEST
+features=
+if [ -n "${SSDB_SOURCE:-}" ]; then
+    ssdb=$(realpath "$SSDB_SOURCE")
+    case "$ssdb" in *\"*|*\\*) echo "unsupported path" >&2; exit 2;; esac
+    check_ssdb() {
+        [ "$(git hash-object "$ssdb/libssdb/$1")" = "$2" ] ||
+            { echo "pinned libssdb mismatch: $1" >&2; exit 2; }
+    }
+    check_ssdb Cargo.toml 2c7afa06fe79a1bb285d574ea6012c811a7f98b1
+    check_ssdb src/lib.rs e51c91e51943a4c4b55b913d4e8338c4f979256c
+    check_ssdb src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
+    check_ssdb compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
+    mkdir -p "$dir/store/src"
+    cp "$root/crates/horizon-store/src/"*.rs "$dir/store/src/"
+    cat > "$dir/store/Cargo.toml" <<STORE
+[workspace]
+[package]
+name = "horizon-store"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+horizon-core = { path = "$root/crates/horizon-core" }
+libssdb = { path = "$ssdb/libssdb", default-features = false, features = ["client"] }
+STORE
+    printf '\n%s\n' 'horizon-store = { path = "store", optional = true }' >> "$dir/Cargo.toml"
+    sed -i 's/^native-ledger = .*/native-ledger = ["dep:horizon-store"]/' "$dir/Cargo.toml"
+    features=--features=native-ledger
+fi
 cargo generate-lockfile --manifest-path "$dir/Cargo.toml" --offline
-cargo test --manifest-path "$dir/Cargo.toml" --locked --offline
-cargo clippy --manifest-path "$dir/Cargo.toml" --locked --offline --all-targets -- -D warnings
+cargo test --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"}
+cargo clippy --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"} --all-targets -- -D warnings
 cargo fmt --manifest-path "$dir/Cargo.toml" -- --check
 echo "HZ-SENTINEL-VERIFIER-TEST-PASS (not service, persistence or routing qualification)"
