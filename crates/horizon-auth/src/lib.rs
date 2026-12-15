@@ -47,9 +47,15 @@ pub struct Proofs<'a> {
 pub struct ReadDecision {
     id: String,
     policy_version: String,
+    expires_at: u64,
 }
 
 impl ReadDecision {
+    /// A disclosure-time expiry check, not a fresh revocation check.
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.expires_at)
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -178,7 +184,9 @@ impl Client {
         if now_seconds()? >= expires {
             return Err(Denial::Expired);
         }
-        check_decision(reply, tenant, &resource)
+        let mut decision = check_decision(reply, tenant, &resource)?;
+        decision.expires_at = expires;
+        Ok(decision)
     }
 
     fn post<T: Serialize, U: DeserializeOwned>(
@@ -388,6 +396,7 @@ fn check_decision(
     Ok(ReadDecision {
         id: reply.id,
         policy_version: reply.policy_version,
+        expires_at: 0,
     })
 }
 

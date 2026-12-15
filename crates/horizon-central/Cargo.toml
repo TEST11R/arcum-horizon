@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "horizon-central"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+getrandom = "=0.3.4"
+horizon-auth = { path = "../horizon-auth" }
+horizon-core = { path = "../horizon-core" }
+horizon-store = { path = "../horizon-store" }

@@ -1,0 +1,11 @@
+check	status	exit	evidence
+base_commit	PASS	0	Verified exact HZ-008 remote parent and local source tree
+initial_combined_lock	FAILED	101	Standalone Auth lock chose zeroize 1.9.2 conflicting with official libssdb exact 1.8.2
+resolved_combined_lock	PASS	0	Separate lock resolved at 1.8.2, unchanged standalone Auth lock and SSDB pin; cargo tree verified one zeroize in combined client graph
+initial_runner	FAILED	101	Nested scratch path workspace needed explicit exclusion; corrected runner
+first_combined_clippy	FAILED	101	Redundant error match in test; replaced with exact error assertion; final strict Clippy passed
+central_read	PASS	0	Verified exact pinned local native client, 4 orchestration tests, strong lint and 8 combined dependency loopback TLS fixture cases
+standalone_auth	PASS	0	7 Rust tests, strict lint and 8 real TLS fixture cases, unchanged standalone lock
+core	PASS	0	18 Rust tests, build, formatting and strict Clippy
+native_runtime_integration	NOT_RUN	-	Cloud AF_UNIX restriction established in HZ-006; no end-to-end Arcum Auth and private SSDB read, no public listener
+deployment	NOT_RUN	-	No live changes; none of 11 acceptance gates closed

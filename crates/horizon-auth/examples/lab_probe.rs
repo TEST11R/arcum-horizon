@@ -45,7 +45,10 @@ fn main() {
             authorize: Some("proof-authorize"),
         },
     ) {
-        Ok(decision) => println!("allow:{}", decision.id()),
+        Ok(decision) => {
+            assert!(decision.is_unexpired());
+            println!("allow:{}", decision.id());
+        }
         Err(denial) => println!("deny:{denial:?}"),
     }
 }
