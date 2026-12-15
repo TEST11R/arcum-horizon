@@ -20,3 +20,5 @@ HZ-001 adds the first source-only contract workspace. See [migration evidence](d
 HZ-003 adds a revision-fenced service catalogue store behind the official libssdb client, tested in an isolated native compatibility slice. See [HZ-003](checkpoints/HZ-003.md) for evidence and the remaining live checks.
 
 HZ-004 validates scoped, signed observations through the canonical Sentinel verifier. See [HZ-004](checkpoints/HZ-004.md); this is not a deployed Sentinel service or routing authority.
+
+HZ-005 adds an exact-scope Arcum Auth catalogue-read client. See [HZ-005](checkpoints/HZ-005.md) for TLS fixture evidence and remaining real-service acceptance.

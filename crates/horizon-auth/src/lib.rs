@@ -1,0 +1,641 @@
+#![forbid(unsafe_code)]
+//! Central Horizon's read-only catalogue boundary to Arcum Auth.
+//!
+//! Arcum Auth owns credentials, revocation and policy. This client calls the
+//! independent pinned service and interprets only the exact read decision.
+//! It neither issues a grant nor authenticates against any local fallback.
+use horizon_core::catalogue::{Name, ServiceKey};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use ureq::{
+    http::Response,
+    tls::{Certificate, RootCerts, TlsConfig},
+    Agent, Body,
+};
+
+pub const READ_ACTION: &str = "mcp.horizon.catalogue.read";
+const HEALTH: &str = "/health";
+const INTROSPECT: &str = "/v1/oauth/introspect";
+const AUTHORIZE: &str = "/v1/authorize";
+const MAX_REPLY: u64 = 8 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Denial {
+    InvalidConfiguration,
+    InvalidRequest,
+    Unavailable,
+    InvalidReply,
+    NotReady,
+    Inactive,
+    Expired,
+    WrongSubject,
+    WrongAudience,
+    WrongScope,
+    Rejected,
+}
+
+/// Distinct proofs must be for the corresponding POSTs at the configured Auth
+/// issuer. They are supplied by the credential holder, never minted by Central.
+#[derive(Default)]
+pub struct Proofs<'a> {
+    pub introspect: Option<&'a str>,
+    pub authorize: Option<&'a str>,
+}
+
+/// A fresh reply for one exact read. Not a cache entry or destination grant.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ReadDecision {
+    id: String,
+    policy_version: String,
+}
+
+impl ReadDecision {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn policy_version(&self) -> &str {
+        &self.policy_version
+    }
+}
+
+pub struct Client {
+    origin: String,
+    audience: String,
+    trust_domain: Name,
+    agent: Agent,
+}
+
+impl Client {
+    /// Deployment-supplied origin and resource indicator, never a user URL.
+    /// Uses normal TLS certificate/hostname validation and disables redirects
+    /// and proxy discovery so the credential stays at this trusted origin.
+    pub fn new(origin: &str, audience: &str, trust_domain: Name) -> Result<Self, Denial> {
+        Self::with_roots(origin, audience, trust_domain, RootCerts::WebPki)
+    }
+
+    /// Trust an operator-supplied private CA without relaxing hostname or chain validation.
+    pub fn with_ca(
+        origin: &str,
+        audience: &str,
+        trust_domain: Name,
+        ca_pem: &[u8],
+    ) -> Result<Self, Denial> {
+        if ca_pem.len() > 16_384 {
+            return Err(Denial::InvalidConfiguration);
+        }
+        let certificate =
+            Certificate::from_pem(ca_pem).map_err(|_| Denial::InvalidConfiguration)?;
+        Self::with_roots(
+            origin,
+            audience,
+            trust_domain,
+            RootCerts::new_with_certs(&[certificate]),
+        )
+    }
+
+    fn with_roots(
+        origin: &str,
+        audience: &str,
+        trust_domain: Name,
+        roots: RootCerts,
+    ) -> Result<Self, Denial> {
+        let origin = https_uri(origin)?;
+        if origin.path() != "/" || origin.query().is_some() {
+            return Err(Denial::InvalidConfiguration);
+        }
+        https_uri(audience)?;
+        let agent = Agent::config_builder()
+            .tls_config(TlsConfig::builder().root_certs(roots).build())
+            .https_only(true)
+            .max_redirects(0)
+            .max_idle_connections(0)
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(3)))
+            .build()
+            .into();
+        Ok(Self {
+            origin: format!(
+                "https://{}",
+                origin.authority().ok_or(Denial::InvalidConfiguration)?
+            ),
+            audience: audience.to_owned(),
+            trust_domain,
+            agent,
+        })
+    }
+
+    /// Use the caller's own access token as actor and subject. There is no
+    /// shared operator credential. The application supplies the expected identity
+    /// from its bound session, not from asserted request parameters.
+    pub fn catalogue_read(
+        &self,
+        token: &str,
+        principal: &Name,
+        key: &ServiceKey,
+        proofs: Proofs<'_>,
+    ) -> Result<ReadDecision, Denial> {
+        if !safe_token(token, 512)
+            || proofs.introspect.is_some_and(|p| !safe_token(p, 8192))
+            || proofs.authorize.is_some_and(|p| !safe_token(p, 8192))
+            || proofs.introspect.is_some() != proofs.authorize.is_some()
+            || proofs
+                .introspect
+                .is_some_and(|p| Some(p) == proofs.authorize)
+        {
+            return Err(Denial::InvalidRequest);
+        }
+        let resource = resource_for(key)?;
+        let tenant = &key.app.zone.tenant;
+        let health: Health = response(
+            self.agent
+                .get(format!("{}{HEALTH}", self.origin))
+                .header("accept", "application/json")
+                .call()
+                .map_err(|_| Denial::Unavailable)?,
+        )?;
+        check_health(health, &self.trust_domain)?;
+
+        let introspected: Introspection =
+            self.post(INTROSPECT, token, proofs.introspect, &TokenBody { token })?;
+        let expires = check_introspection(
+            introspected,
+            tenant,
+            principal,
+            &self.audience,
+            now_seconds()?,
+        )?;
+
+        let reply: DecisionWire = self.post(
+            AUTHORIZE,
+            token,
+            proofs.authorize,
+            &ActionBody {
+                action: READ_ACTION,
+                resource: &resource,
+            },
+        )?;
+        if now_seconds()? >= expires {
+            return Err(Denial::Expired);
+        }
+        check_decision(reply, tenant, &resource)
+    }
+
+    fn post<T: Serialize, U: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
+        proof: Option<&str>,
+        payload: &T,
+    ) -> Result<U, Denial> {
+        let mut request = self
+            .agent
+            .post(format!("{}{path}", self.origin))
+            .header("accept", "application/json")
+            .header("resource", &self.audience)
+            .header("authorization", confidential(&format!("Bearer {token}"))?);
+        if let Some(proof) = proof {
+            request = request.header("dpop", confidential(proof)?);
+        }
+        response(
+            request
+                .send_json(payload)
+                .map_err(|_| Denial::Unavailable)?,
+        )
+    }
+}
+
+fn confidential(value: &str) -> Result<http::HeaderValue, Denial> {
+    let mut h = http::HeaderValue::from_str(value).map_err(|_| Denial::InvalidRequest)?;
+    h.set_sensitive(true);
+    Ok(h)
+}
+
+fn https_uri(raw: &str) -> Result<http::Uri, Denial> {
+    let uri: http::Uri = raw.parse().map_err(|_| Denial::InvalidConfiguration)?;
+    let authority = uri.authority().ok_or(Denial::InvalidConfiguration)?;
+    if raw.len() > 128
+        || raw.contains('#')
+        || authority.host().is_empty()
+        || authority.as_str().contains('@')
+        || uri.scheme_str() != Some("https")
+        || authority.port().is_some_and(|p| p.as_u16() == 0)
+    {
+        return Err(Denial::InvalidConfiguration);
+    }
+    Ok(uri)
+}
+
+fn safe_token(token: &str, max: usize) -> bool {
+    !token.is_empty()
+        && token.len() <= max
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+}
+
+fn resource_for(key: &ServiceKey) -> Result<String, Denial> {
+    let app = &key.app;
+    let path = [
+        &app.zone.tenant,
+        &app.zone.zone,
+        &app.app,
+        &app.deployment,
+        &key.service,
+    ]
+    .map(Name::as_str)
+    .join("/");
+    let resource = format!("horizon.catalogue/{path}");
+    if resource.len() > 128 {
+        return Err(Denial::InvalidRequest);
+    }
+    Ok(resource)
+}
+
+fn now_seconds() -> Result<u64, Denial> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|_| Denial::Unavailable)
+}
+
+fn response<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T, Denial> {
+    let code = response.status().as_u16();
+    if code != 200 {
+        return Err(if [401, 403].contains(&code) {
+            Denial::Rejected
+        } else {
+            Denial::Unavailable
+        });
+    }
+    let kind = response
+        .headers()
+        .get("content-type")
+        .and_then(|x| x.to_str().ok())
+        .and_then(|x| x.split(';').next());
+    if kind != Some("application/json") {
+        return Err(Denial::InvalidReply);
+    }
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_REPLY)
+        .read_to_vec()
+        .map_err(|_| Denial::InvalidReply)?;
+    serde_json::from_slice(&bytes).map_err(|_| Denial::InvalidReply)
+}
+
+#[derive(Deserialize)]
+struct Health {
+    status: String,
+    storage: String,
+    trust_domain: String,
+    bootstrapped: bool,
+    posture: String,
+}
+
+fn check_health(health: Health, trust_domain: &Name) -> Result<(), Denial> {
+    if health.status != "ok"
+        || health.storage != "ssdb-grid"
+        || health.trust_domain != trust_domain.as_str()
+        || !health.bootstrapped
+        || health.posture != "normal"
+    {
+        return Err(Denial::NotReady);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct TokenBody<'a> {
+    token: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Introspection {
+    active: bool,
+    tenant: Option<String>,
+    principal_id: Option<String>,
+    scope: Option<String>,
+    exp: Option<u64>,
+    aud: Option<Vec<String>>,
+}
+
+fn check_introspection(
+    reply: Introspection,
+    tenant: &Name,
+    principal: &Name,
+    audience: &str,
+    now: u64,
+) -> Result<u64, Denial> {
+    if !reply.active {
+        return Err(Denial::Inactive);
+    }
+    if reply.tenant.as_deref() != Some(tenant.as_str())
+        || reply.principal_id.as_deref() != Some(principal.as_str())
+    {
+        return Err(Denial::WrongSubject);
+    }
+    let expires = reply
+        .exp
+        .filter(|&expires| expires > now)
+        .ok_or(Denial::Expired)?;
+    if !matches!(reply.aud.as_deref(), Some([only]) if only == audience) {
+        return Err(Denial::WrongAudience);
+    }
+    if !reply
+        .scope
+        .as_deref()
+        .is_some_and(|s| s.split_ascii_whitespace().any(|scope| scope == READ_ACTION))
+    {
+        return Err(Denial::WrongScope);
+    }
+    Ok(expires)
+}
+
+#[derive(Serialize)]
+struct ActionBody<'a> {
+    action: &'a str,
+    resource: &'a str,
+}
+
+#[derive(Deserialize)]
+struct DecisionWire {
+    id: String,
+    effect: String,
+    policy_version: String,
+    action: String,
+    resource: String,
+    tenant: String,
+    obligations: Vec<String>,
+}
+
+fn check_decision(
+    reply: DecisionWire,
+    tenant: &Name,
+    resource: &str,
+) -> Result<ReadDecision, Denial> {
+    if reply.effect != "allow" || !reply.obligations.is_empty() {
+        return Err(Denial::Rejected);
+    }
+    if reply.action != READ_ACTION || reply.resource != resource || reply.tenant != tenant.as_str()
+    {
+        return Err(Denial::WrongScope);
+    }
+    if !safe_token(&reply.id, 128) || !safe_token(&reply.policy_version, 128) {
+        return Err(Denial::InvalidReply);
+    }
+    Ok(ReadDecision {
+        id: reply.id,
+        policy_version: reply.policy_version,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::catalogue::{AppKey, ZoneKey};
+
+    const AUD: &str = "https://central.example.test/catalogue";
+    fn n(s: &str) -> Name {
+        Name::parse(s).unwrap()
+    }
+    fn key() -> ServiceKey {
+        ServiceKey {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: n("owner"),
+                    zone: n("EU1"),
+                },
+                app: n("shop"),
+                deployment: n("one"),
+            },
+            service: n("items"),
+        }
+    }
+    fn introspect() -> Introspection {
+        serde_json::from_value(serde_json::json!({
+            "active":true, "tenant":"owner", "principal_id":"app-1",
+            "scope":"mcp.horizon.catalogue.read other", "exp":102, "aud":[AUD],
+        }))
+        .unwrap()
+    }
+    fn decision() -> DecisionWire {
+        serde_json::from_value(serde_json::json!({
+            "id":"dec_123", "effect":"allow", "reason":"allow rule", "policy_version":"v1",
+            "action":READ_ACTION, "resource":"horizon.catalogue/owner/EU1/shop/one/items",
+            "tenant":"owner", "obligations":[], "cache_ms":60000,
+        }))
+        .unwrap()
+    }
+    #[test]
+    fn origin_must_be_static_https_without_credentials_or_redirectable_path() {
+        for url in [
+            "http://auth.example.test",
+            "https://user@auth.example.test",
+            "https://auth.example.test/path",
+            "https://auth.example.test/?forward=1",
+            "https://auth.example.test/#frag",
+            "//auth.example.test",
+            "https://auth.example.test:0",
+        ] {
+            assert!(
+                matches!(
+                    Client::new(url, AUD, n("arcum.local")),
+                    Err(Denial::InvalidConfiguration)
+                ),
+                "{url}"
+            );
+        }
+        assert!(Client::new("https://auth.example.test:8443", AUD, n("arcum.local")).is_ok());
+    }
+    #[test]
+    fn validates_native_health_before_credentials_are_sent() {
+        let health = |storage: &str, bootstrapped, posture: &str, trust: &str| -> Health {
+            serde_json::from_value(serde_json::json!({
+                "status":"ok","storage":storage,"trust_domain":trust,
+                "bootstrapped":bootstrapped,"posture":posture,"pqc":false,
+            }))
+            .unwrap()
+        };
+        let trust = n("arcum.local");
+        assert!(check_health(health("ssdb-grid", true, "normal", "arcum.local"), &trust).is_ok());
+        for bad in [
+            health("sealed-file", true, "normal", "arcum.local"),
+            health("ssdb-grid", false, "normal", "arcum.local"),
+            health("ssdb-grid", true, "emergency", "arcum.local"),
+            health("ssdb-grid", true, "normal", "other.local"),
+        ] {
+            assert_eq!(check_health(bad, &trust), Err(Denial::NotReady));
+        }
+    }
+    #[test]
+    fn denies_inactive_expired_or_wrong_subject() {
+        let tenant = n("owner");
+        let principal = n("app-1");
+        assert_eq!(
+            check_introspection(introspect(), &tenant, &principal, AUD, 101),
+            Ok(102)
+        );
+        assert_eq!(
+            check_introspection(introspect(), &tenant, &principal, AUD, 102),
+            Err(Denial::Expired)
+        );
+        assert_eq!(
+            check_introspection(introspect(), &n("other"), &principal, AUD, 101),
+            Err(Denial::WrongSubject)
+        );
+        assert_eq!(
+            check_introspection(introspect(), &tenant, &n("app-2"), AUD, 101),
+            Err(Denial::WrongSubject)
+        );
+        let inactive = serde_json::from_str(r#"{"active":false}"#).unwrap();
+        assert_eq!(
+            check_introspection(inactive, &tenant, &principal, AUD, 101),
+            Err(Denial::Inactive)
+        );
+    }
+    #[test]
+    fn denies_missing_wildcard_and_mixed_audiences_and_missing_exact_scope() {
+        for aud in [
+            None,
+            Some(vec!["*".into()]),
+            Some(vec![AUD.into(), "https://other.example.test".into()]),
+        ] {
+            let i = Introspection {
+                aud,
+                ..introspect()
+            };
+            assert_eq!(
+                check_introspection(i, &n("owner"), &n("app-1"), AUD, 101),
+                Err(Denial::WrongAudience)
+            );
+        }
+        let wildcard = Introspection {
+            scope: Some("mcp.*".into()),
+            ..introspect()
+        };
+        assert_eq!(
+            check_introspection(wildcard, &n("owner"), &n("app-1"), AUD, 101),
+            Err(Denial::WrongScope)
+        );
+    }
+    #[test]
+    fn decision_must_match_exact_tenant_action_and_service_without_obligations() {
+        let t = n("owner");
+        let resource = resource_for(&key()).unwrap();
+        assert_eq!(
+            check_decision(decision(), &t, &resource).unwrap().id(),
+            "dec_123"
+        );
+        assert_eq!(
+            check_decision(
+                DecisionWire {
+                    effect: "deny".into(),
+                    ..decision()
+                },
+                &t,
+                &resource
+            ),
+            Err(Denial::Rejected)
+        );
+        assert_eq!(
+            check_decision(
+                DecisionWire {
+                    obligations: vec!["unknown".into()],
+                    ..decision()
+                },
+                &t,
+                &resource
+            ),
+            Err(Denial::Rejected)
+        );
+        assert_eq!(
+            check_decision(
+                DecisionWire {
+                    action: "mcp.horizon.catalogue.write".into(),
+                    ..decision()
+                },
+                &t,
+                &resource
+            ),
+            Err(Denial::WrongScope)
+        );
+        assert_eq!(
+            check_decision(
+                DecisionWire {
+                    tenant: "other".into(),
+                    ..decision()
+                },
+                &t,
+                &resource
+            ),
+            Err(Denial::WrongScope)
+        );
+        assert_eq!(
+            check_decision(decision(), &t, "horizon.catalogue/owner/EU1/shop/two/items"),
+            Err(Denial::WrongScope)
+        );
+        assert_eq!(
+            check_decision(
+                DecisionWire {
+                    id: String::new(),
+                    ..decision()
+                },
+                &t,
+                &resource
+            ),
+            Err(Denial::InvalidReply)
+        );
+    }
+    #[test]
+    fn scopes_do_not_allow_ambiguous_or_overlong_resources() {
+        assert_eq!(
+            resource_for(&key()).unwrap(),
+            "horizon.catalogue/owner/EU1/shop/one/items"
+        );
+        assert!(Name::parse("EU1/other").is_err());
+        let mut oversized = key();
+        oversized.service = n(&"a".repeat(128));
+        assert_eq!(resource_for(&oversized), Err(Denial::InvalidRequest));
+    }
+    #[test]
+    fn refuses_oversized_or_reused_proofs_before_io() {
+        let c = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
+        for (token, proofs) in [
+            ("a\rb", Proofs::default()),
+            (
+                "at_a",
+                Proofs {
+                    introspect: Some("one"),
+                    authorize: None,
+                },
+            ),
+            (
+                "at_a",
+                Proofs {
+                    introspect: Some("same"),
+                    authorize: Some("same"),
+                },
+            ),
+        ] {
+            assert_eq!(
+                c.catalogue_read(token, &n("app-1"), &key(), proofs),
+                Err(Denial::InvalidRequest)
+            );
+        }
+        let wide = "A".repeat(8193);
+        assert_eq!(
+            c.catalogue_read(
+                "at_a",
+                &n("app-1"),
+                &key(),
+                Proofs {
+                    introspect: Some(&wide),
+                    authorize: Some("separate")
+                }
+            ),
+            Err(Denial::InvalidRequest)
+        );
+    }
+}

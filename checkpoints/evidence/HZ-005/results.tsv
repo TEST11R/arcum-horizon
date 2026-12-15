@@ -1,0 +1,9 @@
+check	exit	result
+arcum-auth-reference	0	Reviewed pinned arcum-http scope/header/health routes, Authority authentication/authorize, introspection, and native storage label
+auth-lock-cache	0	Public development dependencies fetched; Cargo lock committed; subsequent tests locked/offline
+auth-unit	0	7 passed: origin, native storage readiness, exact subject/audience/scope/decision, bound resource, malformed proofs
+auth-clippy	0	Locked offline all targets with warnings denied
+auth-fmt	0	Rustfmt check
+auth-loopback-tls	0	8 TLS fixture scenarios: allow; file-rack fallback; inactive token; wrong audience; blocked redirect; revoked/401; oversized reply; untrusted CA
+core-regression	0	18 passed; locked offline build; strict Clippy and formatting
+auth-service-native	not-run	Real Arcum Auth requires live SSDB; AF_UNIX EPERM confirmed, independent loopback TCP test passed
