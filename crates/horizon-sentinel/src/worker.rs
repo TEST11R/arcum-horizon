@@ -22,6 +22,8 @@ pub enum Error {
     Revoked,
     SequenceExhausted,
     NeedsReconciliation,
+    NoUnresolvedReceipt,
+    CheckpointBehindReceipt,
     RequestIds,
     ReceiptNotConfirmed(ReceiptState),
     ReceiptReadFailed(horizon_store::Error),
@@ -56,17 +58,22 @@ impl TickIds {
             lookup_receipt,
             read_receipt,
         ];
-        for (i, id) in all.iter().enumerate() {
-            if *id == [0; 16] || all[..i].contains(id) {
-                return Err(Error::RequestIds);
-            }
-        }
+        check_request_ids(&all)?;
         Ok(Self {
             commit,
             lookup_receipt,
             read_receipt,
         })
     }
+}
+
+fn check_request_ids(all: &[[u8; 16]]) -> Result<(), Error> {
+    for (i, id) in all.iter().enumerate() {
+        if *id == [0; 16] || all[..i].contains(id) {
+            return Err(Error::RequestIds);
+        }
+    }
+    Ok(())
 }
 
 /// One instance per node. Caller retains signing custody and supplies fresh,
@@ -114,9 +121,45 @@ impl<'a> Worker<'a> {
         Some(expected_receipt(&self.binding, memory))
     }
 
+    /// Resolve a held attempt through reads only. A matching receipt cannot
+    /// reopen a revoked, missing, or lagging checkpoint. Absence never
+    /// authorizes resubmission, including after an uncertain response.
+    pub fn reconcile(
+        &mut self,
+        receipt_lookup: [u8; 16],
+        receipt_read: [u8; 16],
+        checkpoint_lookup: [u8; 16],
+        checkpoint_read: [u8; 16],
+    ) -> Result<u64, Error> {
+        check_request_ids(&[
+            receipt_lookup,
+            receipt_read,
+            checkpoint_lookup,
+            checkpoint_read,
+        ])?;
+        let observed = self.unresolved().ok_or(Error::NoUnresolvedReceipt)?;
+        let receipt = self
+            .ledger
+            .inspect(receipt_lookup, receipt_read, &observed)
+            .map_err(Error::ReceiptReadFailed)?;
+        let sequence = self.state.reconcile(receipt, || {
+            let checkpoint = self
+                .ledger
+                .checkpoint(checkpoint_lookup, checkpoint_read, &self.binding)
+                .map_err(Error::Storage)?
+                .ok_or(Error::MissingEnrollment)?;
+            if !checkpoint.active() {
+                return Err(Error::Revoked);
+            }
+            Ok(checkpoint.sequence())
+        })?;
+        self.unresolved = None;
+        Ok(sequence)
+    }
+
     /// At most one attempt per interval. No backlog or retry after a write
-    /// error. An operator must reconcile the attempted receipt independently
-    /// before constructing another worker from a fresh checkpoint.
+    /// error. Reconcile through the independent read path; never reconstruct
+    /// a worker merely to evade a blocked state.
     pub fn tick(
         &mut self,
         ids: TickIds,
@@ -212,6 +255,29 @@ impl Schedule {
         })
     }
 
+    fn reconcile(
+        &mut self,
+        receipt: ReceiptState,
+        active_sequence: impl FnOnce() -> Result<u64, Error>,
+    ) -> Result<u64, Error> {
+        if !self.blocked {
+            return Err(Error::NoUnresolvedReceipt);
+        }
+        if receipt != ReceiptState::Exact {
+            return Err(Error::ReceiptNotConfirmed(receipt));
+        }
+        let sequence = active_sequence()?;
+        if sequence < self.last_sequence {
+            return Err(Error::CheckpointBehindReceipt);
+        }
+        if sequence >= i64::MAX as u64 {
+            return Err(Error::SequenceExhausted);
+        }
+        self.last_sequence = sequence;
+        self.blocked = false;
+        Ok(sequence)
+    }
+
     fn tick(
         &mut self,
         now: Instant,
@@ -252,6 +318,49 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_requires_an_exact_receipt_and_a_current_active_checkpoint() {
+        let at = Instant::now();
+        let mut schedule = Schedule::new(Duration::from_secs(1), 9).unwrap();
+        assert_eq!(
+            schedule.reconcile(ReceiptState::Exact, || panic!("no blocked attempt")),
+            Err(Error::NoUnresolvedReceipt)
+        );
+        let _: Result<_, _> = schedule.tick(at, |_| {
+            Err(Error::ReceiptReadFailed(horizon_store::Error::Unavailable))
+        });
+        for state in [ReceiptState::NotFound, ReceiptState::Conflicting] {
+            assert_eq!(
+                schedule.reconcile(state, || panic!("receipt is not exact")),
+                Err(Error::ReceiptNotConfirmed(state))
+            );
+        }
+        assert_eq!(
+            schedule.reconcile(ReceiptState::Exact, || Err(Error::Revoked)),
+            Err(Error::Revoked)
+        );
+        assert_eq!(
+            schedule.reconcile(ReceiptState::Exact, || Ok(9)),
+            Err(Error::CheckpointBehindReceipt)
+        );
+        assert_eq!(
+            schedule.tick(at + Duration::from_secs(3), |_| panic!("still blocked")),
+            Err(Error::NeedsReconciliation)
+        );
+        assert_eq!(schedule.reconcile(ReceiptState::Exact, || Ok(12)), Ok(12));
+        assert_eq!(
+            schedule.tick(at, |_| panic!("cadence is preserved")),
+            Ok(Outcome::NotDue)
+        );
+        assert_eq!(
+            schedule.tick(at + Duration::from_secs(1), |id| {
+                assert_eq!(id.get(), 13);
+                Ok(20)
+            }),
+            Ok(Outcome::Confirmed(20))
+        );
+    }
 
     #[test]
     fn only_exact_readback_confirms_and_other_results_latch_the_worker() {

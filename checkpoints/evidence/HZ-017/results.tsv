@@ -1,0 +1,6 @@
+check	status	exit	evidence
+parent	PASS	0	Exact HZ-016 indexed tree and verified published branch tip
+native_sentinel	PASS	0	14 tests and strict Clippy/fmt with verified pinned Sentinel and official libssdb sources
+base_sentinel	PASS	0	7 tests and strict Clippy/fmt
+core	PASS	0	22 tests, strict Clippy/fmt and local build
+live_recovery_and_deployment	NOT_RUN	-	Known AF_UNIX restriction; actual native receipt and checkpoint readback not exercised; no service deploy
