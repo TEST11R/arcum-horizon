@@ -19,7 +19,8 @@ dir=$(mktemp -d /tmp/hz-sentinel.XXXXXXXX)
 trap 'rm -rf -- "$dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -p "$dir/src" "$dir/vendor/crates"
+mkdir -p "$dir/src" "$dir/examples" "$dir/vendor/crates"
+cp "$root/crates/horizon-sentinel/examples/collector_probe.rs" "$dir/examples/"
 # Only the two exact upstream leaf packages participate in this compatibility lane.
 cp -R "$source/crates/sentinel-core" "$source/crates/sentinel-verify" "$source/crates/sentinel-collect" "$dir/vendor/crates/"
 {
@@ -75,4 +76,9 @@ cargo generate-lockfile --manifest-path "$dir/Cargo.toml" --offline
 cargo test --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"}
 cargo clippy --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"} --all-targets -- -D warnings
 cargo fmt --manifest-path "$dir/Cargo.toml" -- --check
+if [ "$(uname -s)" = Linux ]; then
+    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$dir/target"}
+    cargo build --manifest-path "$dir/Cargo.toml" --example collector_probe --locked --offline
+    timeout 10s "$CARGO_TARGET_DIR/debug/examples/collector_probe"
+fi
 echo "HZ-SENTINEL-VERIFIER-TEST-PASS (not service, persistence or routing qualification)"
