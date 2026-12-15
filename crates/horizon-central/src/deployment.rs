@@ -8,11 +8,12 @@ use crate::{
     release::{PackageRole, ReleaseError, VerifiedRelease, MANIFEST_LEN},
     supervisor::{self, Supervisor},
 };
-use horizon_core::managed::{Action, Goal, Instance, Managed, Status};
+use horizon_core::managed::{Action, Component, Goal, Instance, Managed, Status};
 use std::{
     io::{self, Read},
     net::SocketAddrV4,
     path::Path,
+    process::ExitStatus,
 };
 
 /// A trusted local operator selects these paths, not the package or a caller.
@@ -134,6 +135,25 @@ impl SignedDeployment {
     ) -> Result<(), AuthProbeError> {
         self.auth
             .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
+    }
+
+    /// Send SIGTERM only to the tracked Auth invocation after its dependents
+    /// stop. It must be observed separately; this does not drain requests.
+    pub fn request_auth_termination(
+        &mut self,
+        instance: Instance,
+        now_ms: u64,
+    ) -> Result<(), supervisor::Error> {
+        self.auth
+            .request_termination(&mut self.supervisor, instance, now_ms)
+    }
+
+    pub fn observed_exit(
+        &mut self,
+        component: Component,
+        instance: Instance,
+    ) -> Option<ExitStatus> {
+        self.supervisor.observed_exit(component, instance)
     }
 
     /// Requests only SSDB's canonical stop. The supervisor refuses until

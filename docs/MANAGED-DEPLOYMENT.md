@@ -9,7 +9,7 @@ Owner direction, 2026-12-15: Horizon operates and manages the complete Central d
 | Arcum Sentinel | Package, canonical collector and verifier integration, health and upgrades | Evidence origin, freshness, replay semantics and independent verification. An observation is not permission. |
 | Central Horizon | Single operator surface and reconciler, dependency orchestration, guarded rolling operations and rollback reporting | Registry, advisory coordination, and explicitly scoped operator actions; no unscoped bypass of Auth, Sentinel or SSDB |
 
-The Rust readiness planner in `horizon_core::managed` is the initial decision layer. The initial `horizon_central::supervisor` now manages owned child handles and has passed local process tests. It has Linux SSDB start/stop/canary adapters and a bundled Auth launch adapter that requires a private native enrollment. The Linux binary adapters now require a verified release receipt; live probes, Auth shutdown, and a qualified Sentinel runtime are still pending; neither the process fixtures nor schema-only tests are a deployed release.
+The Rust readiness planner in `horizon_core::managed` is the initial decision layer. The initial `horizon_central::supervisor` now manages owned child handles and has passed local process tests. It has Linux SSDB start/stop/canary adapters and a bundled Auth launch adapter that requires a private native enrollment. The Linux binary adapters now require a verified release receipt; live probes, graceful Auth shutdown, and a qualified Sentinel runtime are still pending; neither the process fixtures nor schema-only tests are a deployed release.
 
 ## First-party and inbuilt does not mean shared authority
 
@@ -46,8 +46,14 @@ digests to start them. The operator must confirm the exclusive scope is
 empty, separately provision its native SSDB canary and its Auth TLS
 authorization canary, and supply the release key and exact sequence. No
 backdoor process lookup or readiness assertion is exposed by this entry
-point. SSDB's scoped stop still requires dependent processes to be observed
-stopped; this entry point does not provide a graceful Auth stop.
+point. An explicit Auth termination request uses a Linux pidfd for the exact
+tracked child; it neither accepts a caller-supplied PID nor falls back to
+numeric PIDs or forced kill. A signal request is not observed exit or an HTTP
+drain. Unconfirmed stops are not reoffered, and SSDB's canonical stop still
+requires dependent processes to be observed stopped. The supervisor retains
+the last observed exit for that invocation until a new launch attempt; this
+is in-memory evidence, not a durable shutdown audit. The pinned Auth service
+does not provide a qualified graceful stop.
 
 This adds neither a production signing key nor a signed distributable
 bundle. The release sequence is configuration, not a durable anti-rollback

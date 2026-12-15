@@ -3,7 +3,11 @@
 use horizon_core::managed::{
     Action, Component, Goal, Instance, Managed, Observation, Probe, Process, Status,
 };
-use std::{io, num::NonZeroU128, process::Child};
+use std::{
+    io,
+    num::NonZeroU128,
+    process::{Child, ExitStatus},
+};
 
 #[derive(Debug)]
 pub enum Error {
@@ -30,6 +34,7 @@ enum Slot {
 pub struct Supervisor {
     managed: Managed,
     slots: [Slot; 4],
+    last_exit: [Option<(Instance, ExitStatus)>; 4],
 }
 
 impl Supervisor {
@@ -39,6 +44,7 @@ impl Supervisor {
         Self {
             managed,
             slots: std::array::from_fn(|_| Slot::Stopped),
+            last_exit: [None; 4],
         }
     }
 
@@ -50,7 +56,14 @@ impl Supervisor {
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
         let found = self.observe();
-        self.managed.plan(goal, &found, now_ms)
+        let mut actions = self.managed.plan(goal, &found, now_ms);
+        actions.retain(|action| match *action {
+            Action::Stop(component, _) => {
+                !matches!(&self.slots[component as usize], Slot::Owned(owned) if owned.stopping)
+            }
+            Action::Start(_) => true,
+        });
+        actions
     }
 
     /// The release adapter must verify the exact approved binary before
@@ -82,6 +95,7 @@ impl Supervisor {
             digest: self.managed.digest(component).ok_or(Error::NotAllowed)?,
             run_id,
         };
+        self.last_exit[component as usize] = None;
         self.slots[component as usize] = Slot::Unknown;
         let child = launch_verified(component, instance).map_err(Error::ActionOutcomeUnknown)?;
         self.slots[component as usize] = Slot::Owned(Owned {
@@ -137,9 +151,9 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Ask the component-specific adapter for a graceful stop, only after
-    /// its dependents have actually stopped. The adapter is handed the
-    /// verified owned handle, not a PID. No default signal or SIGKILL.
+    /// Ask the component-specific adapter to stop, only after its dependents
+    /// are confirmed stopped. It gets the owned child, not an external PID.
+    /// No default signal or SIGKILL, and a request is not observed exit.
     pub fn request_stop(
         &mut self,
         component: Component,
@@ -166,6 +180,19 @@ impl Supervisor {
         shutdown(&mut owned.child).map_err(Error::ActionOutcomeUnknown)
     }
 
+    /// The last actual reaped exit for this exact invocation, if any.
+    /// Cleared when a new launch is attempted; not a durable audit record.
+    pub fn observed_exit(
+        &mut self,
+        component: Component,
+        expected: Instance,
+    ) -> Option<ExitStatus> {
+        self.observe();
+        self.last_exit[component as usize]
+            .filter(|(instance, _)| *instance == expected)
+            .map(|(_, status)| status)
+    }
+
     fn observe(&mut self) -> [Observation; 4] {
         std::array::from_fn(|idx| {
             let process = match &mut self.slots[idx] {
@@ -173,7 +200,8 @@ impl Supervisor {
                 Slot::Unknown => Process::Unknown,
                 Slot::Owned(owned) => match owned.child.try_wait() {
                     Ok(None) => Process::Owned(owned.instance),
-                    Ok(Some(_)) => {
+                    Ok(Some(status)) => {
+                        self.last_exit[idx] = Some((owned.instance, status));
                         self.slots[idx] = Slot::Stopped;
                         Process::Stopped
                     }
@@ -340,6 +368,140 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         while supervisor.status(11)[Component::Ssdb as usize] != Status::Stopped {
             assert!(Instant::now() < deadline, "fixture child did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn unconfirmed_stop_is_not_reoffered_while_dependents_remain() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        supervisor
+            .record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance: db,
+                    measured_at_ms: 10,
+                    evidence: Evidence::Ssdb {
+                        native_round_trip: true,
+                    },
+                },
+            )
+            .unwrap();
+        let auth = supervisor
+            .start_owned(Component::Auth, 10, |_, _| fixture())
+            .unwrap();
+        // Refuse to act on the request; the independently tracked child stays alive.
+        let denied = supervisor.request_stop(Component::Auth, auth, 11, |_| {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture denied",
+            ))
+        });
+        assert!(matches!(denied, Err(Error::ActionOutcomeUnknown(_))));
+        assert!(supervisor.plan(Goal::Stop, 11).is_empty());
+        assert!(supervisor.observed_exit(Component::Auth, auth).is_none());
+        let Slot::Owned(child) = &mut supervisor.slots[Component::Auth as usize] else {
+            panic!("fixture child should remain tracked");
+        };
+        close_pipe(&mut child.child).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor.observed_exit(Component::Auth, auth).is_none() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        supervisor
+            .request_stop(Component::Ssdb, db, 11, close_pipe)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor.observed_exit(Component::Ssdb, db).is_none() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pidfd_terminates_owned_auth_and_observation_fences_database_stop() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        supervisor
+            .record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance: db,
+                    measured_at_ms: 10,
+                    evidence: Evidence::Ssdb {
+                        native_round_trip: true,
+                    },
+                },
+            )
+            .unwrap();
+        let auth = supervisor
+            .start_owned(Component::Auth, 10, |_, _| fixture())
+            .unwrap();
+        assert!(supervisor.observed_exit(Component::Auth, auth).is_none());
+        assert!(!supervisor
+            .plan(Goal::Stop, 10)
+            .contains(&Action::Stop(Component::Ssdb, db)));
+        assert!(supervisor
+            .request_stop(Component::Auth, db, 11, |_| panic!("wrong child"))
+            .is_err());
+        supervisor
+            .request_stop(
+                Component::Auth,
+                auth,
+                11,
+                crate::components::terminate_owned,
+            )
+            .unwrap();
+        assert!(supervisor
+            .request_stop(Component::Auth, auth, 11, |_| panic!("repeated request"))
+            .is_err());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let status = loop {
+            if let Some(status) = supervisor.observed_exit(Component::Auth, auth) {
+                break status;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(
+            status.signal(),
+            Some(rustix::process::Signal::TERM.as_raw())
+        );
+        assert!(!status.success());
+        assert!(supervisor.observed_exit(Component::Auth, db).is_none());
+        assert!(supervisor
+            .plan(Goal::Stop, 11)
+            .contains(&Action::Stop(Component::Ssdb, db)));
+        let replacement = supervisor
+            .start_owned(Component::Auth, 11, |_, _| fixture())
+            .unwrap();
+        assert_ne!(replacement, auth);
+        assert!(supervisor.observed_exit(Component::Auth, auth).is_none());
+        supervisor
+            .request_stop(Component::Auth, replacement, 11, close_pipe)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor
+            .observed_exit(Component::Auth, replacement)
+            .is_none()
+        {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        supervisor
+            .request_stop(Component::Ssdb, db, 11, close_pipe)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor.observed_exit(Component::Ssdb, db).is_none() {
+            assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(5));
         }
     }

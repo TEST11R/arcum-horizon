@@ -1,7 +1,6 @@
-# Current checkpoint: HZ-020
+# Current checkpoint: HZ-021
 
-See [HZ-020](HZ-020.md) and its [action record](evidence/HZ-020/results.tsv).
-One verified release now supplies both packages and the scoped supervisor.
-SSDB readiness requires native readback on the tracked invocation. Sentinel
-and Horizon are explicitly not configured by this two-package release.
-No deployment; 0/11 formal gates closed.
+See [HZ-021](HZ-021.md) and its [action record](evidence/HZ-021/results.tsv).
+Explicit Auth termination is pinned to the exact owned Linux child. The
+supervisor tracks actual exit separately and does not repeat an unconfirmed
+stop. Graceful Auth drain and live qualification remain open. 0/11 gates closed.

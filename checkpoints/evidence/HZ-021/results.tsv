@@ -1,0 +1,8 @@
+action	status	evidence
+base tree	0	c334b80eb1cbda9bc4e8a27b8e3ca9fc3e984f29
+rustc --version	0	1.89.0, exact distribution hashes verified
+sh scripts/test-central-read.sh	0	19 Central tests passed incl. real Linux pidfd SIGTERM and denial/no-repeat fixtures; 1 native descriptor fixture not run; 9 TLS fixtures and strict Central Clippy passed
+sh scripts/build-local.sh	0	23 core tests passed
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings	0	root workspace
+cargo fmt --all -- --check and rustfmt --check for Central sources	0	format checks passed
+real Auth drain, native SSDB/Auth services, deployment	NOT_RUN	no process outside disposable test fixture altered

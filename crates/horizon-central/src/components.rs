@@ -357,8 +357,8 @@ impl Auth {
 
     /// Only launch from the operator-controlled supervisor after native SSDB
     /// readiness. Auth's authoritative store failure must abort process startup.
-    /// The pinned CLI lacks a qualified graceful shutdown adapter; an operator
-    /// must arrange that separately before a full release.
+    /// The pinned CLI lacks a qualified graceful shutdown adapter; the
+    /// separate termination operation does not offer a graceful drain.
     pub fn start(
         &mut self,
         supervisor: &mut Supervisor,
@@ -413,6 +413,21 @@ impl Auth {
             .map_err(AuthProbeError::Supervisor)
     }
 
+    /// Operator-requested SIGTERM to the same owned Auth process, only after
+    /// its dependents actually stop. Success means no more than a signal
+    /// request or an already exited child. This is not a graceful drain.
+    pub fn request_termination(
+        &self,
+        supervisor: &mut Supervisor,
+        instance: Instance,
+        now_ms: u64,
+    ) -> Result<(), supervisor::Error> {
+        if self.invocation != Some(instance) {
+            return Err(supervisor::Error::StaleInstance);
+        }
+        supervisor.request_stop(Component::Auth, instance, now_ms, terminate_owned)
+    }
+
     fn command(&self, instance: Instance) -> io::Result<Command> {
         let state = private(&self.state, true)?;
         let connection = private(&self.connection, false)?;
@@ -428,6 +443,23 @@ impl Auth {
             .env("ARCUM_WORKLOAD_SOCKET", state.join("workload.sock"));
         Ok(command)
     }
+}
+
+/// Signal an exclusive child, not an externally supplied PID. Opening the
+/// pidfd and rechecking the owned unreaped child prevents PID substitution.
+/// There is deliberately no numeric-PID, process-group, or SIGKILL fallback.
+pub(crate) fn terminate_owned(child: &mut std::process::Child) -> io::Result<()> {
+    use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
+    if child.try_wait()?.is_some() {
+        return Ok(());
+    }
+    let raw = i32::try_from(child.id()).map_err(|_| invalid("invalid owned child id"))?;
+    let pid = Pid::from_raw(raw).ok_or_else(|| invalid("missing owned child id"))?;
+    let handle = pidfd_open(pid, PidfdFlags::empty())?;
+    if child.try_wait()?.is_none() {
+        pidfd_send_signal(&handle, Signal::TERM)?;
+    }
+    Ok(())
 }
 
 fn validate_auth_network(bind: SocketAddrV4, trust_domain: &str) -> io::Result<()> {
