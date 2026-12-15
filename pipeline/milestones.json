@@ -5,7 +5,7 @@
     {
       "id": "H01",
       "title": "Source recovery and compatibility",
-      "acceptance": "Recover full v3.7 archive; record hashes, provenance, licenses, real runtime inventory; verify exact upstream workspaces and distinct dependency pins; no blind override. Follow docs/REFERENCE-GUIDE.md; recover exact owner archive and record SHA-256, safe inventory, behavior-to-Rust mapping and provenance. No H01 closure while archive missing.",
+      "acceptance": "Recover full v3.7 archive; record hashes, provenance, licenses, real runtime inventory; verify exact upstream workspaces and distinct dependency pins; no blind override. Follow docs/REFERENCE-GUIDE.md; recover exact owner archive and record SHA-256, safe inventory, behavior-to-Rust mapping and provenance. No H01 closure while archive missing. Owner archive received at 1612ab9d4cac827719e53b0dc59e89467a16147e; SHA-256 773ee0d37940567d4d6dd8a70ebc04f5bf77f3de49d6c88c47930d83e88a3a1f. Initial inventory is in docs/V37-SOURCE-INVENTORY.md. Complete remaining behavior mapping, license/secret review and native compatibility before qualification.",
       "qualified": false,
       "status": "open"
     },

@@ -50,7 +50,7 @@ EU-1, EU-2, US-1, US-2 are example zone IDs, not deployed locations. Each Zero O
 
 The two operational families are Arcum and Sentinel. In Arcum preserve existing Router Manager worker/profile/service contracts, NDM nodes/metrics, Socket Manager adapter types, Provider/Router Worker and Connector capabilities. Sentinel contributes collectors, health, analytics, verification, metering and other native capability types. Node and worker instances, type/version definitions, research references, assignments and grants are different records.
 
-The exact 66-entry prior research catalogue is retained in catalogues/research/upstream-catalogue.json. It is reference-only, not an assignable worker pool. The historical v3.7 full runtime archive is not yet imported. See pinned upstream Router Manager docs/HORIZON_LOGICAL_PIPELINE_V31.md for the 12-stage gate sequence; preserve the preflight advisory/authorization boundary.
+The exact 66-entry prior research catalogue is retained in catalogues/research/upstream-catalogue.json. It is reference-only, not an assignable worker pool. The owner-supplied full v3.7 archive is now present and inventoried; see [V37 source inventory](V37-SOURCE-INVENTORY.md). It has not been ported or activated. See pinned upstream Router Manager docs/HORIZON_LOGICAL_PIPELINE_V31.md for the 12-stage gate sequence; preserve the preflight advisory/authorization boundary.
 
 ## External connectivity
 
