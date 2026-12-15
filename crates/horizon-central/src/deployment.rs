@@ -169,7 +169,7 @@ impl SignedDeployment {
     }
 }
 
-fn record<const N: usize>(mut reader: impl Read) -> io::Result<[u8; N]> {
+pub(crate) fn record<const N: usize>(mut reader: impl Read) -> io::Result<[u8; N]> {
     let mut value = [0; N];
     reader.read_exact(&mut value)?;
     let mut tail = [0; 1];
