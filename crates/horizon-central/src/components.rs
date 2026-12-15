@@ -201,6 +201,61 @@ fn check_managed_socket(deployment: &Path, socket: &Path) -> io::Result<()> {
     }
 }
 
+/// Explicit scope for native collector qualification. Only the engine's own
+/// enrollment file and a separate private collector working directory are
+/// accepted. This is not an attestation of independent OS-user custody.
+pub struct NativeLabPaths {
+    deployment: PathBuf,
+    enrollment: PathBuf,
+    collector_state: PathBuf,
+    socket: PathBuf,
+}
+
+impl NativeLabPaths {
+    pub fn open(deployment: &Path, enrollment: &Path, collector_state: &Path) -> io::Result<Self> {
+        let deployment = private(deployment, true)?;
+        let enrollment = private(enrollment, false)?;
+        let collector_state = private(collector_state, true)?;
+        if enrollment.file_name() != Some(std::ffi::OsStr::new("connection"))
+            || collector_state.starts_with(&deployment)
+            || deployment.starts_with(&collector_state)
+        {
+            return Err(invalid(
+                "native lab needs a canonical enrollment and separate state",
+            ));
+        }
+        let socket = enrollment.with_file_name("nsoe.sock");
+        check_managed_socket(&deployment, &socket)?;
+        Ok(Self {
+            deployment,
+            enrollment,
+            collector_state,
+            socket,
+        })
+    }
+
+    pub fn enrollment(&self) -> &Path {
+        &self.enrollment
+    }
+
+    /// Compare the real parsed client socket, not a second read of the
+    /// descriptor from which the client was opened.
+    pub fn check_opened_socket(&self, socket: &Path) -> io::Result<()> {
+        private(&self.deployment, true)?;
+        private(&self.enrollment, false)?;
+        check_managed_socket(&self.deployment, socket)?;
+        if socket.as_os_str() != self.socket.as_os_str() {
+            return Err(invalid("native lab endpoint does not match its enrollment"));
+        }
+        Ok(())
+    }
+
+    pub fn checked_collector_state(&self) -> io::Result<&Path> {
+        private(&self.collector_state, true)?;
+        Ok(&self.collector_state)
+    }
+}
+
 #[derive(Debug)]
 pub enum SsdbProbeError {
     Supervisor(supervisor::Error),

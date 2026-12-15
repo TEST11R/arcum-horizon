@@ -82,6 +82,11 @@ impl Ledger {
         })
     }
 
+    /// Socket path of this bound official client; never exposes the signer.
+    pub fn socket_path(&self) -> &Path {
+        &self.session.endpoint().socket
+    }
+
     /// Only a trusted enrollment owner may establish this checkpoint. No
     /// upsert, relocation, rekey, fallback or reactivation is implemented.
     pub fn register(&self, id: [u8; 16], row: NonZeroU64, binding: &Binding) -> Result<u64, Error> {
