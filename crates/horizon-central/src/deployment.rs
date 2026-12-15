@@ -54,7 +54,7 @@ impl From<io::Error> for OpenError {
 /// The supervisor stays private so callers cannot inject arbitrary commands or
 /// assert readiness manually through this deployment entry point.
 pub struct SignedDeployment {
-    sequence: u64,
+    release: VerifiedRelease,
     supervisor: Supervisor,
     ssdb: Ssdb,
     auth: Auth,
@@ -90,7 +90,7 @@ impl SignedDeployment {
             policy.auth_trust_domain,
         )?;
         Ok(Self {
-            sequence: release.sequence(),
+            release,
             supervisor: Supervisor::for_confirmed_empty_scope(managed),
             ssdb,
             auth,
@@ -98,7 +98,17 @@ impl SignedDeployment {
     }
 
     pub fn release_sequence(&self) -> u64 {
-        self.sequence
+        self.release.sequence()
+    }
+
+    /// Check the companion for this exact opened Central deployment.
+    /// Neither admission nor its digest enables the collector supervisor slot.
+    pub fn prepare_collector(
+        &self,
+        paths: crate::collector_package::CollectorPaths<'_>,
+        pinned_sentinel_key: &[u8; 32],
+    ) -> Result<crate::collector_package::CollectorPackage, crate::collector_package::Error> {
+        crate::collector_package::CollectorPackage::open(&self.release, paths, pinned_sentinel_key)
     }
 
     pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
