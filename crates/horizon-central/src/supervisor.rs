@@ -50,12 +50,12 @@ impl Supervisor {
 
     /// Return only local readiness evidence; never infer readiness from a PID.
     pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
-        let found = self.observe();
+        let found = self.observe_at(now_ms);
         self.managed.status(&found, now_ms)
     }
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
-        let found = self.observe();
+        let found = self.observe_at(now_ms);
         let mut actions = self.managed.plan(goal, &found, now_ms);
         actions.retain(|action| match *action {
             Action::Stop(component, _) => {
@@ -126,13 +126,14 @@ impl Supervisor {
             return Err(Error::StaleInstance);
         }
         owned.probe = None;
+        self.clear_dependent_probes(component);
         Ok(())
     }
 
     /// Install evidence only for the current invocation. The readiness policy
     /// separately checks its type, age and dependency state at disclosure.
     pub fn record_probe(&mut self, component: Component, probe: Probe) -> Result<(), Error> {
-        let found = self.observe();
+        let mut found = self.observe();
         if found[component as usize].process != Process::Owned(probe.instance) {
             return Err(Error::StaleInstance);
         }
@@ -146,8 +147,18 @@ impl Supervisor {
         {
             return Err(Error::StaleInstance);
         }
+        let statuses = self.managed.status(&found, probe.measured_at_ms);
+        if Component::ALL.into_iter().any(|provider| {
+            component.depends_on(provider) && statuses[provider as usize] != Status::Ready
+        }) {
+            return Err(Error::NotAllowed);
+        }
         owned.last_probe_ms = Some(probe.measured_at_ms);
         owned.probe = Some(probe);
+        found[component as usize].probe = Some(probe);
+        if self.managed.status(&found, probe.measured_at_ms)[component as usize] != Status::Ready {
+            self.clear_dependent_probes(component);
+        }
         Ok(())
     }
 
@@ -193,8 +204,33 @@ impl Supervisor {
             .map(|(_, status)| status)
     }
 
+    fn clear_dependent_probes(&mut self, provider: Component) {
+        for consumer in Component::ALL {
+            if consumer.depends_on(provider) {
+                if let Slot::Owned(owned) = &mut self.slots[consumer as usize] {
+                    owned.probe = None;
+                }
+            }
+        }
+    }
+
+    fn observe_at(&mut self, now_ms: u64) -> [Observation; 4] {
+        let mut observed = self.observe();
+        let statuses = self.managed.status(&observed, now_ms);
+        for consumer in Component::ALL {
+            let idx = consumer as usize;
+            if statuses[idx] == Status::BlockedByDependency {
+                if let Slot::Owned(owned) = &mut self.slots[idx] {
+                    owned.probe = None;
+                }
+                observed[idx].probe = None;
+            }
+        }
+        observed
+    }
+
     fn observe(&mut self) -> [Observation; 4] {
-        std::array::from_fn(|idx| {
+        let mut observed = std::array::from_fn(|idx| {
             let process = match &mut self.slots[idx] {
                 Slot::Stopped => Process::Stopped,
                 Slot::Unknown => Process::Unknown,
@@ -213,7 +249,18 @@ impl Supervisor {
                 _ => None,
             };
             Observation { process, probe }
-        })
+        });
+        for provider in Component::ALL {
+            if !matches!(observed[provider as usize].process, Process::Owned(_)) {
+                self.clear_dependent_probes(provider);
+                for consumer in Component::ALL {
+                    if consumer.depends_on(provider) {
+                        observed[consumer as usize].probe = None;
+                    }
+                }
+            }
+        }
+        observed
     }
 }
 
