@@ -3,6 +3,8 @@
 //! real Auth HTTP client and the native SSDB store; it does not dispatch.
 #[cfg(target_os = "linux")]
 pub mod components;
+#[cfg(target_os = "linux")]
+pub mod release;
 pub mod supervisor;
 
 use horizon_auth::{Client, Denial, Proofs};

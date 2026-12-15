@@ -1,6 +1,10 @@
 //! Linux-local adapters for Horizon's operator-controlled bundle. No API
 //! caller chooses binaries, arguments, endpoints, ownership, or state paths.
-use crate::{fresh_ids, supervisor};
+use crate::{
+    fresh_ids,
+    release::{PackageRole, VerifiedRelease},
+    supervisor,
+};
 use horizon_auth::{Client, Denial, Proofs};
 use horizon_core::{
     catalogue::{Name, ServiceKey},
@@ -33,11 +37,12 @@ fn invalid(message: &'static str) -> io::Error {
 pub struct PackageBinary {
     file: File,
     digest: [u8; 32],
+    role: PackageRole,
 }
 
 impl PackageBinary {
-    pub fn open(path: &Path, expected: [u8; 32]) -> io::Result<Self> {
-        if expected == [0; 32] || !path.is_absolute() || path.canonicalize()? != path {
+    pub fn open(path: &Path, release: &VerifiedRelease, role: PackageRole) -> io::Result<Self> {
+        if !path.is_absolute() || path.canonicalize()? != path {
             return Err(invalid("binary is not an exact canonical package path"));
         }
         for parent in path.ancestors().skip(1) {
@@ -46,14 +51,19 @@ impl PackageBinary {
                 return Err(invalid("package ancestor is not root controlled"));
             }
         }
-        let file = File::open(path)?;
+        use rustix::fs::{open, Mode, OFlags};
+        let file = File::from(open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
         if file.metadata()?.uid() != 0 {
             return Err(invalid("package binary is not root owned"));
         }
-        Self::verify_handle(file, expected)
+        Self::verify_handle(file, release.digest(role), role)
     }
 
-    fn verify_handle(mut file: File, expected: [u8; 32]) -> io::Result<Self> {
+    fn verify_handle(mut file: File, expected: [u8; 32], role: PackageRole) -> io::Result<Self> {
         let md = file.metadata()?;
         if !md.is_file()
             || md.mode() & 0o6022 != 0
@@ -88,6 +98,7 @@ impl PackageBinary {
         Ok(Self {
             file,
             digest: actual,
+            role,
         })
     }
 
@@ -131,6 +142,9 @@ impl Ssdb {
     /// State must be a confirmed exclusive, previously provisioned SSDB dir.
     /// This adapter does not initialize, migrate, alter or delete it.
     pub fn new(binary: PackageBinary, state: &Path) -> io::Result<Self> {
+        if binary.role != PackageRole::Ssdb {
+            return Err(invalid("package was not signed for the SSDB role"));
+        }
         Ok(Self {
             binary,
             state: private(state, true)?,
@@ -278,6 +292,9 @@ impl Auth {
         bind: SocketAddrV4,
         trust_domain: &str,
     ) -> io::Result<Self> {
+        if binary.role != PackageRole::Auth {
+            return Err(invalid("package was not signed for the Auth role"));
+        }
         validate_auth_network(bind, trust_domain)?;
         let state = private(state, true)?;
         let connection = private(connection, false)?;
@@ -408,17 +425,25 @@ mod tests {
     #[test]
     fn protected_binary_runs_by_verified_handle_and_rejects_wrong_digest() {
         let (path, digest) = system_fixture();
-        assert!(PackageBinary::open(&path, [7; 32]).is_err());
-        assert!(PackageBinary::open(Path::new("true"), digest).is_err());
+        let (manifest, signature, key) = crate::release::fixture_release(1, digest, [7; 32]);
+        let release = VerifiedRelease::verify(&manifest, &signature, &key, 1).unwrap();
+        assert!(PackageBinary::open(&path, &release, PackageRole::Auth).is_err());
+        assert!(PackageBinary::open(Path::new("true"), &release, PackageRole::Ssdb).is_err());
         let protected = path.ancestors().all(|p| {
             let m = fs::symlink_metadata(p).unwrap();
             m.uid() == 0 && m.mode() & 0o022 == 0
         });
         // Managed cloud images remap system ownership. Assert that policy
         // remains restrictive, then test the descriptor algorithm separately.
-        assert_eq!(PackageBinary::open(&path, digest).is_ok(), protected);
-        assert!(PackageBinary::verify_handle(File::open(&path).unwrap(), [7; 32]).is_err());
-        let verified = PackageBinary::verify_handle(File::open(&path).unwrap(), digest).unwrap();
+        assert_eq!(
+            PackageBinary::open(&path, &release, PackageRole::Ssdb).is_ok(),
+            protected
+        );
+        let handle = |role| {
+            PackageBinary::verify_handle(File::open(&path).unwrap(), release.digest(role), role)
+        };
+        assert!(handle(PackageRole::Auth).is_err());
+        let verified = handle(PackageRole::Ssdb).unwrap();
         let mut instance = Instance {
             digest,
             run_id: NonZeroU128::MIN,
@@ -447,8 +472,10 @@ mod tests {
         let _cleanup = Cleanup(dir.clone());
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let (path, digest) = system_fixture();
-        let binary = || PackageBinary::verify_handle(File::open(&path).unwrap(), digest).unwrap();
-        let ssdb = Ssdb::new(binary(), &dir).unwrap();
+        let binary =
+            |role| PackageBinary::verify_handle(File::open(&path).unwrap(), digest, role).unwrap();
+        assert!(Ssdb::new(binary(PackageRole::Auth), &dir).is_err());
+        let ssdb = Ssdb::new(binary(PackageRole::Ssdb), &dir).unwrap();
         let instance = Instance {
             digest,
             run_id: NonZeroU128::MIN,
@@ -464,12 +491,33 @@ mod tests {
         fs::set_permissions(&auth_data, fs::Permissions::from_mode(0o700)).unwrap();
         let connection = dir.join("connection");
         let bind = "127.0.0.1:8080".parse().unwrap();
-        assert!(Auth::new(binary(), &auth_data, &connection, bind, "arcum.local").is_err());
+        assert!(Auth::new(
+            binary(PackageRole::Auth),
+            &auth_data,
+            &connection,
+            bind,
+            "arcum.local"
+        )
+        .is_err());
         fs::write(&connection, b"malformed test descriptor").unwrap();
         fs::set_permissions(&connection, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(Auth::new(binary(), &auth_data, &connection, bind, "arcum.local").is_err());
+        assert!(Auth::new(
+            binary(PackageRole::Auth),
+            &auth_data,
+            &connection,
+            bind,
+            "arcum.local"
+        )
+        .is_err());
         fs::set_permissions(&connection, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(Auth::new(binary(), &auth_data, &connection, bind, "arcum.local").is_err());
+        assert!(Auth::new(
+            binary(PackageRole::Auth),
+            &auth_data,
+            &connection,
+            bind,
+            "arcum.local"
+        )
+        .is_err());
     }
 
     #[test]
@@ -480,9 +528,32 @@ mod tests {
         let public = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_PUBLIC").unwrap());
         let (p, digest) = system_fixture();
         let bind = "127.0.0.1:18080".parse().unwrap();
-        let binary = || PackageBinary::verify_handle(File::open(&p).unwrap(), digest).unwrap();
-        assert!(Auth::new(binary(), &state, &public, bind, "arcum.local").is_err());
-        let auth = Auth::new(binary(), &state, &private, bind, "arcum.local").unwrap();
+        let binary =
+            |role| PackageBinary::verify_handle(File::open(&p).unwrap(), digest, role).unwrap();
+        assert!(Auth::new(
+            binary(PackageRole::Ssdb),
+            &state,
+            &private,
+            bind,
+            "arcum.local"
+        )
+        .is_err());
+        assert!(Auth::new(
+            binary(PackageRole::Auth),
+            &state,
+            &public,
+            bind,
+            "arcum.local"
+        )
+        .is_err());
+        let auth = Auth::new(
+            binary(PackageRole::Auth),
+            &state,
+            &private,
+            bind,
+            "arcum.local",
+        )
+        .unwrap();
         let i = Instance {
             digest,
             run_id: NonZeroU128::MIN,

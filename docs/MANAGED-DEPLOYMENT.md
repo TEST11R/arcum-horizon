@@ -9,7 +9,7 @@ Owner direction, 2026-12-15: Horizon operates and manages the complete Central d
 | Arcum Sentinel | Package, canonical collector and verifier integration, health and upgrades | Evidence origin, freshness, replay semantics and independent verification. An observation is not permission. |
 | Central Horizon | Single operator surface and reconciler, dependency orchestration, guarded rolling operations and rollback reporting | Registry, advisory coordination, and explicitly scoped operator actions; no unscoped bypass of Auth, Sentinel or SSDB |
 
-The Rust readiness planner in `horizon_core::managed` is the initial decision layer. The initial `horizon_central::supervisor` now manages owned child handles and has passed local process tests. It has Linux SSDB start/stop/canary adapters and a bundled Auth launch adapter that requires a private native enrollment. It still needs signed release verification, live probes, Auth shutdown, and the qualified Sentinel runtime; neither the process fixtures nor schema-only tests are a deployed release.
+The Rust readiness planner in `horizon_core::managed` is the initial decision layer. The initial `horizon_central::supervisor` now manages owned child handles and has passed local process tests. It has Linux SSDB start/stop/canary adapters and a bundled Auth launch adapter that requires a private native enrollment. The Linux binary adapters now require a verified release receipt; live probes, Auth shutdown, and a qualified Sentinel runtime are still pending; neither the process fixtures nor schema-only tests are a deployed release.
 
 ## First-party and inbuilt does not mean shared authority
 
@@ -17,5 +17,30 @@ The Rust readiness planner in `horizon_core::managed` is the initial decision la
 - Reuse the exact pinned Arcum Sentinel libraries and original components. The pinned `sentinel` binary provides diagnostics such as `version`, `sample`, and `posture`, not a long-running service command. `posture` opens a connection descriptor and can return exit 0 even when the store is down. Do not report a running collector/service, verified native persistence or a managed restart from those commands. The qualified collector/runtime composition is still to be built.
 - Provision separate SSDB enrollments and state scopes for Central, Auth and Sentinel, with private connection files and no shared master password, shared signing secrets or component-accessible database socket beyond its scope. Horizon may manage lifecycle without receiving the components' signing authority or exposing their internals.
 - Separate configured, started, ready, degraded, blocked and verified-upgrade states. Start SSDB first and prove the required native operations; then start eligible dependent components; gate readiness before reporting operational status. Shutdown and retirement follow dependency order. A verified lifecycle or upgrade needs supervised real processes, pinned signed manifests, readiness on the actual new build, fault/stop tests, and recovery evidence. A staged filesystem tree or a synthetic fixture alone is not deployment.
+
+## Managed Linux package admission
+
+For the current SSDB-GRID and standalone Auth launch adapters, Central first
+verifies a detached Ed25519 signature using an independently provisioned
+release public key. The operator pins one exact positive release sequence
+outside the package. The signed message is exactly 80 bytes: ASCII
+`AHZREL01`, eight unsigned big-endian sequence bytes, 32 SHA-256 bytes for
+the SSDB-GRID ELF, and 32 SHA-256 bytes for the Auth ELF, in that order.
+The signature is 64 raw bytes. Empty digests, identical role digests, stale or
+unexpected sequences, and extra or missing manifest bytes are rejected.
+
+The adapter selects a digest by role from the verified receipt, checks the
+root-controlled canonical path and the opened executable, and carries the
+role into the component constructor. It launches via the already verified
+descriptor rather than reopening the pathname. Root-controlled package files
+must be immutable in place and replaced by atomic rename. This envelope is a
+Central composition boundary, not the SSDB-GRID release transition or a way
+to bypass independent component signing and approval.
+
+This adds neither a production signing key nor a signed distributable
+bundle. The release sequence is configuration, not a durable anti-rollback
+journal. The bundle producer, complete composition and compatibility
+metadata, Sentinel executable packaging, installer, key rotation, actual
+component startup and upgrade/rollback qualification remain open.
 
 See [mandatory source references](REFERENCE-GUIDE.md); process lifecycle, package compatibility, actual startup, transactional policy publication, and release qualification remain open.

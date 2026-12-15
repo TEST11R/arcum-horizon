@@ -1,0 +1,8 @@
+action	status	evidence
+baseline index tree	0	4a7530d2c0971ff8d5afe52cf5135bb7fe175109 exact HZ-018 tree
+rustc --version	0	1.89.0, distribution hashes checked
+sh scripts/test-central-read.sh	0	15 Central passed; 1 schema fixture not run; strict Clippy and 9 TLS fixture scenarios passed; locked official libssdb source
+sh scripts/build-local.sh	0	22 core passed
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings	0	root workspace
+cargo fmt --all -- --check; rustfmt --check --edition 2021 Central sources	0	root and Central source format checks
+real deployment; live native writes; actual upgrade	NOT_RUN	no authorized socket-capable Central fixture in this pass; no rollout
