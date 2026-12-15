@@ -65,3 +65,30 @@ execution. It is not a listener, catalogue announcement receiver or
 replacement for destination authorization. The historical signed snapshot
 announcement, native anti-replay write and live multi-zone tests remain
 separate work.
+
+## Scoped catalogue publication
+
+The Linux Rust directory now offers operator-wired, per-service
+`publish_metadata`. Its caller must provide a trusted publisher binding
+for the exact tenant/zone/application/deployment and current public signing
+key, plus an independently received actor token and the separate Auth
+proofs. Arcum Auth must affirm the exact
+`mcp.horizon.catalogue.publish` action and resource; read scope is not enough.
+The operator must configure that policy separately. No policy was enabled
+by adding this adapter.
+
+The deterministic `HZPUB001` signature input covers the complete service
+coordinates, publisher principal, revision, issue/expiry, nonce, protocol,
+payload limit and sorted operation names. It is a local signed object,
+not an ANP wire format. It accepts a signed freshness window of at most
+45 seconds, and expiry is rechecked immediately before native submission.
+The window admits the announcement; it is not a lifetime for the stored
+row. The metadata has no route, destination capability, tools, or public
+exposure flags.
+
+Creation requires revision one and an operator-reserved row. Revision
+requires the immediately preceding active version, and native
+compare-and-write denies a concurrent change. Exact signed replays are
+fenced by native uniqueness or revision; there is no general durable
+nonce journal yet. No multi-entry atomic replacement or deferred delivery
+is attempted. An unknown result must be reconciled, not replayed.

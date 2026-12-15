@@ -1,0 +1,7 @@
+command	exit	result
+sh scripts/build-local.sh	0	24 core tests and offline workspace build
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (initial)	101	30 unit tests passed; fixed two strict Clippy closure borrows
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (final)	0	30 Central tests, 1 intentionally ignored, strict Clippy and 12 TLS fixtures
+sh scripts/test-auth-boundary.sh (cold)	101	locked zeroize dependency not cached; warmed disposable cache with cargo fetch --locked
+sh scripts/test-auth-boundary.sh (final)	0	7 Auth tests, strict Clippy, fmt and 12 loopback TLS cases including publish allow and two read/publish denials
+live native publication and general nonce replay qualification	NOT RUN	no approved disposable socket-capable lab; no real policy or writes
