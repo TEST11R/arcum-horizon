@@ -135,7 +135,8 @@ KEY_GENERATION ROW1 ROW2
 ```
 
 Pre-provision an exclusive active sequence-zero enrollment using official
-SSDB tools. Provide the protected application connection file path, a
+SSDB tools. Provide the exact disposable deployment root and its protected
+`apps/<app>/connection` path, a
 previously signed collector ELF, and independently established observation
 signing custody. The two positive receipt rows must be empty and reserved
 for this exercise; arrange the established SSDB request budget for at least
@@ -182,3 +183,13 @@ may be absent at preflight; an existing path must be a socket, not a
 symlink or other file. Path checks are not peer authentication, do not
 replace the signed release or libssdb authority checks, and do not
 make an untrusted or shared writable state directory safe.
+
+
+The qualification entry point requires collector process state to be
+disjoint from SSDB state in both directions. Before either phase uses the
+native client, it checks that the actual opened socket is the canonical
+sibling of the selected enrollment. Before the second phase, it compares
+the public enrollment metadata retained from the first client with that
+of the reopened client. A changed principal, scope, epoch or table binding
+halts the test before its second write. This is neither a signing-secret
+comparison nor an OS custody proof.

@@ -1,0 +1,7 @@
+command	exit	result
+sh scripts/build-local.sh	0	24 core tests and offline build
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh	0	26 tests, 1 intentionally ignored; strict Clippy and 9 TLS cases
+HZ_MANAGED_COLLECTOR=1 SSDB_SOURCE=<SSDB> SENTINEL_SOURCE=<Sentinel> sh scripts/test-sentinel-verifier.sh	0	20 Sentinel and 2 CLI tests; strict Clippy, fmt and signed pipe fixture
+SSDB_SOURCE=<SSDB> sh scripts/test-ssdb-catalogue.sh --compile-only (cold)	101	exact upstream lock dependency was not yet cached; warmed only disposable build cache
+SSDB_SOURCE=<SSDB> sh scripts/test-ssdb-catalogue.sh --compile-only (final)	0	24 native-client tests and strict Clippy; no engine or socket run
+signed collector plus native ledger qualification	NOT RUN	no approved disposable socket-capable lab or native receipt evidence
