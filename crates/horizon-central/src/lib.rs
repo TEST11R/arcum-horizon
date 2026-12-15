@@ -222,6 +222,101 @@ mod tests {
     }
 
     #[test]
+    fn directory_requires_exact_version_protocol_operation_and_size() {
+        let key = key();
+        let op = OperationName::parse("GET /items").unwrap();
+        let removed = OperationName::parse("POST /items").unwrap();
+        let operations = [op.clone()].into_iter().collect();
+        let current = || CurrentService {
+            key: &key,
+            operations: &operations,
+            protocol: Protocol::Http,
+            revision: 2,
+            max_payload_bytes: 64,
+        };
+        let exact = OperationSelection {
+            key: &key,
+            operation: &op,
+            protocol: Protocol::Http,
+            revision: 2,
+            payload_bytes: 64,
+        };
+        let result = listed_operation(Some(current()), &exact).unwrap();
+        assert_eq!(result.operation(), &op);
+        assert_eq!(result.protocol(), Protocol::Http);
+        assert_eq!(result.revision(), 2);
+        let mut other = key.clone();
+        other.app.deployment = name("different");
+        for selector in [
+            OperationSelection {
+                revision: 1,
+                ..exact
+            },
+            OperationSelection {
+                revision: 0,
+                ..exact
+            },
+            OperationSelection {
+                revision: u64::MAX,
+                ..exact
+            },
+            OperationSelection {
+                protocol: Protocol::Mcp,
+                ..exact
+            },
+            OperationSelection {
+                payload_bytes: 65,
+                ..exact
+            },
+            OperationSelection {
+                operation: &removed,
+                ..exact
+            },
+            OperationSelection {
+                key: &other,
+                ..exact
+            },
+        ] {
+            assert!(listed_operation(Some(current()), &selector).is_none());
+        }
+        assert!(listed_operation(None, &exact).is_none());
+    }
+
+    #[test]
+    fn resolved_metadata_is_discarded_if_authorization_expires_during_load() {
+        let key = key();
+        let op = OperationName::parse("GET /items").unwrap();
+        let operations = [op.clone()].into_iter().collect();
+        let live = Cell::new(true);
+        let result = gated(
+            &key.app.zone.tenant,
+            &key,
+            || Ok(()),
+            |_| live.get(),
+            || {
+                live.set(false);
+                Ok(listed_operation(
+                    Some(CurrentService {
+                        key: &key,
+                        operations: &operations,
+                        protocol: Protocol::Http,
+                        revision: 3,
+                        max_payload_bytes: 64,
+                    }),
+                    &OperationSelection {
+                        key: &key,
+                        operation: &op,
+                        protocol: Protocol::Http,
+                        revision: 3,
+                        payload_bytes: 0,
+                    },
+                ))
+            },
+        );
+        assert_eq!(result, Err(ReadError::Denied));
+    }
+
+    #[test]
     fn wrong_tenant_stops_before_auth_and_storage() {
         let result: Result<Option<()>, _> = gated(
             &name("b"),

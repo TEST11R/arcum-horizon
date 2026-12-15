@@ -442,6 +442,14 @@ mod tests {
         let stored = decode_row(Arc::new(()), &k, &exact, row, 7, &cols).unwrap();
         assert_eq!(stored.revision(), 3);
         assert_eq!(stored.manifest(), None);
+        assert!(stored.current_service().is_none());
+        let mut active = cols.clone();
+        active[5] = Scalar::Boolean(true);
+        let active = decode_row(Arc::new(()), &k, &exact, row, 8, &active).unwrap();
+        let projected = active.current_service().unwrap();
+        assert_eq!(projected.key, &k);
+        assert_eq!(projected.revision, 3);
+        assert_eq!(projected.operations, &m.operations);
         assert_eq!(
             decode_row(Arc::new(()), &k, "other", row, 7, &cols),
             Err(Error::Scope)

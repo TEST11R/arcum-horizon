@@ -1,5 +1,7 @@
 //! Disposable Central catalogue round trip against the native store.
-use horizon_core::advisory::{IntentBinding, OperationName, OperationScope, WorkerClass};
+use horizon_core::advisory::{
+    IntentBinding, OperationName, OperationScope, OperationSelection, WorkerClass,
+};
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{Error, Manifest, Store, TABLE};
@@ -73,6 +75,20 @@ fn run() -> Result<(), Error> {
                 .ok_or(Error::UnexpectedReply)?;
             assert_eq!(fresh.revision(), 2);
             assert_eq!(fresh.manifest(), Some(&manifest));
+            let operation = OperationName::parse("GET /items").unwrap();
+            let current = fresh.current_service().ok_or(Error::UnexpectedReply)?;
+            let matching = OperationSelection {
+                key: &key,
+                operation: &operation,
+                protocol: Protocol::Http,
+                revision: 2,
+                payload_bytes: 128,
+            };
+            assert!(current.lists(&matching));
+            assert!(!current.lists(&OperationSelection {
+                revision: 1,
+                ..matching
+            }));
             println!("catalogue-create-update-stale-denied");
         }
         "restart-read-withdraw" => {
@@ -88,6 +104,7 @@ fn run() -> Result<(), Error> {
                 .ok_or(Error::UnexpectedReply)?;
             assert_eq!(withdrawn.revision(), 3);
             assert_eq!(withdrawn.manifest(), None);
+            assert!(withdrawn.current_service().is_none());
             assert_eq!(
                 store.revise([13; 16], &withdrawn, &manifest),
                 Err(Error::Withdrawn)
