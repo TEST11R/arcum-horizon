@@ -14,6 +14,23 @@ use ureq::{
 };
 
 pub const READ_ACTION: &str = "mcp.horizon.catalogue.read";
+const PUBLISH_ACTION: &str = "mcp.horizon.catalogue.publish";
+
+#[derive(Clone, Copy)]
+enum CatalogueAction {
+    Read,
+    Publish,
+}
+
+impl CatalogueAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => READ_ACTION,
+            Self::Publish => PUBLISH_ACTION,
+        }
+    }
+}
+
 const HEALTH: &str = "/health";
 const INTROSPECT: &str = "/v1/oauth/introspect";
 const AUTHORIZE: &str = "/v1/authorize";
@@ -44,7 +61,14 @@ pub struct Proofs<'a> {
 
 /// A fresh reply for one exact read. Not a cache entry or destination grant.
 #[derive(Debug, Eq, PartialEq)]
-pub struct ReadDecision {
+pub struct ReadDecision(Decision);
+
+/// Independently allowed publication of metadata for an exact service.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PublishDecision(Decision);
+
+#[derive(Debug, Eq, PartialEq)]
+struct Decision {
     id: String,
     policy_version: String,
     expires_at: u64,
@@ -53,14 +77,24 @@ pub struct ReadDecision {
 impl ReadDecision {
     /// A disclosure-time expiry check, not a fresh revocation check.
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.expires_at)
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
     }
 
     pub fn id(&self) -> &str {
-        &self.id
+        &self.0.id
     }
     pub fn policy_version(&self) -> &str {
-        &self.policy_version
+        &self.0.policy_version
+    }
+}
+
+impl PublishDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+
+    pub fn id(&self) -> &str {
+        &self.0.id
     }
 }
 
@@ -141,6 +175,34 @@ impl Client {
         key: &ServiceKey,
         proofs: Proofs<'_>,
     ) -> Result<ReadDecision, Denial> {
+        self.catalogue_authorize(token, principal, key, proofs, CatalogueAction::Read)
+            .map(ReadDecision)
+    }
+
+    /// Uses canonical Auth authorize and introspection with a distinct exact
+    /// publication action. Read-only tokens and unbound bearer use are denied.
+    pub fn catalogue_publish(
+        &self,
+        token: &str,
+        principal: &Name,
+        key: &ServiceKey,
+        proofs: Proofs<'_>,
+    ) -> Result<PublishDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        self.catalogue_authorize(token, principal, key, proofs, CatalogueAction::Publish)
+            .map(PublishDecision)
+    }
+
+    fn catalogue_authorize(
+        &self,
+        token: &str,
+        principal: &Name,
+        key: &ServiceKey,
+        proofs: Proofs<'_>,
+        action: CatalogueAction,
+    ) -> Result<Decision, Denial> {
         if !safe_token(token, 512)
             || proofs.introspect.is_some_and(|p| !safe_token(p, 8192))
             || proofs.authorize.is_some_and(|p| !safe_token(p, 8192))
@@ -157,12 +219,13 @@ impl Client {
 
         let introspected: Introspection =
             self.post(INTROSPECT, token, proofs.introspect, &TokenBody { token })?;
-        let expires = check_introspection(
+        let expires = check_introspection_for(
             introspected,
             tenant,
             principal,
             &self.audience,
             now_seconds()?,
+            action,
         )?;
 
         let reply: DecisionWire = self.post(
@@ -170,14 +233,14 @@ impl Client {
             token,
             proofs.authorize,
             &ActionBody {
-                action: READ_ACTION,
+                action: action.as_str(),
                 resource: &resource,
             },
         )?;
         if now_seconds()? >= expires {
             return Err(Denial::Expired);
         }
-        let mut decision = check_decision(reply, tenant, &resource)?;
+        let mut decision = check_decision_for(reply, tenant, &resource, action)?;
         decision.expires_at = expires;
         Ok(decision)
     }
@@ -356,12 +419,13 @@ struct Introspection {
     aud: Option<Vec<String>>,
 }
 
-fn check_introspection(
+fn check_introspection_for(
     reply: Introspection,
     tenant: &Name,
     principal: &Name,
     audience: &str,
     now: u64,
+    action: CatalogueAction,
 ) -> Result<u64, Denial> {
     if !reply.active {
         return Err(Denial::Inactive);
@@ -378,11 +442,10 @@ fn check_introspection(
     if !matches!(reply.aud.as_deref(), Some([only]) if only == audience) {
         return Err(Denial::WrongAudience);
     }
-    if !reply
-        .scope
-        .as_deref()
-        .is_some_and(|s| s.split_ascii_whitespace().any(|scope| scope == READ_ACTION))
-    {
+    if !reply.scope.as_deref().is_some_and(|s| {
+        s.split_ascii_whitespace()
+            .any(|scope| scope == action.as_str())
+    }) {
         return Err(Denial::WrongScope);
     }
     Ok(expires)
@@ -405,22 +468,25 @@ struct DecisionWire {
     obligations: Vec<String>,
 }
 
-fn check_decision(
+fn check_decision_for(
     reply: DecisionWire,
     tenant: &Name,
     resource: &str,
-) -> Result<ReadDecision, Denial> {
+    action: CatalogueAction,
+) -> Result<Decision, Denial> {
     if reply.effect != "allow" || !reply.obligations.is_empty() {
         return Err(Denial::Rejected);
     }
-    if reply.action != READ_ACTION || reply.resource != resource || reply.tenant != tenant.as_str()
+    if reply.action != action.as_str()
+        || reply.resource != resource
+        || reply.tenant != tenant.as_str()
     {
         return Err(Denial::WrongScope);
     }
     if !safe_token(&reply.id, 128) || !safe_token(&reply.policy_version, 128) {
         return Err(Denial::InvalidReply);
     }
-    Ok(ReadDecision {
+    Ok(Decision {
         id: reply.id,
         policy_version: reply.policy_version,
         expires_at: 0,
@@ -431,6 +497,31 @@ fn check_decision(
 mod tests {
     use super::*;
     use horizon_core::catalogue::{AppKey, ZoneKey};
+
+    fn check_introspection(
+        reply: Introspection,
+        tenant: &Name,
+        principal: &Name,
+        audience: &str,
+        now: u64,
+    ) -> Result<u64, Denial> {
+        check_introspection_for(
+            reply,
+            tenant,
+            principal,
+            audience,
+            now,
+            CatalogueAction::Read,
+        )
+    }
+
+    fn check_decision(
+        reply: DecisionWire,
+        tenant: &Name,
+        resource: &str,
+    ) -> Result<ReadDecision, Denial> {
+        check_decision_for(reply, tenant, resource, CatalogueAction::Read).map(ReadDecision)
+    }
 
     const AUD: &str = "https://central.example.test/catalogue";
     fn n(s: &str) -> Name {
