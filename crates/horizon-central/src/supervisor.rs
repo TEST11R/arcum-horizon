@@ -370,6 +370,119 @@ mod tests {
         }
     }
 
+    fn positive(
+        supervisor: &mut Supervisor,
+        component: Component,
+        instance: Instance,
+        measured_at_ms: u64,
+    ) -> Result<(), Error> {
+        let evidence = match component {
+            Component::Ssdb => Evidence::Ssdb {
+                native_round_trip: true,
+            },
+            Component::Auth => Evidence::Auth {
+                bootstrapped: true,
+                normal: true,
+                native_store_round_trip: true,
+            },
+            _ => panic!("fixture owns SSDB and Auth roles only"),
+        };
+        supervisor.record_probe(
+            component,
+            Probe {
+                instance,
+                measured_at_ms,
+                evidence,
+            },
+        )
+    }
+
+    fn until_reaped(supervisor: &mut Supervisor, component: Component, instance: Instance) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while supervisor.observed_exit(component, instance).is_none() {
+            assert!(Instant::now() < deadline, "owned fixture did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn provider_exit_requires_dependent_reap_before_replacement() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut supervisor, Component::Ssdb, db, 10).unwrap();
+        let auth = supervisor
+            .start_owned(Component::Auth, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut supervisor, Component::Auth, auth, 10).unwrap();
+
+        let Slot::Owned(child) = &mut supervisor.slots[Component::Ssdb as usize] else {
+            panic!("fixture child missing");
+        };
+        close_pipe(&mut child.child).unwrap(); // unsolicited provider exit
+        until_reaped(&mut supervisor, Component::Ssdb, db);
+        assert_eq!(supervisor.status(11)[1], Status::BlockedByDependency);
+        assert!(matches!(
+            supervisor.start_owned(Component::Ssdb, 11, |_, _| panic!("replacement must wait")),
+            Err(Error::NotAllowed)
+        ));
+        supervisor
+            .request_stop(Component::Auth, auth, 11, close_pipe)
+            .unwrap();
+        until_reaped(&mut supervisor, Component::Auth, auth);
+        let replacement = supervisor
+            .start_owned(Component::Ssdb, 12, |_, _| fixture())
+            .unwrap();
+        assert_ne!(replacement, db);
+        assert_eq!(supervisor.status(12)[0], Status::AwaitingFreshProbe);
+        supervisor
+            .request_stop(Component::Ssdb, replacement, 12, close_pipe)
+            .unwrap();
+        until_reaped(&mut supervisor, Component::Ssdb, replacement);
+    }
+
+    #[test]
+    fn dependency_refresh_cannot_resurrect_an_old_dependent_probe() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut supervisor, Component::Ssdb, db, 10).unwrap();
+        let auth = supervisor
+            .start_owned(Component::Auth, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut supervisor, Component::Auth, auth, 10).unwrap();
+
+        supervisor.invalidate_probe(Component::Ssdb, db).unwrap();
+        assert!(matches!(
+            positive(&mut supervisor, Component::Auth, auth, 11),
+            Err(Error::NotAllowed)
+        ));
+        positive(&mut supervisor, Component::Ssdb, db, 11).unwrap();
+        assert_eq!(supervisor.status(11)[1], Status::AwaitingFreshProbe);
+        assert!(matches!(
+            positive(&mut supervisor, Component::Auth, auth, 10),
+            Err(Error::StaleInstance)
+        ));
+        positive(&mut supervisor, Component::Auth, auth, 12).unwrap();
+        assert_eq!(supervisor.status(12)[1], Status::Ready);
+
+        // Auth remains within age at 72, but SSDB has expired after 71.
+        assert_eq!(supervisor.status(72)[1], Status::BlockedByDependency);
+        positive(&mut supervisor, Component::Ssdb, db, 72).unwrap();
+        assert_eq!(supervisor.status(72)[1], Status::AwaitingFreshProbe);
+
+        supervisor
+            .request_stop(Component::Auth, auth, 72, close_pipe)
+            .unwrap();
+        until_reaped(&mut supervisor, Component::Auth, auth);
+        supervisor
+            .request_stop(Component::Ssdb, db, 72, close_pipe)
+            .unwrap();
+        until_reaped(&mut supervisor, Component::Ssdb, db);
+    }
+
     #[test]
     fn ambiguous_shutdown_is_not_resent_and_immediately_revokes_ready_status() {
         let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
