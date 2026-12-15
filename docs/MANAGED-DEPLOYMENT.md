@@ -151,3 +151,18 @@ and a distinct nonce. This proves worker reopen only if actually run; it
 does not restart SSDB or establish independent OS custody on its own.
 Any failure halts; reconcile by reading the ledger before further attempts.
 There is no automatic retry, registration, production listener, or daemon.
+
+### Provider loss and restart
+
+A provider is not replaceable while any dependent is still tracked as
+running or has unknown process state. If SSDB exits while Auth survives,
+Auth first loses readiness. Use the owned Auth termination path and observe
+its actual exit before launching a new SSDB instance. No child is adopted,
+no shutdown is resent on an uncertain response, and no stale probe is
+accepted as evidence that a replacement serves the same data.
+
+Invalidating a provider probe also clears cached readiness in dependents.
+A missed freshness deadline or an observed lost or unknown provider clears
+dependent evidence on observation. New dependent evidence is accepted only
+while its required providers are ready. A fresh provider probe alone
+cannot restore previously cached dependent readiness.

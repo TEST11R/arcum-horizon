@@ -1,0 +1,6 @@
+command	exit	result
+sh scripts/build-local.sh	0	24 core tests and offline workspace build
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (initial)	101	23 passed, 1 failed, 1 intentionally ignored; stale-instance precedence corrected
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh (final)	0	24 passed, 1 intentionally ignored; strict Clippy and 9 TLS cases; two owned-child lifecycle regressions
+HZ_MANAGED_COLLECTOR=1 SSDB_SOURCE=<SSDB> SENTINEL_SOURCE=<Sentinel> sh scripts/test-sentinel-verifier.sh (final)	0	20 Sentinel and 2 CLI tests; strict Clippy, fmt and signed pipe fixture
+signed native service deployment / restart	NOT RUN	no approved disposable native lab; no service state changed
