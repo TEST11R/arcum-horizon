@@ -7,7 +7,12 @@ use horizon_core::catalogue::{Name, Protocol, ServiceKey};
 use libssdb::client::{
     decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
 };
-use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 pub mod evidence;
 pub mod intent;
 pub mod nonce;
@@ -75,6 +80,11 @@ impl Store {
             tenant,
             session,
         })
+    }
+
+    /// Only the socket of the parsed, bound session, not key material.
+    pub fn socket_path(&self) -> &Path {
+        &self.session.endpoint().socket
     }
 
     /// A row id comes from the trusted allocator, not the application request.
@@ -171,11 +181,17 @@ impl Store {
 /// Reject missing, malformed and non-private enrollment descriptors. This is
 /// strictly a configuration check; no server liveness is inferred.
 pub fn validate_private_enrollment(endpoint: impl AsRef<Path>) -> Result<(), Error> {
+    private_enrollment_socket(endpoint).map(|_| ())
+}
+
+/// Expose the socket named by an already parsed private enrollment so an
+/// owning supervisor can enforce its deployment boundary before launch.
+pub fn private_enrollment_socket(endpoint: impl AsRef<Path>) -> Result<PathBuf, Error> {
     let session = Session::open(endpoint).map_err(read_error)?;
     if session.profile() != Profile::Private {
         return Err(Error::Scope);
     }
-    Ok(())
+    Ok(session.endpoint().socket.clone())
 }
 
 fn open_private_table(
