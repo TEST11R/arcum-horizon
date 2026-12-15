@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 pub mod collector_package;
 #[cfg(target_os = "linux")]
+pub mod collector_process;
+#[cfg(target_os = "linux")]
 pub mod collector_release;
 #[cfg(target_os = "linux")]
 pub mod components;
