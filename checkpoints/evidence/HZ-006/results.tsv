@@ -1,0 +1,13 @@
+check	status	exit	evidence
+parent_snapshot	PASS	0	Verified every UTF-8 blob and exact parent tree; preserved original archive by existing Git blob hash
+rust_toolchain	PASS	0	Rust 1.89.0 cargo rustc rustfmt clippy and std component hashes checked against official manifest; disposable local prefix
+core_build_and_test	PASS	0	sh scripts/build-local.sh; 11 core unit plus 7 advisory integration tests
+core_format_and_clippy	PASS	0	cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+store_format_and_shell_syntax	PASS	0	rustfmt --edition 2021 --check crates/horizon-store/src/lib.rs scripts/fixtures/ssdb_catalogue.rs; sh -n scripts/test-ssdb-catalogue.sh
+initial_diff_check	FAILED	128	Base archive object not downloaded into local index; repeated scoped diff excluding unchanged archive
+scoped_diff_check	PASS	0	git diff --check excluding unchanged archive pointer; final staged scoped diff verified too
+native_client_compile_clippy_test	PASS	0	SSDB_SOURCE=<verified core client snapshot> sh scripts/test-ssdb-catalogue.sh --compile-only; built actual pinned client and fixture, strict Clippy, 9 store tests including 4 new
+fresh_sandbox_socket_probe	BLOCKED	1	AF_UNIX socket creation rejected with PermissionError errno 1; no retry or bypass
+native_schema_and_lifecycle	NOT_RUN	-	No engine or new schema tested; duplicate insert, restart and cross-RACK qualification pending
+authority_transaction	OPEN	-	No atomic authorized snapshot plus regional nonce insert is wired; no advisory or execution exposed
+deployment	NOT_RUN	-	No live changes and no formal gate closed

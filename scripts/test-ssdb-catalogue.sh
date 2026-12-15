@@ -2,13 +2,15 @@
 # Disposable native SSDB proof only. Never use a production connection or data directory.
 set -eu
 mode=${1:-full}
-case "$mode" in full|--schema-only) ;; *) echo "usage: $0 [--schema-only]" >&2; exit 2;; esac
+case "$mode" in full|--compile-only|--schema-only) ;; *) echo "usage: $0 [--compile-only|--schema-only]" >&2; exit 2;; esac
 [ "$#" -le 1 ] || exit 2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-SSDB_BIN=$(realpath "${SSDB_BIN:?set SSDB_BIN to a separately built canonical engine}")
 SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
 case "$SSDB_SOURCE$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
-test -x "$SSDB_BIN"
+if [ "$mode" != --compile-only ]; then
+    SSDB_BIN=$(realpath "${SSDB_BIN:?set SSDB_BIN to a separately built canonical engine}")
+    test -x "$SSDB_BIN"
+fi
 # Verify the actual client inputs; do not silently substitute an installed client.
 check_client() {
     [ "$(git hash-object "$SSDB_SOURCE/libssdb/$1")" = "$2" ] ||
@@ -35,6 +37,7 @@ umask 077
 mkdir "$dir/src"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
+cp "$root/crates/horizon-store/src/nonce.rs" "$dir/src/nonce.rs"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-catalogue-proof"
@@ -54,10 +57,20 @@ cargo build --manifest-path "$dir/Cargo.toml" --offline
 cargo build --manifest-path "$dir/Cargo.toml" --locked --offline
 cargo clippy --manifest-path "$dir/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo test --manifest-path "$dir/Cargo.toml" --locked --offline
+if [ "$mode" = --compile-only ]; then
+    echo "HZ-NATIVE-CLIENT-COMPILE-ONLY-PASS (no engine, schema, reads or writes tested)"
+    exit 0
+fi
 probe="$target/debug/hz-catalogue-proof"
 "$SSDB_BIN" init "$db"
 owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+nonce_owner=$("$SSDB_BIN" enroll "$db" noncea private wake_maximum=20)
+nonce_other=$("$SSDB_BIN" enroll "$db" nonceb private wake_maximum=20)
+for caller in noncea nonceb; do
+    "$SSDB_BIN" table "$db" "$caller" create horizon-services "!text" integer integer bytes integer boolean
+    "$SSDB_BIN" table "$db" "$caller" create horizon-nonces "!text" bytes
+done
 for caller in tenanta tenantb; do
     "$SSDB_BIN" table "$db" "$caller" create horizon-services "!text" integer integer bytes integer boolean
 done
@@ -75,6 +88,8 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 }
 "$probe" check-enrollment "$owner"
 "$probe" check-enrollment "$other"
+"$probe" nonce-enrollment "$nonce_owner"
+"$probe" nonce-enrollment "$nonce_other"
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
 if [ "$mode" = --schema-only ]; then
     echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
@@ -84,7 +99,8 @@ start() {
     "$SSDB_BIN" serve "$db" > "$dir/engine.log" 2>&1 &
     pid=$!
     i=0
-    until [ -S "$db/apps/tenanta/nsoe.sock" ] && [ -S "$db/apps/tenantb/nsoe.sock" ]; do
+    until [ -S "$db/apps/tenanta/nsoe.sock" ] && [ -S "$db/apps/tenantb/nsoe.sock" ] &&
+          [ -S "$db/apps/noncea/nsoe.sock" ] && [ -S "$db/apps/nonceb/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -100,10 +116,13 @@ stop() {
 }
 start
 "$probe" create-update "$owner"
+"$probe" nonce-insert "$nonce_owner"
 "$probe" cross-rack "$other"
 stop
 start
 "$probe" restart-read-withdraw "$owner"
+"$probe" nonce-restart "$nonce_owner"
+"$probe" nonce-other-rack "$nonce_other"
 "$probe" cross-rack "$other"
 stop
 echo "HZ-CATALOGUE-NATIVE-SLICE-PASS (not registry or deployment qualification)"

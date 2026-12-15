@@ -8,6 +8,7 @@ use libssdb::client::{
     decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
 };
 use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
+pub mod nonce;
 
 pub const TABLE: &str = "horizon-services";
 pub const SCHEMA: [&str; 6] = ["!text", "integer", "integer", "bytes", "integer", "boolean"];
