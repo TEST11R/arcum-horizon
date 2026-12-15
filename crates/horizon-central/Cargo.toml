@@ -12,3 +12,6 @@ getrandom = "=0.3.4"
 horizon-auth = { path = "../horizon-auth" }
 horizon-core = { path = "../horizon-core" }
 horizon-store = { path = "../horizon-store" }
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
+sha2 = "=0.10.9"

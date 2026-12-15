@@ -1,0 +1,12 @@
+check	status	exit	evidence
+parent_and_toolchain	PASS	0	Verified Central HZ-012 exact tree and five Rust 1.89.0 component hashes in disposable local prefix
+initial_package_ownership_tests	FAILED	101	Cloud remaps root ownership; corrected fixtures to assert denial and separately test held-descriptor algorithm, without relaxing production root owner policy
+final_format	PASS	0	First check caught a wrapped error string; formatted and repeated Rust/shell checks
+engine_build	PASS	0	190 exact upstream blobs, locked native engine SHA-256 c8731b795ee8516dc1d9f3caf8422e49bde9dd0160f741b30dbca63332e9aa59
+launcher_and_supervisor	PASS	0	11 Rust Central tests, including benign actual held-file execution, digest mismatch, fixed SSDB verb/args, local-only Auth and real fixture children; strict Clippy
+auth_native_launch_descriptor	PASS	0	Separately executed ignored-test lane: actual pinned engine provisioned private/public descriptors; accepted only private and validated explicit no-fallback child environment; no Auth launch
+tls_contract	PASS	0	8 local HTTPS fixture scenarios on the locked combined client graph, not a live Arcum Auth service
+store_schema	PASS	0	23 store tests and strict Clippy; 9 actual private schema enrollments from the pinned engine; no serving
+core_regression	PASS	0	22 Rust tests plus offline build, format and strict Clippy
+actual_service_start_readiness_stop	NOT_RUN	-	Known AF_UNIX restriction; no live SSDB or Auth process, no collector daemon or independent package-signature qualification
+deployment	NOT_RUN	-	No hosts changed and no formal acceptance gates closed

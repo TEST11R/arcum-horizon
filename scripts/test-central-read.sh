@@ -49,6 +49,16 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
+if [ -n "${SSDB_BIN:-}" ]; then
+    engine=$(realpath "$SSDB_BIN")
+    mkdir "$work/auth-state"
+    "$engine" init "$work/db"
+    HZ_AUTH_FIXTURE_CONNECTION=$("$engine" enroll "$work/db" auth private)
+    HZ_AUTH_FIXTURE_PUBLIC=$("$engine" enroll "$work/db" public public)
+    HZ_AUTH_FIXTURE_STATE="$work/auth-state"
+    export HZ_AUTH_FIXTURE_CONNECTION HZ_AUTH_FIXTURE_PUBLIC HZ_AUTH_FIXTURE_STATE
+    cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_auth_launch_environment
+fi
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
 python3 "$root/scripts/fixtures/auth_tls_contract.py" "$CARGO_TARGET_DIR/debug/examples/lab_probe"

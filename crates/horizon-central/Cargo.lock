@@ -310,6 +310,8 @@ dependencies = [
  "horizon-auth",
  "horizon-core",
  "horizon-store",
+ "rustix",
+ "sha2 0.10.9",
 ]
 
 [[package]]

@@ -168,6 +168,16 @@ impl Store {
     }
 }
 
+/// Reject missing, malformed and non-private enrollment descriptors. This is
+/// strictly a configuration check; no server liveness is inferred.
+pub fn validate_private_enrollment(endpoint: impl AsRef<Path>) -> Result<(), Error> {
+    let session = Session::open(endpoint).map_err(read_error)?;
+    if session.profile() != Profile::Private {
+        return Err(Error::Scope);
+    }
+    Ok(())
+}
+
 fn open_private_table(
     endpoint: impl AsRef<Path>,
     table_name: &str,

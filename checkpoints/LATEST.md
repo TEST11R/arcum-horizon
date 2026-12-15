@@ -1,3 +1,3 @@
-# Current checkpoint: HZ-012
+# Current checkpoint: HZ-013
 
-See [HZ-012](HZ-012.md), its [action record](evidence/HZ-012/results.tsv) and [managed deployment](../docs/MANAGED-DEPLOYMENT.md). The Rust supervisor passed actual local child start/stop tests. Bundled service launch/readiness adapters, live native transaction verification, and production qualification remain open. 0/11 formal gates closed.
+See [HZ-013](HZ-013.md) and its [action record](evidence/HZ-013/results.tsv): verified Linux package execution, local native SSDB start/stop/canary adapters, and bundled Auth launch that requires a private SSDB connection. Actual native service startup, Sentinel runtime, and formal release qualification remain open. 0/11 gates closed.

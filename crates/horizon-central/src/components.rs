@@ -1,0 +1,461 @@
+//! Linux-local adapters for Horizon's operator-controlled bundle. No API
+//! caller chooses binaries, arguments, endpoints, ownership, or state paths.
+use crate::{fresh_ids, supervisor};
+use horizon_core::{
+    catalogue::ServiceKey,
+    managed::{Component, Evidence, Instance},
+};
+use horizon_store::{Manifest, Store};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom},
+    net::SocketAddrV4,
+    os::unix::{fs::MetadataExt, io::AsRawFd},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+use supervisor::Supervisor;
+
+const MAX_BINARY: u64 = 128 * 1024 * 1024;
+const STOP_DEADLINE: Duration = Duration::from_secs(2);
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+/// Holds the exact verified ELF file open for launch. The expected digest
+/// comes from a trusted, independently verified release manifest.
+/// Only root-controlled package paths are accepted; the release manager must
+/// replace files atomically, never write to a running package inode in place.
+pub struct PackageBinary {
+    file: File,
+    digest: [u8; 32],
+}
+
+impl PackageBinary {
+    pub fn open(path: &Path, expected: [u8; 32]) -> io::Result<Self> {
+        if expected == [0; 32] || !path.is_absolute() || path.canonicalize()? != path {
+            return Err(invalid("binary is not an exact canonical package path"));
+        }
+        for parent in path.ancestors().skip(1) {
+            let md = fs::symlink_metadata(parent)?;
+            if !md.is_dir() || md.uid() != 0 || md.mode() & 0o022 != 0 {
+                return Err(invalid("package ancestor is not root controlled"));
+            }
+        }
+        let file = File::open(path)?;
+        if file.metadata()?.uid() != 0 {
+            return Err(invalid("package binary is not root owned"));
+        }
+        Self::verify_handle(file, expected)
+    }
+
+    fn verify_handle(mut file: File, expected: [u8; 32]) -> io::Result<Self> {
+        let md = file.metadata()?;
+        if !md.is_file()
+            || md.mode() & 0o6022 != 0
+            || md.mode() & 0o111 == 0
+            || md.len() < 4
+            || md.len() > MAX_BINARY
+        {
+            return Err(invalid("binary owner, mode or size is not allowed"));
+        }
+        match rustix::fs::fgetxattr_query(&file, "security.capability") {
+            Err(rustix::io::Errno::NODATA | rustix::io::Errno::NOTSUP) => {}
+            Ok(_) => return Err(invalid("package binary has file capabilities")),
+            Err(err) => return Err(err.into()),
+        }
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic)?;
+        if magic != *b"\x7fELF" {
+            return Err(invalid("package binary must be ELF"));
+        }
+        file.seek(SeekFrom::Start(0))?;
+        let mut digest = Sha256::new();
+        let len = io::copy(&mut (&mut file).take(MAX_BINARY + 1), &mut digest)?;
+        let actual: [u8; 32] = digest.finalize().into();
+        let after = file.metadata()?;
+        if actual != expected
+            || len != md.len()
+            || after.len() != md.len()
+            || after.modified()? != md.modified()?
+        {
+            return Err(invalid("package binary does not match the verified digest"));
+        }
+        Ok(Self {
+            file,
+            digest: actual,
+        })
+    }
+
+    fn command(&self, instance: Instance, cwd: &Path) -> io::Result<Command> {
+        if rustix::process::geteuid().is_root() {
+            return Err(invalid(
+                "managed processes must use an unprivileged service account",
+            ));
+        }
+        if self.digest != instance.digest {
+            return Err(invalid(
+                "supervisor invocation uses a different package digest",
+            ));
+        }
+        // The file stays open through spawn; replacement of the pathname
+        // cannot select another inode. The original descriptor is CLOEXEC.
+        let mut command = Command::new(format!("/proc/self/fd/{}", self.file.as_raw_fd()));
+        command.env_clear().current_dir(cwd).stdin(Stdio::null());
+        Ok(command)
+    }
+}
+
+fn private(path: &Path, directory: bool) -> io::Result<PathBuf> {
+    if !path.is_absolute() || path.canonicalize()? != path {
+        return Err(invalid("state path must be exact, absolute and canonical"));
+    }
+    let mode = fs::symlink_metadata(path)?;
+    if mode.is_dir() != directory || (!directory && !mode.is_file()) || mode.mode() & 0o077 != 0 {
+        return Err(invalid("component state is not private"));
+    }
+    Ok(path.to_owned())
+}
+
+pub struct Ssdb {
+    binary: PackageBinary,
+    state: PathBuf,
+    invocation: Option<Instance>,
+}
+
+impl Ssdb {
+    /// State must be a confirmed exclusive, previously provisioned SSDB dir.
+    /// This adapter does not initialize, migrate, alter or delete it.
+    pub fn new(binary: PackageBinary, state: &Path) -> io::Result<Self> {
+        Ok(Self {
+            binary,
+            state: private(state, true)?,
+            invocation: None,
+        })
+    }
+
+    pub fn start(
+        &mut self,
+        supervisor: &mut Supervisor,
+        now_ms: u64,
+    ) -> Result<Instance, supervisor::Error> {
+        let instance = supervisor.start_owned(Component::Ssdb, now_ms, |_, instance| {
+            self.command(instance, "serve")?.spawn()
+        })?;
+        self.invocation = Some(instance);
+        Ok(instance)
+    }
+
+    /// Requests the canonical stop marker only for the same operator-owned
+    /// state/invocation. Exit zero means the marker command completed, not
+    /// that the engine stopped. The supervisor reaps the actual child.
+    pub fn request_stop(
+        &self,
+        supervisor: &mut Supervisor,
+        instance: Instance,
+        now_ms: u64,
+    ) -> Result<(), supervisor::Error> {
+        if self.invocation != Some(instance) {
+            return Err(supervisor::Error::StaleInstance);
+        }
+        supervisor.request_stop(Component::Ssdb, instance, now_ms, |_| {
+            run_control(self.command(instance, "stop")?)
+        })
+    }
+
+    fn command(&self, instance: Instance, verb: &'static str) -> io::Result<Command> {
+        let state = private(&self.state, true)?;
+        let mut command = self.binary.command(instance, &state)?;
+        command.arg(verb).arg(state);
+        Ok(command)
+    }
+}
+
+fn run_control(mut command: Command) -> io::Result<()> {
+    let mut child = command.spawn()?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other("SSDB stop command failed"))
+            };
+        }
+        if started.elapsed() >= STOP_DEADLINE {
+            // Only the bounded control helper, never the managed SSDB process.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "SSDB stop outcome unknown",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Explicitly provisioned private catalogue canary. Exact value checked via
+/// two native requests. Parsing an enrollment or probing a TCP port is not ready.
+pub struct NativeCanary {
+    store: Store,
+    key: ServiceKey,
+    expected_revision: i64,
+    expected_manifest: Manifest,
+}
+
+impl NativeCanary {
+    pub fn new(
+        store: Store,
+        key: ServiceKey,
+        expected_revision: i64,
+        expected_manifest: Manifest,
+    ) -> Result<Self, horizon_store::Error> {
+        if expected_revision <= 0 {
+            return Err(horizon_store::Error::InvalidManifest);
+        }
+        Ok(Self {
+            store,
+            key,
+            expected_revision,
+            expected_manifest,
+        })
+    }
+
+    pub fn probe(&self) -> Result<Evidence, horizon_store::Error> {
+        let [locate, read] = fresh_ids().map_err(|_| horizon_store::Error::Unavailable)?;
+        let data = self
+            .store
+            .read(locate, read, &self.key)?
+            .ok_or(horizon_store::Error::Rejected)?;
+        if data.revision() != self.expected_revision
+            || data.manifest() != Some(&self.expected_manifest)
+        {
+            return Err(horizon_store::Error::UnexpectedReply);
+        }
+        Ok(Evidence::Ssdb {
+            native_round_trip: true,
+        })
+    }
+}
+
+/// Arcum Auth must be a private standalone process. The pinned server's
+/// cleartext listener is loopback-only; the authorized TLS front door is
+/// responsible for private trust and is not installed by this adapter.
+pub struct Auth {
+    binary: PackageBinary,
+    state: PathBuf,
+    connection: PathBuf,
+    bind: SocketAddrV4,
+    trust_domain: String,
+}
+
+impl Auth {
+    pub fn new(
+        binary: PackageBinary,
+        state: &Path,
+        connection: &Path,
+        bind: SocketAddrV4,
+        trust_domain: &str,
+    ) -> io::Result<Self> {
+        validate_auth_network(bind, trust_domain)?;
+        let state = private(state, true)?;
+        let connection = private(connection, false)?;
+        if connection.starts_with(&state) || connection.to_str().is_none() {
+            return Err(invalid(
+                "Auth's private SSDB enrollment must be separate and Unicode",
+            ));
+        }
+        horizon_store::validate_private_enrollment(&connection)
+            .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))?;
+        Ok(Self {
+            binary,
+            state,
+            connection,
+            bind,
+            trust_domain: trust_domain.to_owned(),
+        })
+    }
+
+    /// Only launch from the operator-controlled supervisor after native SSDB
+    /// readiness. Auth's authoritative store failure must abort process startup.
+    /// The pinned CLI lacks a qualified graceful shutdown adapter; an operator
+    /// must arrange that separately before a full release.
+    pub fn start(
+        &self,
+        supervisor: &mut Supervisor,
+        now_ms: u64,
+    ) -> Result<Instance, supervisor::Error> {
+        supervisor.start_owned(Component::Auth, now_ms, |_, instance| {
+            self.command(instance)?.spawn()
+        })
+    }
+
+    fn command(&self, instance: Instance) -> io::Result<Command> {
+        let state = private(&self.state, true)?;
+        let connection = private(&self.connection, false)?;
+        horizon_store::validate_private_enrollment(&connection)
+            .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))?;
+        let mut command = self.binary.command(instance, &state)?;
+        command
+            .env("ARCUM_DATA", &state)
+            .env("ARCUM_SSDB_CONNECTION", connection)
+            .env("ARCUM_BIND", self.bind.to_string())
+            .env("ARCUM_TRUST_DOMAIN", &self.trust_domain)
+            .env("ARCUM_ISSUER", format!("https://{}", self.trust_domain))
+            .env("ARCUM_WORKLOAD_SOCKET", state.join("workload.sock"));
+        Ok(command)
+    }
+}
+
+fn validate_auth_network(bind: SocketAddrV4, trust_domain: &str) -> io::Result<()> {
+    use std::net::Ipv4Addr;
+    if *bind.ip() != Ipv4Addr::LOCALHOST
+        || bind.port() == 0
+        || trust_domain.len() > 128
+        || trust_domain.split('.').any(|s| {
+            s.is_empty()
+                || s.len() > 63
+                || s.starts_with('-')
+                || s.ends_with('-')
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
+        return Err(invalid(
+            "Auth must have an exact loopback bind and a trusted DNS name",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU128;
+    fn system_fixture() -> (PathBuf, [u8; 32]) {
+        let path = Path::new("/usr/bin/true").canonicalize().unwrap();
+        let digest = Sha256::digest(fs::read(&path).unwrap()).into();
+        (path, digest)
+    }
+
+    #[test]
+    fn protected_binary_runs_by_verified_handle_and_rejects_wrong_digest() {
+        let (path, digest) = system_fixture();
+        assert!(PackageBinary::open(&path, [7; 32]).is_err());
+        assert!(PackageBinary::open(Path::new("true"), digest).is_err());
+        let protected = path.ancestors().all(|p| {
+            let m = fs::symlink_metadata(p).unwrap();
+            m.uid() == 0 && m.mode() & 0o022 == 0
+        });
+        // Managed cloud images remap system ownership. Assert that policy
+        // remains restrictive, then test the descriptor algorithm separately.
+        assert_eq!(PackageBinary::open(&path, digest).is_ok(), protected);
+        assert!(PackageBinary::verify_handle(File::open(&path).unwrap(), [7; 32]).is_err());
+        let verified = PackageBinary::verify_handle(File::open(&path).unwrap(), digest).unwrap();
+        let mut instance = Instance {
+            digest,
+            run_id: NonZeroU128::MIN,
+        };
+        let mut cmd = verified.command(instance, Path::new("/")).unwrap();
+        assert_eq!(cmd.get_envs().count(), 0);
+        assert!(cmd.status().unwrap().success());
+        instance.digest = [8; 32];
+        assert!(verified.command(instance, Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn ssdb_verbs_are_fixed_and_auth_absent_or_insecure_enrollment_is_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hz-component-{}",
+            u128::from_ne_bytes(super::fresh_ids().unwrap()[0])
+        ));
+        fs::create_dir(&dir).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let (path, digest) = system_fixture();
+        let binary = || PackageBinary::verify_handle(File::open(&path).unwrap(), digest).unwrap();
+        let ssdb = Ssdb::new(binary(), &dir).unwrap();
+        let instance = Instance {
+            digest,
+            run_id: NonZeroU128::MIN,
+        };
+        for verb in ["serve", "stop"] {
+            let cmd = ssdb.command(instance, verb).unwrap();
+            let args: Vec<_> = cmd.get_args().collect();
+            assert_eq!(args, [std::ffi::OsStr::new(verb), dir.as_os_str()]);
+            assert_eq!(cmd.get_current_dir(), Some(dir.as_path()));
+        }
+        let auth_data = dir.join("auth-data");
+        fs::create_dir(&auth_data).unwrap();
+        fs::set_permissions(&auth_data, fs::Permissions::from_mode(0o700)).unwrap();
+        let connection = dir.join("connection");
+        let bind = "127.0.0.1:8080".parse().unwrap();
+        assert!(Auth::new(binary(), &auth_data, &connection, bind, "arcum.local").is_err());
+        fs::write(&connection, b"malformed test descriptor").unwrap();
+        fs::set_permissions(&connection, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Auth::new(binary(), &auth_data, &connection, bind, "arcum.local").is_err());
+        fs::set_permissions(&connection, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(Auth::new(binary(), &auth_data, &connection, bind, "arcum.local").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires disposable connection files created by the pinned SSDB engine"]
+    fn native_descriptor_auth_launch_environment() {
+        let state = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_STATE").unwrap());
+        let private = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_CONNECTION").unwrap());
+        let public = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_PUBLIC").unwrap());
+        let (p, digest) = system_fixture();
+        let bind = "127.0.0.1:18080".parse().unwrap();
+        let binary = || PackageBinary::verify_handle(File::open(&p).unwrap(), digest).unwrap();
+        assert!(Auth::new(binary(), &state, &public, bind, "arcum.local").is_err());
+        let auth = Auth::new(binary(), &state, &private, bind, "arcum.local").unwrap();
+        let i = Instance {
+            digest,
+            run_id: NonZeroU128::MIN,
+        };
+        let cmd = auth.command(i).unwrap();
+        let env: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
+        use std::ffi::OsStr;
+        assert_eq!(
+            env.get(OsStr::new("ARCUM_SSDB_CONNECTION")),
+            Some(&Some(private.as_os_str()))
+        );
+        assert_eq!(
+            env.get(OsStr::new("ARCUM_BIND")),
+            Some(&Some(OsStr::new("127.0.0.1:18080")))
+        );
+        assert_eq!(
+            env.get(OsStr::new("ARCUM_DATA")),
+            Some(&Some(state.as_os_str()))
+        );
+        assert_eq!(env.len(), 6);
+        assert_eq!(cmd.get_args().count(), 0);
+    }
+
+    #[test]
+    fn auth_network_prevents_public_or_ambiguous_bindings() {
+        for allowed in ["127.0.0.1:8080", "127.0.0.1:4433"] {
+            assert!(validate_auth_network(allowed.parse().unwrap(), "arcum.local").is_ok());
+        }
+        for denied in ["0.0.0.0:8080", "127.0.0.2:8080", "127.0.0.1:0"] {
+            assert!(validate_auth_network(denied.parse().unwrap(), "arcum.local").is_err());
+        }
+        for denied in [
+            "", "foo..bar", "x:443", ".example", "x/y", "-x.local", "x.local.",
+        ] {
+            assert!(validate_auth_network("127.0.0.1:8080".parse().unwrap(), denied).is_err());
+        }
+    }
+}

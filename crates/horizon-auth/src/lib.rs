@@ -153,14 +153,7 @@ impl Client {
         }
         let resource = resource_for(key)?;
         let tenant = &key.app.zone.tenant;
-        let health: Health = response(
-            self.agent
-                .get(format!("{}{HEALTH}", self.origin))
-                .header("accept", "application/json")
-                .call()
-                .map_err(|_| Denial::Unavailable)?,
-        )?;
-        check_health(health, &self.trust_domain)?;
+        self.verify_native_health()?;
 
         let introspected: Introspection =
             self.post(INTROSPECT, token, proofs.introspect, &TokenBody { token })?;
@@ -187,6 +180,19 @@ impl Client {
         let mut decision = check_decision(reply, tenant, &resource)?;
         decision.expires_at = expires;
         Ok(decision)
+    }
+
+    /// Checks the pinned Auth health contract over authenticated TLS. This is
+    /// not evidence of a live native storage round trip or of token authorization.
+    pub fn verify_native_health(&self) -> Result<(), Denial> {
+        let health: Health = response(
+            self.agent
+                .get(format!("{}{HEALTH}", self.origin))
+                .header("accept", "application/json")
+                .call()
+                .map_err(|_| Denial::Unavailable)?,
+        )?;
+        check_health(health, &self.trust_domain)
     }
 
     fn post<T: Serialize, U: DeserializeOwned>(
