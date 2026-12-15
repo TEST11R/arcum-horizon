@@ -135,7 +135,7 @@ impl VerifiedElf {
         })
     }
 
-    fn command(&self, instance: Instance, cwd: &Path) -> io::Result<Command> {
+    pub(crate) fn command(&self, instance: Instance, cwd: &Path) -> io::Result<Command> {
         if rustix::process::geteuid().is_root() {
             return Err(invalid(
                 "managed processes must use an unprivileged service account",
@@ -154,7 +154,7 @@ impl VerifiedElf {
     }
 }
 
-fn private(path: &Path, directory: bool) -> io::Result<PathBuf> {
+pub(crate) fn private(path: &Path, directory: bool) -> io::Result<PathBuf> {
     if !path.is_absolute() || path.canonicalize()? != path {
         return Err(invalid("state path must be exact, absolute and canonical"));
     }
