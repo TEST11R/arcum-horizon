@@ -86,6 +86,7 @@ impl SignedDeployment {
             auth_binary,
             paths.auth_state,
             paths.auth_connection,
+            paths.ssdb_state,
             policy.auth_bind,
             policy.auth_trust_domain,
         )?;

@@ -369,6 +369,7 @@ pub struct Auth {
     binary: PackageBinary,
     state: PathBuf,
     connection: PathBuf,
+    ssdb_state: PathBuf,
     bind: SocketAddrV4,
     trust_domain: String,
     invocation: Option<Instance>,
@@ -394,6 +395,7 @@ impl Auth {
         binary: PackageBinary,
         state: &Path,
         connection: &Path,
+        ssdb_state: &Path,
         bind: SocketAddrV4,
         trust_domain: &str,
     ) -> io::Result<Self> {
@@ -408,12 +410,16 @@ impl Auth {
                 "Auth's private SSDB enrollment must be separate and Unicode",
             ));
         }
-        horizon_store::validate_private_enrollment(&connection)
-            .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))?;
+        let ssdb_state = private(ssdb_state, true)?;
+        if state.starts_with(&ssdb_state) || ssdb_state.starts_with(&state) {
+            return Err(invalid("Auth and SSDB state must be separate"));
+        }
+        check_auth_enrollment(&ssdb_state, &connection)?;
         Ok(Self {
             binary,
             state,
             connection,
+            ssdb_state,
             bind,
             trust_domain: trust_domain.to_owned(),
             invocation: None,
@@ -496,8 +502,8 @@ impl Auth {
     fn command(&self, instance: Instance) -> io::Result<Command> {
         let state = private(&self.state, true)?;
         let connection = private(&self.connection, false)?;
-        horizon_store::validate_private_enrollment(&connection)
-            .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))?;
+        private(&self.ssdb_state, true)?;
+        check_auth_enrollment(&self.ssdb_state, &connection)?;
         let mut command = self.binary.command(instance, &state)?;
         command
             .env("ARCUM_DATA", &state)
@@ -508,6 +514,12 @@ impl Auth {
             .env("ARCUM_WORKLOAD_SOCKET", state.join("workload.sock"));
         Ok(command)
     }
+}
+
+fn check_auth_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
+    let socket = horizon_store::private_enrollment_socket(connection)
+        .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))?;
+    check_managed_socket(ssdb_state, &socket)
 }
 
 /// Signal an exclusive child, not an externally supplied PID. Opening the
@@ -627,11 +639,15 @@ mod tests {
         fs::create_dir(&auth_data).unwrap();
         fs::set_permissions(&auth_data, fs::Permissions::from_mode(0o700)).unwrap();
         let connection = dir.join("connection");
+        let ssdb_state = dir.join("ssdb-data");
+        fs::create_dir(&ssdb_state).unwrap();
+        fs::set_permissions(&ssdb_state, fs::Permissions::from_mode(0o700)).unwrap();
         let bind = "127.0.0.1:8080".parse().unwrap();
         assert!(Auth::new(
             binary(PackageRole::Auth),
             &auth_data,
             &connection,
+            &ssdb_state,
             bind,
             "arcum.local"
         )
@@ -642,6 +658,7 @@ mod tests {
             binary(PackageRole::Auth),
             &auth_data,
             &connection,
+            &ssdb_state,
             bind,
             "arcum.local"
         )
@@ -651,6 +668,7 @@ mod tests {
             binary(PackageRole::Auth),
             &auth_data,
             &connection,
+            &ssdb_state,
             bind,
             "arcum.local"
         )
@@ -663,6 +681,7 @@ mod tests {
         let state = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_STATE").unwrap());
         let private = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_CONNECTION").unwrap());
         let public = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_PUBLIC").unwrap());
+        let ssdb_state = private.ancestors().nth(3).unwrap();
         let (p, digest) = system_fixture();
         let bind = "127.0.0.1:18080".parse().unwrap();
         let binary =
@@ -671,6 +690,7 @@ mod tests {
             binary(PackageRole::Ssdb),
             &state,
             &private,
+            ssdb_state,
             bind,
             "arcum.local"
         )
@@ -679,6 +699,7 @@ mod tests {
             binary(PackageRole::Auth),
             &state,
             &public,
+            ssdb_state,
             bind,
             "arcum.local"
         )
@@ -687,6 +708,7 @@ mod tests {
             binary(PackageRole::Auth),
             &state,
             &private,
+            ssdb_state,
             bind,
             "arcum.local",
         )
