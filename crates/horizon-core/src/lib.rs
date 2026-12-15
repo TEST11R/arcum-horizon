@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! HZ-001 source-only contract and non-authorizing reference policy.
 //! No server, network, storage backend or execution authority.
+pub mod advisory;
 pub mod catalogue;
 pub mod policy;

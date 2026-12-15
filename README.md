@@ -15,4 +15,4 @@ Start with [AGENTS.md](AGENTS.md), [START-HERE.md](START-HERE.md), and [current 
 
 ## Native Rust migration
 
-HZ-001 adds the first source-only contract workspace. See [migration evidence](docs/HZ-001-RUST-MIGRATION.md). Run `sh scripts/build-local.sh` in the authorized local lab with an existing toolchain. No build or runtime qualification yet.
+HZ-001 adds the first source-only contract workspace. See [migration evidence](docs/HZ-001-RUST-MIGRATION.md). HZ-002 verifies the core build and adds a v3.7 regional advisory kernel and a native SSDB schema proof. See [implementation and actual results](docs/HZ-002-NATIVE-CONTINUATION.md). Run `sh scripts/build-local.sh` in the authorized local lab with an existing toolchain. No runtime qualification or deployment yet.

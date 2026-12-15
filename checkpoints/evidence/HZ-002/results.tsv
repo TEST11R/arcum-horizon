@@ -1,0 +1,13 @@
+check	exit	result
+hz001-build-local	0	Rust 1.100.1; 11 tests passed; locked offline build passed
+archive-digest-crc	0	198 readable CRC-validated members; expected SHA-256 matched; no archive code executed
+hz002-build-local	0	11 core and 7 v3.7 advisory tests passed; locked offline build passed
+hz002-clippy	0	workspace all targets; warnings denied
+hz002-rustfmt	0	workspace formatting check
+ssdb-initial-build	101	partial reference export missed compile-time docs/CLIENT-API-v1.md; repaired by fetching exact upstream blob
+ssdb-canonical-build	0	189 verified Cargo workspace files plus exact compile-time document; locked offline build
+native-fixture-attempt-1	1	table label with underscore rejected by SSDB; replaced with a valid label
+native-schema	0	exact official libssdb fixture builds and lints offline; two private RACK enrollments; typed tables; invalid and duplicate definitions denied
+native-full	1	SSDB serve failed with EPERM before requests; no read/write, stale-row, restart or cross-RACK result
+native-full-escalated-retry	1	same SSDB serve EPERM; no bypass attempted
+socket-diagnostic	1	minimal AF_UNIX socket failed EPERM in temporary and workspace directories

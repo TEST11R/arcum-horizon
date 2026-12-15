@@ -1,0 +1,207 @@
+//! v3.7 regional service preflight, as a non-executing policy kernel.
+//!
+//! This is not a listener, identity verifier, nonce store or transport. A positive
+//! result must not leave Central until a future authenticated adapter atomically
+//! consumes the regional nonce against the same authoritative SSDB snapshot.
+use crate::catalogue::{Name, Protocol, ServiceKey, ZoneKey};
+use std::collections::BTreeSet;
+
+const MAX_REVISION: u64 = i64::MAX as u64;
+const MAX_PAYLOAD: u32 = 65_536;
+const CLOCK_SKEW: u64 = 5;
+const INTENT_TTL: u64 = 45;
+
+/// Historical operation selector; HTTP methods and paths may include spaces and slashes.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct OperationName(String);
+
+impl OperationName {
+    pub fn parse(value: &str) -> Option<Self> {
+        let first = value.as_bytes().first()?;
+        (value.len() <= 160
+            && first.is_ascii_alphabetic()
+            && value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(byte, b'.' | b'_' | b':' | b'/' | b'+' | b' ' | b'-')
+            }))
+        .then(|| Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Operational classes in v3.7, not the five workload ranks or access grants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkerClass {
+    Transport,
+    Passenger,
+    PassengerPlus,
+    Shield,
+    ActionMcp,
+    Custom,
+}
+
+impl WorkerClass {
+    fn supports(self, protocol: Protocol) -> bool {
+        match protocol {
+            Protocol::Http => matches!(
+                self,
+                Self::Transport
+                    | Self::Passenger
+                    | Self::PassengerPlus
+                    | Self::Shield
+                    | Self::Custom
+            ),
+            Protocol::Mcp => matches!(self, Self::ActionMcp | Self::Custom),
+            Protocol::Custom => self == Self::Custom,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperationScope {
+    pub service: ServiceKey,
+    pub destination: ZoneKey,
+    pub operation: OperationName,
+    pub worker_class: WorkerClass,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IntentBinding {
+    pub scope: OperationScope,
+    pub intent_nonce: [u8; 16],
+    pub payload_sha256: [u8; 32],
+    pub catalogue_revision: u64,
+    pub grant_revision: u64,
+    pub workflow_revision: u64,
+    pub worker: Name,
+}
+
+pub struct RecordedIntent {
+    pub binding: IntentBinding,
+    pub app_key: [u8; 32],
+    pub created_at_seconds: u64,
+    pub payload_bytes: u32,
+    pub eligible: bool,
+}
+
+pub struct CurrentService<'a> {
+    pub key: &'a ServiceKey,
+    pub operations: &'a BTreeSet<OperationName>,
+    pub protocol: Protocol,
+    pub revision: u64,
+    pub max_payload_bytes: u32,
+}
+
+pub struct CurrentGrant<'a> {
+    pub scope: &'a OperationScope,
+    pub revision: u64,
+    pub active: bool,
+}
+
+pub struct CurrentWorker<'a> {
+    pub scope: &'a OperationScope,
+    pub workflow_revision: u64,
+    pub worker: &'a Name,
+    pub ready: bool,
+}
+
+pub struct RegionalSnapshot<'a> {
+    pub current_app_key: Option<[u8; 32]>,
+    pub destination: &'a ZoneKey,
+    pub current_region_key: Option<[u8; 32]>,
+    pub intent: Option<&'a RecordedIntent>,
+    pub service: Option<CurrentService<'a>>,
+    pub grant: Option<CurrentGrant<'a>>,
+    pub worker: Option<CurrentWorker<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Denial {
+    WrongTenant,
+    InvalidRevision,
+    RegionalIdentity,
+    ApplicationIdentity,
+    MissingOrLegacyIntent,
+    IntentBinding,
+    IntentTime,
+    ServiceChanged,
+    GrantChanged,
+    WorkerChanged,
+}
+
+/// Policy-only marker. It carries neither a ticket nor execution authority.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Advisory {
+    _private: (),
+}
+
+/// Evaluate the archived v3.7 acceptance predicates on a caller-provided
+/// snapshot. The snapshot and session key are not authenticated by this crate.
+/// Legacy or incomplete rows must map to `None`, not fabricated defaults.
+pub fn evaluate(
+    request: &IntentBinding,
+    session_region_key: [u8; 32],
+    current: RegionalSnapshot<'_>,
+    now_seconds: u64,
+) -> Result<Advisory, Denial> {
+    let scope = &request.scope;
+    if scope.service.app.zone.tenant != scope.destination.tenant {
+        return Err(Denial::WrongTenant);
+    }
+    if [
+        request.catalogue_revision,
+        request.grant_revision,
+        request.workflow_revision,
+    ]
+    .into_iter()
+    .any(|rev| !(1..=MAX_REVISION).contains(&rev))
+    {
+        return Err(Denial::InvalidRevision);
+    }
+    if current.destination != &scope.destination
+        || current.current_region_key != Some(session_region_key)
+    {
+        return Err(Denial::RegionalIdentity);
+    }
+    let app_key = current.current_app_key.ok_or(Denial::ApplicationIdentity)?;
+    let intent = current
+        .intent
+        .filter(|i| i.eligible)
+        .ok_or(Denial::MissingOrLegacyIntent)?;
+    if intent.app_key != app_key || &intent.binding != request {
+        return Err(Denial::IntentBinding);
+    }
+    let end = intent
+        .created_at_seconds
+        .checked_add(INTENT_TTL)
+        .ok_or(Denial::IntentTime)?;
+    if now_seconds < intent.created_at_seconds.saturating_sub(CLOCK_SKEW) || now_seconds >= end {
+        return Err(Denial::IntentTime);
+    }
+    let service = current.service.ok_or(Denial::ServiceChanged)?;
+    if service.key != &scope.service
+        || service.revision != request.catalogue_revision
+        || !service.operations.contains(&scope.operation)
+        || !scope.worker_class.supports(service.protocol)
+        || !(64..=MAX_PAYLOAD).contains(&service.max_payload_bytes)
+        || intent.payload_bytes > service.max_payload_bytes
+    {
+        return Err(Denial::ServiceChanged);
+    }
+    let grant = current.grant.ok_or(Denial::GrantChanged)?;
+    if grant.scope != scope || grant.revision != request.grant_revision || !grant.active {
+        return Err(Denial::GrantChanged);
+    }
+    let worker = current.worker.ok_or(Denial::WorkerChanged)?;
+    if worker.scope != scope
+        || worker.workflow_revision != request.workflow_revision
+        || worker.worker != &request.worker
+        || !worker.ready
+    {
+        return Err(Denial::WorkerChanged);
+    }
+    Ok(Advisory { _private: () })
+}

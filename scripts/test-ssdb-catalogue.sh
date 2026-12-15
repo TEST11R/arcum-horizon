@@ -1,0 +1,102 @@
+#!/bin/sh
+# Disposable native SSDB proof only. Never use a production connection or data directory.
+set -eu
+mode=${1:-full}
+case "$mode" in full|--schema-only) ;; *) echo "usage: $0 [--schema-only]" >&2; exit 2;; esac
+[ "$#" -le 1 ] || exit 2
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+SSDB_BIN=$(realpath "${SSDB_BIN:?set SSDB_BIN to a separately built canonical engine}")
+SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
+case "$SSDB_SOURCE" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
+test -x "$SSDB_BIN"
+# Verify the actual client inputs; do not silently substitute an installed client.
+check_client() {
+    [ "$(git hash-object "$SSDB_SOURCE/libssdb/$1")" = "$2" ] ||
+        { echo "pinned libssdb mismatch: $1" >&2; exit 2; }
+}
+check_client Cargo.toml 2c7afa06fe79a1bb285d574ea6012c811a7f98b1
+check_client src/lib.rs e51c91e51943a4c4b55b913d4e8338c4f979256c
+check_client src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
+check_client compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
+dir=$(mktemp -d /tmp/hz-catalogue.XXXXXXXX)
+db="$dir/db"
+pid=
+cleanup() {
+    if [ -n "$pid" ]; then
+        "$SSDB_BIN" stop "$db" >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+umask 077
+mkdir "$dir/src"
+cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
+cat > "$dir/Cargo.toml" <<MANIFEST
+[package]
+name = "hz-catalogue-proof"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[dependencies]
+libssdb = { path = "$SSDB_SOURCE/libssdb", default-features = false, features = ["client"] }
+MANIFEST
+cp "$SSDB_SOURCE/Cargo.lock" "$dir/Cargo.lock"
+target=${CARGO_TARGET_DIR:-"$dir/target"}
+export CARGO_TARGET_DIR="$target"
+cargo build --manifest-path "$dir/Cargo.toml" --offline
+cargo build --manifest-path "$dir/Cargo.toml" --locked --offline
+cargo clippy --manifest-path "$dir/Cargo.toml" --locked --offline -- -D warnings
+probe="$target/debug/hz-catalogue-proof"
+"$SSDB_BIN" init "$db"
+owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)
+other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+for caller in tenanta tenantb; do
+    "$SSDB_BIN" table "$db" "$caller" create horizoncatalogue text text text text text text text integer
+done
+if "$SSDB_BIN" table "$db" tenanta create horizon_catalogue text > "$dir/duplicate.log" 2>&1; then
+    echo "invalid native table label accepted" >&2
+    exit 1
+fi
+if "$SSDB_BIN" table "$db" tenanta create horizoncatalogue text > "$dir/duplicate.log" 2>&1; then
+    echo "duplicate native table accepted" >&2
+    exit 1
+fi
+grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
+    cat "$dir/duplicate.log" >&2
+    exit 1
+}
+echo "catalogue-two-private-racks-tables-and-duplicate-denial"
+if [ "$mode" = --schema-only ]; then
+    echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
+    exit 0
+fi
+start() {
+    "$SSDB_BIN" serve "$db" > "$dir/engine.log" 2>&1 &
+    pid=$!
+    i=0
+    until [ -S "$db/apps/tenanta/nsoe.sock" ] && [ -S "$db/apps/tenantb/nsoe.sock" ]; do
+        if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
+            cat "$dir/engine.log" >&2
+            return 1
+        fi
+        i=$((i+1))
+        sleep 0.1
+    done
+}
+stop() {
+    "$SSDB_BIN" stop "$db"
+    wait "$pid"
+    pid=
+}
+start
+"$probe" create-update "$owner"
+"$probe" cross-rack "$other"
+stop
+start
+"$probe" restart-read "$owner"
+"$probe" cross-rack "$other"
+stop
+echo "HZ-CATALOGUE-NATIVE-SLICE-PASS (not registry or deployment qualification)"
