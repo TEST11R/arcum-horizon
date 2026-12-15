@@ -1,0 +1,427 @@
+#![forbid(unsafe_code)]
+//! The Central service-record storage boundary. Not an authentication layer.
+//! A trusted operator binds each private endpoint to its owning tenant and
+//! provisions the schema below; never accept endpoints from a network caller.
+use horizon_core::advisory::OperationName;
+use horizon_core::catalogue::{Name, Protocol, ServiceKey};
+use libssdb::client::{
+    decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
+};
+use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
+
+pub const TABLE: &str = "horizon-services";
+pub const SCHEMA: [&str; 6] = ["!text", "integer", "integer", "bytes", "integer", "boolean"];
+const COLUMNS: [u8; 6] = [0, 1, 2, 3, 4, 5];
+const MAX_OPERATIONS: usize = 16;
+const MAX_OPERATION_BYTES: usize = MAX_OPERATIONS * 161;
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Error {
+    Scope,
+    Schema,
+    InvalidManifest,
+    Unavailable,
+    UnexpectedReply,
+    MutationUnknown,
+    Rejected,
+    Withdrawn,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Manifest {
+    pub protocol: Protocol,
+    pub operations: BTreeSet<OperationName>,
+    pub max_payload_bytes: u32,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Stored {
+    origin: Arc<()>,
+    key: ServiceKey,
+    row: NonZeroU64,
+    row_version: NonZeroU64,
+    revision: i64,
+    active: bool,
+    manifest: Manifest,
+}
+
+impl Stored {
+    pub fn revision(&self) -> i64 {
+        self.revision
+    }
+    pub fn active(&self) -> bool {
+        self.active
+    }
+    pub fn manifest(&self) -> Option<&Manifest> {
+        self.active.then_some(&self.manifest)
+    }
+}
+
+pub struct Store {
+    origin: Arc<()>,
+    tenant: Name,
+    session: Session,
+}
+
+impl Store {
+    pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+        let session = Session::open(endpoint).map_err(read_error)?;
+        if session.profile() != Profile::Private {
+            return Err(Error::Scope);
+        }
+        if !session.endpoint().tables.iter().any(|table| {
+            table.name == TABLE && table.columns as usize == SCHEMA.len() && table.revision > 0
+        }) {
+            return Err(Error::Schema);
+        }
+        Ok(Self {
+            origin: Arc::new(()),
+            tenant,
+            session: session.bind(TABLE).map_err(read_error)?,
+        })
+    }
+
+    /// A row id comes from the trusted allocator, not the application request.
+    /// The unique key and the row id must both be unused; never upsert.
+    pub fn register(
+        &self,
+        id: [u8; 16],
+        row: NonZeroU64,
+        key: &ServiceKey,
+        manifest: &Manifest,
+    ) -> Result<u64, Error> {
+        let exact = scoped_key(&self.tenant, key)?;
+        let encoded = encode_operations(manifest)?;
+        mutation(self.session.submit(
+            id,
+            &Operation::Insert {
+                row: row.get(),
+                values: &values(&exact, 1, manifest, &encoded, true),
+            },
+        ))
+    }
+
+    /// Locate through the unique index; then independently check row identity.
+    pub fn read(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        key: &ServiceKey,
+    ) -> Result<Option<Stored>, Error> {
+        let exact = scoped_key(&self.tenant, key)?;
+        let Some(row) = self
+            .session
+            .locate(locate_id, 0, ScalarRef::Text(&exact))
+            .map_err(read_error)?
+        else {
+            return Ok(None);
+        };
+        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+        let Outcome::Data { version, bytes } = self
+            .session
+            .read(read_id, row.get(), &COLUMNS)
+            .map_err(read_error)?
+        else {
+            return Err(Error::UnexpectedReply);
+        };
+        decode_row(
+            self.origin.clone(),
+            key,
+            &exact,
+            row,
+            version,
+            &decode_scalars(&bytes).map_err(read_error)?,
+        )
+        .map(Some)
+    }
+
+    pub fn revise(
+        &self,
+        id: [u8; 16],
+        current: &Stored,
+        manifest: &Manifest,
+    ) -> Result<u64, Error> {
+        self.change(id, current, manifest, true)
+    }
+
+    /// Preserve a tombstone, the unique key and the revision fence.
+    /// Reactivation requires a separately designed authority path.
+    pub fn withdraw(&self, id: [u8; 16], current: &Stored) -> Result<u64, Error> {
+        self.change(id, current, &current.manifest, false)
+    }
+
+    fn change(
+        &self,
+        id: [u8; 16],
+        current: &Stored,
+        manifest: &Manifest,
+        active: bool,
+    ) -> Result<u64, Error> {
+        let exact = scoped_key(&self.tenant, &current.key)?;
+        ensure_origin(&self.origin, &current.origin)?;
+        let revision = successor(current.revision, current.active)?;
+        let encoded = encode_operations(manifest)?;
+        mutation(self.session.submit(
+            id,
+            &Operation::Update {
+                row: current.row.get(),
+                version: current.row_version.get(),
+                values: &values(&exact, revision, manifest, &encoded, active),
+            },
+        ))
+    }
+}
+
+fn ensure_origin(expected: &Arc<()>, found: &Arc<()>) -> Result<(), Error> {
+    if Arc::ptr_eq(expected, found) {
+        Ok(())
+    } else {
+        Err(Error::Scope)
+    }
+}
+
+fn successor(revision: i64, active: bool) -> Result<i64, Error> {
+    if !active {
+        return Err(Error::Withdrawn);
+    }
+    revision.checked_add(1).ok_or(Error::InvalidManifest)
+}
+
+fn scoped_key(tenant: &Name, key: &ServiceKey) -> Result<String, Error> {
+    let app = &key.app;
+    if tenant != &app.zone.tenant {
+        return Err(Error::Scope);
+    }
+    // Name excludes '|'; each field is preserved exactly and cannot alias.
+    Ok([
+        tenant,
+        &app.zone.zone,
+        &app.app,
+        &app.deployment,
+        &key.service,
+    ]
+    .map(Name::as_str)
+    .join("|"))
+}
+
+fn encode_operations(manifest: &Manifest) -> Result<Vec<u8>, Error> {
+    if !(1..=MAX_OPERATIONS).contains(&manifest.operations.len())
+        || !(64..=65_536).contains(&manifest.max_payload_bytes)
+    {
+        return Err(Error::InvalidManifest);
+    }
+    let mut out = Vec::new();
+    for op in &manifest.operations {
+        let b = op.as_str().as_bytes();
+        out.push(u8::try_from(b.len()).map_err(|_| Error::InvalidManifest)?);
+        out.extend_from_slice(b);
+    }
+    Ok(out)
+}
+
+fn decode_operations(mut bytes: &[u8]) -> Result<BTreeSet<OperationName>, Error> {
+    if bytes.is_empty() || bytes.len() > MAX_OPERATION_BYTES {
+        return Err(Error::Schema);
+    }
+    let mut ops = BTreeSet::new();
+    while let Some((&len, remaining)) = bytes.split_first() {
+        let (scalar, rest) = remaining
+            .split_at_checked(usize::from(len))
+            .ok_or(Error::Schema)?;
+        let name = OperationName::parse(std::str::from_utf8(scalar).map_err(|_| Error::Schema)?)
+            .ok_or(Error::Schema)?;
+        if ops.len() == MAX_OPERATIONS || ops.last().is_some_and(|last| last >= &name) {
+            return Err(Error::Schema);
+        }
+        ops.insert(name);
+        bytes = rest;
+    }
+    Ok(ops)
+}
+
+fn protocol_tag(protocol: Protocol) -> i64 {
+    match protocol {
+        Protocol::Mcp => 1,
+        Protocol::Http => 2,
+        Protocol::Custom => 3,
+    }
+}
+
+fn values<'a>(
+    exact: &'a str,
+    revision: i64,
+    manifest: &Manifest,
+    encoded: &'a [u8],
+    active: bool,
+) -> [ScalarRef<'a>; 6] {
+    [
+        ScalarRef::Text(exact),
+        ScalarRef::Integer(revision),
+        ScalarRef::Integer(protocol_tag(manifest.protocol)),
+        ScalarRef::Bytes(encoded),
+        ScalarRef::Integer(i64::from(manifest.max_payload_bytes)),
+        ScalarRef::Boolean(active),
+    ]
+}
+
+fn decode_row(
+    origin: Arc<()>,
+    key: &ServiceKey,
+    exact: &str,
+    row: NonZeroU64,
+    version: u64,
+    columns: &[Scalar],
+) -> Result<Stored, Error> {
+    let [Scalar::Text(actual), Scalar::Integer(revision), Scalar::Integer(protocol), Scalar::Bytes(encoded), Scalar::Integer(quota), Scalar::Boolean(active)] =
+        columns
+    else {
+        return Err(Error::Schema);
+    };
+    if actual != exact {
+        return Err(Error::Scope);
+    }
+    if *revision < 1 || !(64..=65_536).contains(quota) {
+        return Err(Error::Schema);
+    }
+    let protocol = match protocol {
+        1 => Protocol::Mcp,
+        2 => Protocol::Http,
+        3 => Protocol::Custom,
+        _ => return Err(Error::Schema),
+    };
+    Ok(Stored {
+        origin,
+        key: key.clone(),
+        row,
+        row_version: NonZeroU64::new(version).ok_or(Error::UnexpectedReply)?,
+        revision: *revision,
+        active: *active,
+        manifest: Manifest {
+            protocol,
+            operations: decode_operations(encoded)?,
+            max_payload_bytes: u32::try_from(*quota).map_err(|_| Error::Schema)?,
+        },
+    })
+}
+
+fn read_error(error: ClientError) -> Error {
+    match error {
+        ClientError::Rejected => Error::Rejected,
+        ClientError::Protocol => Error::UnexpectedReply,
+        _ => Error::Unavailable,
+    }
+}
+
+fn mutation(result: Result<Outcome, ClientError>) -> Result<u64, Error> {
+    match result {
+        Ok(Outcome::Committed(revision)) if revision > 0 => Ok(revision),
+        Ok(Outcome::Missing) | Err(ClientError::Rejected) => Err(Error::Rejected),
+        Ok(_) | Err(ClientError::Exchange(_) | ClientError::Protocol) => {
+            Err(Error::MutationUnknown)
+        }
+        Err(other) => Err(read_error(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::catalogue::{AppKey, ZoneKey};
+    fn name(s: &str) -> Name {
+        Name::parse(s).unwrap()
+    }
+    fn key() -> ServiceKey {
+        ServiceKey {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: name("a"),
+                    zone: name("EU1"),
+                },
+                app: name("shop"),
+                deployment: name("one"),
+            },
+            service: name("items"),
+        }
+    }
+    fn manifest() -> Manifest {
+        Manifest {
+            protocol: Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /items").unwrap()]),
+            max_payload_bytes: 64,
+        }
+    }
+
+    #[test]
+    fn scoped_key_includes_all_five_fields() {
+        let k = key();
+        assert_eq!(scoped_key(&name("a"), &k).unwrap(), "a|EU1|shop|one|items");
+        assert_eq!(scoped_key(&name("b"), &k), Err(Error::Scope));
+        assert!(Name::parse("one|items").is_err());
+    }
+
+    #[test]
+    fn canonical_operation_codec_rejects_truncation_and_duplicate_entries() {
+        let m = manifest();
+        let b = encode_operations(&m).unwrap();
+        assert_eq!(decode_operations(&b), Ok(m.operations));
+        assert_eq!(decode_operations(&b[..b.len() - 1]), Err(Error::Schema));
+        assert_eq!(
+            decode_operations(&[b.as_slice(), b.as_slice()].concat()),
+            Err(Error::Schema)
+        );
+        assert_eq!(decode_operations(&[2, b' ', b'x']), Err(Error::Schema));
+    }
+
+    #[test]
+    fn typed_row_rejects_wrong_binding_and_preserves_tombstone() {
+        let m = manifest();
+        let k = key();
+        let exact = scoped_key(&name("a"), &k).unwrap();
+        let row = NonZeroU64::MIN;
+        let b = encode_operations(&m).unwrap();
+        let cols = [
+            Scalar::Text(exact.clone()),
+            Scalar::Integer(3),
+            Scalar::Integer(2),
+            Scalar::Bytes(b),
+            Scalar::Integer(64),
+            Scalar::Boolean(false),
+        ];
+        let stored = decode_row(Arc::new(()), &k, &exact, row, 7, &cols).unwrap();
+        assert_eq!(stored.revision(), 3);
+        assert_eq!(stored.manifest(), None);
+        assert_eq!(
+            decode_row(Arc::new(()), &k, "other", row, 7, &cols),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            successor(stored.revision(), stored.active()),
+            Err(Error::Withdrawn)
+        );
+        assert_eq!(successor(i64::MAX, true), Err(Error::InvalidManifest));
+    }
+
+    #[test]
+    fn stored_row_must_come_from_the_same_open_store() {
+        let first = Arc::new(());
+        let second = Arc::new(());
+        assert_eq!(ensure_origin(&first, &second), Err(Error::Scope));
+        assert_eq!(ensure_origin(&first, &first.clone()), Ok(()));
+    }
+
+    #[test]
+    fn mutation_outcomes_do_not_authorize_automatic_retry() {
+        assert_eq!(mutation(Ok(Outcome::Committed(9))), Ok(9));
+        assert_eq!(mutation(Ok(Outcome::Missing)), Err(Error::Rejected));
+        assert_eq!(
+            mutation(Err(ClientError::Protocol)),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(
+            mutation(Err(ClientError::Exchange(
+                std::io::ErrorKind::TimedOut.into()
+            ))),
+            Err(Error::MutationUnknown)
+        );
+    }
+}

@@ -1,0 +1,9 @@
+check	exit	result
+core-build-local	0	18 passed; locked offline workspace build passed
+core-clippy	0	locked offline all targets; warnings denied
+core-fmt	0	workspace formatting check
+native-store-build	0	actual horizon-store source built against blob-verified official libssdb via isolated path manifest
+native-store-clippy	0	locked offline all targets; warnings denied
+native-store-units	0	5 passed: exact keys, bounded canonical codec, tombstones, same-store version tokens and uncertain write mapping
+native-store-schema	0	exact engine initialized two private RACKs; typed unique tables; both real endpoint files opened and shape checked; invalid and duplicate definitions rejected
+native-store-live	not-run	HZ-002 native serve and independent Unix bind failed EPERM; no live operation or external qualification claimed

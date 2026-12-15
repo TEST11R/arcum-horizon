@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "horizon-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+horizon-core = { path = "../horizon-core" }
+libssdb = { git = "https://github.com/TEST11R/ssdb-grid", rev = "c79369139058319d808599322df94fa7bd1aa439", default-features = false, features = ["client"] }
