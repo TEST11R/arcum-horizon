@@ -395,6 +395,22 @@ mod tests {
     }
 
     #[test]
+    fn replacement_waits_for_owned_and_unknown_dependents() {
+        let m = managed();
+        let mut observed = [STOP; 4];
+        observed[Component::Auth as usize] = healthy(Component::Auth);
+        assert!(m.plan(Goal::Run, &observed, 10).is_empty());
+        observed[Component::Auth as usize] = STOP;
+        observed[Component::Horizon as usize].process = Process::Unknown;
+        assert!(m.plan(Goal::Run, &observed, 10).is_empty());
+        observed[Component::Horizon as usize] = STOP;
+        assert_eq!(
+            m.plan(Goal::Run, &observed, 10),
+            [Action::Start(Component::Ssdb)]
+        );
+    }
+
+    #[test]
     fn stop_plan_never_signals_unknown_or_skips_running_dependents() {
         let m = managed();
         let mut s = Component::ALL.map(healthy);
