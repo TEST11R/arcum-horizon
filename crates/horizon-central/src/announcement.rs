@@ -140,7 +140,7 @@ impl Catalogue {
                 ReadError::Unavailable => Error::Unavailable,
             })?;
         let current = || Ok(decision.is_unexpired() && announcement.live_at(now()?));
-        require_live(&current)?;
+        require_live(current)?;
         let [locate, read] = fresh_ids().map_err(|_| Error::Unavailable)?;
         let [submit, _] = fresh_ids().map_err(|_| Error::Unavailable)?;
         if submit == locate || submit == read {
@@ -160,7 +160,7 @@ impl Catalogue {
         } else {
             None
         };
-        require_live(&current)?;
+        require_live(current)?;
         let generation = match (create_row, current_row) {
             (Some(row), None) => {
                 self.store
@@ -209,5 +209,113 @@ fn storage_error(error: horizon_store::Error) -> Error {
         Native::Rejected | Native::Withdrawn => Error::RevisionConflict,
         Native::MutationUnknown => Error::MutationUnknown,
         _ => Error::Unavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::{advisory::OperationName, catalogue::ZoneKey};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn signature_binds_exact_scope_version_window_and_metadata() {
+        let n = |s| Name::parse(s).unwrap();
+        let key = ServiceKey {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: n("owner"),
+                    zone: n("EU1"),
+                },
+                app: n("shop"),
+                deployment: n("one"),
+            },
+            service: n("items"),
+        };
+        let manifest = Manifest {
+            protocol: Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /items").unwrap()]),
+            max_payload_bytes: 64,
+        };
+        let sign = Ed25519KeyPair::from_seed_unchecked(&[13; 32]).unwrap();
+        let mut publisher = PublisherBinding {
+            app: key.app.clone(),
+            principal: n("app-1"),
+            signing_key: sign.public_key().as_ref().try_into().unwrap(),
+        };
+        let signed = Announcement {
+            key: &key,
+            manifest: &manifest,
+            revision: 3,
+            issued_at: 100,
+            expires_at: 145,
+            nonce: [1; 16],
+        };
+        let signature = sign.sign(&signed.signing_bytes(&publisher.principal).unwrap());
+        let sig = signature.as_ref().try_into().unwrap();
+        assert!(signed.verify(&n("owner"), &publisher, sig, 95).is_ok());
+        for now in [94, 145] {
+            assert_eq!(
+                signed.verify(&n("owner"), &publisher, sig, now),
+                Err(Error::Denied)
+            );
+        }
+        assert_eq!(
+            signed.verify(&n("foreign"), &publisher, sig, 100),
+            Err(Error::Denied)
+        );
+        let mut other_manifest = manifest.clone();
+        other_manifest.max_payload_bytes = 65;
+        for modified in [
+            Announcement {
+                revision: 4,
+                ..signed
+            },
+            Announcement {
+                nonce: [2; 16],
+                ..signed
+            },
+            Announcement {
+                manifest: &other_manifest,
+                ..signed
+            },
+            Announcement {
+                expires_at: 146,
+                ..signed
+            },
+        ] {
+            assert_eq!(
+                modified.verify(&n("owner"), &publisher, sig, 100),
+                Err(Error::Denied)
+            );
+        }
+        publisher.principal = n("app-2");
+        assert_eq!(
+            signed.verify(&n("owner"), &publisher, sig, 100),
+            Err(Error::Denied)
+        );
+        publisher.app.deployment = n("different");
+        assert_eq!(
+            signed.verify(&n("owner"), &publisher, sig, 100),
+            Err(Error::Denied)
+        );
+    }
+
+    #[test]
+    fn revision_fence_and_unknown_result_do_not_invite_retries() {
+        assert!(is_next(2, 3));
+        for (current, requested) in [(2, 2), (2, 4), (0, 1), (i64::MAX, i64::MIN)] {
+            assert!(!is_next(current, requested));
+        }
+        assert_eq!(require_live(|| Ok(false)), Err(Error::Denied));
+        assert_eq!(
+            storage_error(horizon_store::Error::MutationUnknown),
+            Error::MutationUnknown
+        );
+        assert_eq!(
+            storage_error(horizon_store::Error::Rejected),
+            Error::RevisionConflict
+        );
     }
 }
