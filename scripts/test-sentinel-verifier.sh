@@ -36,6 +36,7 @@ edition = "2021"
 publish = false
 [features]
 native-ledger = []
+managed-collector = []
 [dependencies]
 getrandom = "=0.3.4"
 sentinel-collect = { path = "vendor/crates/sentinel-collect" }
@@ -71,6 +72,34 @@ STORE
     printf '\n%s\n' 'horizon-store = { path = "store", optional = true }' >> "$dir/Cargo.toml"
     sed -i 's/^native-ledger = .*/native-ledger = ["dep:horizon-store"]/' "$dir/Cargo.toml"
     features=--features=native-ledger
+fi
+if [ "${HZ_MANAGED_COLLECTOR:-0}" = 1 ]; then
+    [ -n "${SSDB_SOURCE:-}" ] && [ "$(uname -s)" = Linux ] || {
+        echo "managed collector requires pinned SSDB_SOURCE and Linux" >&2
+        exit 2
+    }
+    mkdir -p "$dir/central/src"
+    cp "$root/crates/horizon-central/src/"*.rs "$dir/central/src/"
+    python3 - "$root" "$dir" <<'PY'
+import pathlib
+import sys
+root, work = map(pathlib.Path, sys.argv[1:])
+manifest = (root / "crates/horizon-central/Cargo.toml").read_text()
+paths = {
+    "../horizon-auth": root / "crates/horizon-auth",
+    "../horizon-core": root / "crates/horizon-core",
+    "../horizon-store": work / "store",
+}
+for old, new in paths.items():
+    entry = f'path = "{old}"'
+    if manifest.count(entry) != 1:
+        raise SystemExit(f"missing or ambiguous dependency: {old}")
+    manifest = manifest.replace(entry, f'path = "{new}"')
+(work / "central/Cargo.toml").write_text(manifest)
+PY
+    sed -i 's/^managed-collector = .*/managed-collector = ["native-ledger", "dep:horizon-central"]/' "$dir/Cargo.toml"
+    printf '\n%s\n' 'horizon-central = { path = "central", optional = true }' >> "$dir/Cargo.toml"
+    features=--features=managed-collector
 fi
 cargo generate-lockfile --manifest-path "$dir/Cargo.toml" --offline
 cargo test --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"}
