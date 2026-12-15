@@ -21,6 +21,11 @@ impl Component {
             Self::Horizon => &[Self::Ssdb, Self::Auth, Self::Sentinel],
         }
     }
+
+    /// True when readiness or safe start/stop ordering requires this provider.
+    pub fn depends_on(self, provider: Self) -> bool {
+        self.dependencies().contains(&provider)
+    }
 }
 
 /// Package digest and distinct invocation identity. The supervisor assigns
@@ -213,6 +218,7 @@ impl Managed {
                 let states = self.status(observations, now_ms);
                 for c in Component::ALL {
                     if states[c as usize] == Status::Stopped
+                        && self.dependents_stopped(c, observations)
                         && c.dependencies()
                             .iter()
                             .all(|d| states[*d as usize] == Status::Ready)
@@ -226,17 +232,22 @@ impl Managed {
                     let Process::Owned(instance) = observations[c as usize].process else {
                         continue;
                     };
-                    if Component::ALL
-                        .into_iter()
-                        .filter(|d| d.dependencies().contains(&c))
-                        .all(|d| observations[d as usize].process == Process::Stopped)
-                    {
+                    if self.dependents_stopped(c, observations) {
                         result.push(Action::Stop(c, instance));
                     }
                 }
             }
         }
         result
+    }
+
+    fn dependents_stopped(&self, provider: Component, observations: &[Observation; 4]) -> bool {
+        // A surviving or unaccounted-for consumer may retain old dependencies
+        // and credentials. Do not issue a replacement beneath it.
+        Component::ALL
+            .into_iter()
+            .filter(|consumer| consumer.depends_on(provider))
+            .all(|consumer| observations[consumer as usize].process == Process::Stopped)
     }
 }
 
