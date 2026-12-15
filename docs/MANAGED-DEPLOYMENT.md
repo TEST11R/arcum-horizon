@@ -114,3 +114,40 @@ ambiguity. Receipt evidence is per tick, not cached readiness or a restart
 journal. No signing private key passes through this adapter. Production
 process provisioning and independence of the signing boundary remain
 deployment requirements.
+
+### Disposable collector qualification
+
+The optional Rust `qualify_collector` example is a manual lab entry point,
+not an installed service. Build it from `crates/horizon-sentinel/Cargo.toml`
+with `--example qualify_collector --features managed-collector`. The
+pinned `scripts/test-sentinel-verifier.sh` compatibility lane also compiles
+it and verifies the no-consent and malformed-input denials.
+
+Only on an approved disposable lab, give the binary the following arguments,
+in order. Manifest and signature files are raw binary. Keys and identities
+here are public, exact-length hex values; pass **no signing seeds**.
+
+```text
+--write-disposable-ledger BASE BASE_SIG BASE_KEY BASE_SEQUENCE
+COMPANION COMPANION_SIG COLLECTOR_ELF COMPANION_KEY COLLECTOR_STATE
+SSDB_ENROLLMENT TENANT ZONE SENTINEL_TENANT_ID NODE_ID NODE_PUBLIC_KEY
+KEY_GENERATION ROW1 ROW2
+```
+
+Pre-provision an exclusive active sequence-zero enrollment using official
+SSDB tools. Provide the protected application connection file path, a
+previously signed collector ELF, and independently established observation
+signing custody. The two positive receipt rows must be empty and reserved
+for this exercise; arrange the established SSDB request budget for at least
+16 sequential native calls without changing production policy. Never use
+a production enrollment or point the run at an existing deployment.
+
+The check validates both independent release pins and the exact collector
+bytes, rejects a mismatched tenant binding, and requires an exact native
+receipt at sequence one. It then drops and reopens the native client,
+verifier and worker, requires the recovered checkpoint to be sequence one
+before collecting, and requires a second exact receipt with sequence two
+and a distinct nonce. This proves worker reopen only if actually run; it
+does not restart SSDB or establish independent OS custody on its own.
+Any failure halts; reconcile by reading the ledger before further attempts.
+There is no automatic retry, registration, production listener, or daemon.

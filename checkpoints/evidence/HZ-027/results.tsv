@@ -1,0 +1,7 @@
+command	exit	result
+sh -n scripts/test-sentinel-verifier.sh	0	syntax
+HZ_MANAGED_COLLECTOR=1 SSDB_SOURCE=<SSDB> SENTINEL_SOURCE=<Sentinel> sh scripts/test-sentinel-verifier.sh	0	20 Sentinel + 2 example tests, strict Clippy, fmt, signed process fixture
+SSDB_SOURCE=<SSDB> SENTINEL_SOURCE=<Sentinel> sh scripts/test-sentinel-verifier.sh	0	18 tests, strict Clippy, fmt, signed process fixture
+env -u SSDB_SOURCE SENTINEL_SOURCE=<Sentinel> sh scripts/test-sentinel-verifier.sh	0	10 tests, strict Clippy, fmt, signed process fixture
+sh scripts/build-local.sh	0	23 core tests and offline build
+qualify_collector --write-disposable-ledger ...	NOT RUN	no approved disposable socket-capable lab; no native writes or service claims

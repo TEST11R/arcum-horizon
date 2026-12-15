@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-026
+# Current checkpoint: HZ-027
 
-See [HZ-026](HZ-026.md) and [test evidence](evidence/HZ-026/results.tsv).
-The Linux managed-collector adapter joins the admitted collector process to
-the canonical Sentinel verifier and exact native receipt check in one path.
-Live launch, native receipt and restart are still unqualified. 0/11 gates closed.
+See [HZ-027](HZ-027.md) and [test evidence](evidence/HZ-027/results.tsv).
+The Rust disposable collector qualification entry point compiles and its
+input guards pass. Real signed package launch, the native receipt pair and
+worker reopen were not run. Formal acceptance remains 0/11.
