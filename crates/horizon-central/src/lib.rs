@@ -2,6 +2,8 @@
 //! Central's non-listening service catalogue read boundary. It composes the
 //! real Auth HTTP client and the native SSDB store; it does not dispatch.
 #[cfg(target_os = "linux")]
+pub mod announcement;
+#[cfg(target_os = "linux")]
 pub mod collector_package;
 #[cfg(target_os = "linux")]
 pub mod collector_process;
