@@ -1,0 +1,83 @@
+{
+  "schema": "arcum-horizon-milestones/1",
+  "checkpoint": "HZ-000",
+  "milestones": [
+    {
+      "id": "H01",
+      "title": "Source recovery and compatibility",
+      "acceptance": "Recover full v3.7 archive; record hashes, provenance, licenses, real runtime inventory; verify exact upstream workspaces and distinct dependency pins; no blind override.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H02",
+      "title": "Rust catalogue and zone foundation",
+      "acceptance": "Native registry with persistent tenant/zone/worker identities and revision fences; preserve original Arcum operational types and disabled research entries; one Mini per zone; real SSDB tests including restart and cross-scope denial.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H03",
+      "title": "Central Auth",
+      "acceptance": "Compose existing Auth service, enroll zones/apps/workers; validate audience, expiry, scopes, revocation and fail-closed behavior; no duplicated identity authority.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H04",
+      "title": "Sentinel integration",
+      "acceptance": "Compose Sentinel collectors and central evidence pipeline, distinct catalogue; isolate telemetry and independent verifier; demonstrate denied cross-zone and stale evidence.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H05",
+      "title": "Master router and gateways",
+      "acceptance": "Implement bounded route selection using current registry, exact grant, independently verified topology; optional separately authorized Cloudflare ingress and explicit outbound/AGP adapter; no implicit transport or public exit.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H06",
+      "title": "Master MCP, AMF and ANP",
+      "acceptance": "Reuse canonical implementations; scope discovery separately from execution; reconcile zeroize pins and obtain reviewed ANP_READY; no duplicate engine or alternate insecure protocol.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H07",
+      "title": "Workforce allocation",
+      "acceptance": "Versioned signed package references, owner approval, capabilities and budget intersection, idempotent assignment/revocation, qualified local worker isolation and receipts.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H08",
+      "title": "Mini Horizon zone integration",
+      "acceptance": "Register EU-1/EU-2 lab zones; local runtime discovers existing single zonal Mini; exact peer identity, application isolation, revocation and stale-link behavior.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H09",
+      "title": "Two-zone native data plane",
+      "acceptance": "Demonstrate canonical direct and central relay separately, destination operation authority, replay rejection, fail-closed partition/reconnect, bounded streams and no unauthorized exit; complete Mini acceptance.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H10",
+      "title": "Application integration",
+      "acceptance": "Terminal V4 uses the zonal runtime without replacing its Ship permissions; test real remote typed operations and receipts; ZERO execution only after upstream PASS.",
+      "qualified": false,
+      "status": "open"
+    },
+    {
+      "id": "H11",
+      "title": "Packaging and qualification",
+      "acceptance": "Signed central and zonal packages, separate process/key/storage isolation, rollback, recovery, Ubuntu lab and multi-zone acceptance; owner-approved deployment only.",
+      "qualified": false,
+      "status": "open"
+    }
+  ]
+}

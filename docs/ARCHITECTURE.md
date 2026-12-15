@@ -1,0 +1,57 @@
+# Global and zonal architecture — owner direction, integration target
+
+```mermaid
+flowchart TD
+  Internet[External networks]
+  Edge[Optional Cloudflare ingress / explicit egress adapters]
+  subgraph Global[Central Arcum Horizon — one logical control plane]
+    Router[Master router and exit policy]
+    Auth[Arcum Auth]
+    Sentinel[Arcum Sentinel]
+    Arc[Arcum catalogue: workers / nodes / providers / adapters]
+    SC[Sentinel catalogue: collectors / probes / analytics / verification]
+    WF[Global workforce and zone manager]
+    MCP[Master MCP registry and gateway]
+    AMF[Master AMF coordination]
+    ANP[ANP discovery and trust coordination]
+    DB[SSDB-GRID: isolated service scopes]
+    Router --- Auth & Sentinel & MCP & AMF & ANP
+    WF --- Arc & SC & Auth & Sentinel
+    WF --- DB
+  end
+  Internet <--> Edge <--> Router
+  subgraph EU[Zero OS EU-1]
+    E[One Mini Horizon: zonal router / MCP / AMF / ANP]
+    EA[Applications and assigned workers]
+    E <--> EA
+  end
+  subgraph US[Zero OS US-1]
+    U[One Mini Horizon: zonal router / MCP / AMF / ANP]
+    UA[Applications and assigned workers]
+    U <--> UA
+  end
+  Router <--> E & U
+  E <-->|Direct authorized ANP| U
+  WF -. scoped assignments .-> E & U
+```
+
+EU-1, EU-2, US-1, US-2 are example zone IDs, not deployed locations. Each Zero OS zone has one Mini Horizon, with applications registering into it rather than embedding duplicate runtimes. One logical master need not be a single physical server. Central Horizon coordinates routes; direct traffic need not traverse it. Central relay and external exit are separate authorized data-plane roles, not a blanket proxy. Local/direct/relay path selection must never broaden authority or silently downgrade.
+
+## Ownership
+
+- Horizon owns zone registry, route orchestration, service discovery, approved resource catalogues and assignments.
+- Auth owns identities, credentials, grants and revocation; distinct service keys, audience-bound scoped credentials, no root tenant bypass.
+- Sentinel owns monitoring, telemetry, analytics, independent verification, anti-cheat and metering evidence; edge collectors may execute locally with assigned scope. Evidence is not a grant.
+- Canonical ANP owns protocol and transport; global coordination is not a second ANP implementation. AMF owns workflow planning/execution; master coordinates and zone executes only after exact destination authority. MCP discovery is not tool authorization.
+- SSDB-GRID is authoritative via official libssdb with separate scoped application identities. Existing Vault/DBFE ownership stays unchanged.
+- Terminal V4 owns Ship/Inventory/Bridge operational authority; uses Mini as carrier, not an authorization substitute.
+
+## Preserve previous catalogue sources
+
+The two operational families are Arcum and Sentinel. In Arcum preserve existing Router Manager worker/profile/service contracts, NDM nodes/metrics, Socket Manager adapter types, Provider/Router Worker and Connector capabilities. Sentinel contributes collectors, health, analytics, verification, metering and other native capability types. Node and worker instances, type/version definitions, research references, assignments and grants are different records.
+
+The exact 66-entry prior research catalogue is retained in catalogues/research/upstream-catalogue.json. It is reference-only, not an assignable worker pool. The historical v3.7 full runtime archive is not yet imported. See pinned upstream Router Manager docs/HORIZON_LOGICAL_PIPELINE_V31.md for the 12-stage gate sequence; preserve the preflight advisory/authorization boundary.
+
+## External connectivity
+
+Cloudflare DNS/WAF/Tunnel is an optional public HTTPS ingress adapter, not an ANP mesh or general internet exit. Direct Internet egress, private gateways and future providers use distinct policy-qualified adapters; AGP external protocol boundary stays disabled pending acceptance. No provider credentials or public listeners are enabled by this specification.
