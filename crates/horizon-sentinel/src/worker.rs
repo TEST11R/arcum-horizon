@@ -5,7 +5,10 @@ use crate::{
     durable::{AdmissionError, CommitIds, SignedFrame},
     Verifier,
 };
-use horizon_store::evidence::{Binding, Ledger};
+use horizon_store::{
+    evidence::{Binding, Ledger},
+    nonce::ReceiptState,
+};
 use sentinel_core::{NodeId, TenantId};
 use std::{
     num::NonZeroU64,
@@ -19,6 +22,9 @@ pub enum Error {
     Revoked,
     SequenceExhausted,
     NeedsReconciliation,
+    RequestIds,
+    ReceiptNotConfirmed(ReceiptState),
+    ReceiptReadFailed(horizon_store::Error),
     Storage(horizon_store::Error),
     Capture(CaptureError),
     Record(AdmissionError),
@@ -27,7 +33,40 @@ pub enum Error {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
     NotDue,
-    Committed(u64),
+    Confirmed(u64),
+}
+
+/// Readback uses its own native request identifiers, not replayed commit IDs.
+pub struct TickIds {
+    commit: CommitIds,
+    lookup_receipt: [u8; 16],
+    read_receipt: [u8; 16],
+}
+
+impl TickIds {
+    pub fn new(
+        commit: CommitIds,
+        lookup_receipt: [u8; 16],
+        read_receipt: [u8; 16],
+    ) -> Result<Self, Error> {
+        let all = [
+            commit.locate,
+            commit.read,
+            commit.commit,
+            lookup_receipt,
+            read_receipt,
+        ];
+        for (i, id) in all.iter().enumerate() {
+            if *id == [0; 16] || all[..i].contains(id) {
+                return Err(Error::RequestIds);
+            }
+        }
+        Ok(Self {
+            commit,
+            lookup_receipt,
+            read_receipt,
+        })
+    }
 }
 
 /// One instance per node. Caller retains signing custody and supplies fresh,
@@ -72,14 +111,7 @@ impl<'a> Worker<'a> {
     /// Absence of a receipt is not permission to resubmit an ambiguous write.
     pub fn unresolved(&self) -> Option<horizon_store::evidence::Observation> {
         let memory = self.unresolved.as_ref()?;
-        let header = memory.header();
-        Some(horizon_store::evidence::Observation {
-            signer: self.binding.clone(),
-            sequence: header.sequence,
-            nonce: header.nonce,
-            observed_unix_ms: header.observed_unix_ms,
-            signature: *memory.signature(),
-        })
+        Some(expected_receipt(&self.binding, memory))
     }
 
     /// At most one attempt per interval. No backlog or retry after a write
@@ -87,7 +119,7 @@ impl<'a> Worker<'a> {
     /// before constructing another worker from a fresh checkpoint.
     pub fn tick(
         &mut self,
-        ids: CommitIds,
+        ids: TickIds,
         sign: impl FnOnce(&[u8]) -> Result<[u8; 64], CaptureError>,
     ) -> Result<Outcome, Error> {
         self.state.tick(Instant::now(), |sequence| {
@@ -104,22 +136,56 @@ impl<'a> Worker<'a> {
                 .and_then(|d| u64::try_from(d.as_millis()).ok())
                 .filter(|time| *time > 0)
                 .ok_or(Error::Capture(CaptureError::Clock))?;
-            let result = self.verifier.record_bound_observation(
-                self.ledger,
-                &self.binding,
-                SignedFrame {
-                    header: memory.header(),
-                    payload: memory.payload(),
-                    signature: memory.signature(),
+            let expected = expected_receipt(&self.binding, &memory);
+            let result = run_and_confirm(
+                || {
+                    self.verifier.record_bound_observation(
+                        self.ledger,
+                        &self.binding,
+                        SignedFrame {
+                            header: memory.header(),
+                            payload: memory.payload(),
+                            signature: memory.signature(),
+                        },
+                        now,
+                        ids.commit,
+                    )
                 },
-                now,
-                ids,
+                || {
+                    self.ledger
+                        .inspect(ids.lookup_receipt, ids.read_receipt, &expected)
+                },
             );
             if result.is_err() {
                 self.unresolved = Some(memory);
             }
-            result.map_err(Error::Record)
+            result
         })
+    }
+}
+
+fn expected_receipt(
+    binding: &Binding,
+    memory: &SignedMemory,
+) -> horizon_store::evidence::Observation {
+    let header = memory.header();
+    horizon_store::evidence::Observation {
+        signer: binding.clone(),
+        sequence: header.sequence,
+        nonce: header.nonce,
+        observed_unix_ms: header.observed_unix_ms,
+        signature: *memory.signature(),
+    }
+}
+
+fn run_and_confirm(
+    commit: impl FnOnce() -> Result<u64, AdmissionError>,
+    readback: impl FnOnce() -> Result<ReceiptState, horizon_store::Error>,
+) -> Result<u64, Error> {
+    let generation = commit().map_err(Error::Record)?;
+    match readback().map_err(Error::ReceiptReadFailed)? {
+        ReceiptState::Exact => Ok(generation),
+        other => Err(Error::ReceiptNotConfirmed(other)),
     }
 }
 
@@ -169,9 +235,12 @@ impl Schedule {
         self.last_sequence = next.get();
         self.last_attempt = Some(now);
         match attempt(next) {
-            Ok(receipt) => Ok(Outcome::Committed(receipt)),
+            Ok(receipt) => Ok(Outcome::Confirmed(receipt)),
             Err(e) => {
-                if matches!(e, Error::Record(_)) {
+                if matches!(
+                    e,
+                    Error::Record(_) | Error::ReceiptReadFailed(_) | Error::ReceiptNotConfirmed(_)
+                ) {
                     self.blocked = true;
                 }
                 Err(e)
@@ -185,6 +254,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_exact_readback_confirms_and_other_results_latch_the_worker() {
+        assert_eq!(run_and_confirm(|| Ok(9), || Ok(ReceiptState::Exact)), Ok(9));
+        for state in [ReceiptState::NotFound, ReceiptState::Conflicting] {
+            let now = Instant::now();
+            let mut schedule = Schedule::new(Duration::from_secs(1), 2).unwrap();
+            assert_eq!(
+                schedule.tick(now, |_| run_and_confirm(|| Ok(9), || Ok(state))),
+                Err(Error::ReceiptNotConfirmed(state))
+            );
+            assert_eq!(
+                schedule.tick(now + Duration::from_secs(3), |_| panic!(
+                    "must not resubmit"
+                )),
+                Err(Error::NeedsReconciliation)
+            );
+        }
+        let now = Instant::now();
+        let mut schedule = Schedule::new(Duration::from_secs(1), 2).unwrap();
+        assert_eq!(
+            schedule.tick(now, |_| run_and_confirm(
+                || Ok(9),
+                || Err(horizon_store::Error::Unavailable)
+            )),
+            Err(Error::ReceiptReadFailed(horizon_store::Error::Unavailable))
+        );
+        assert_eq!(
+            schedule.tick(now + Duration::from_secs(1), |_| panic!(
+                "must not resubmit"
+            )),
+            Err(Error::NeedsReconciliation)
+        );
+        assert!(matches!(
+            run_and_confirm(
+                || Err(AdmissionError::Store(horizon_store::Error::MutationUnknown)),
+                || panic!("write outcome is not known")
+            ),
+            Err(Error::Record(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_receipt_request_ids_that_alias_the_mutation_or_each_other() {
+        let commit = || CommitIds {
+            locate: [1; 16],
+            read: [2; 16],
+            commit: [3; 16],
+            receipt_row: NonZeroU64::MIN,
+        };
+        assert!(TickIds::new(commit(), [4; 16], [5; 16]).is_ok());
+        for bad in [[0; 16], [1; 16], [2; 16], [3; 16], [4; 16]] {
+            assert!(matches!(
+                TickIds::new(commit(), [4; 16], bad),
+                Err(Error::RequestIds)
+            ));
+        }
+    }
+
+    #[test]
     fn respects_native_sequence_and_does_not_catch_up_missed_ticks() {
         let now = Instant::now();
         let mut schedule = Schedule::new(Duration::from_secs(3), 41).unwrap();
@@ -193,7 +320,7 @@ mod tests {
                 assert_eq!(id.get(), 42);
                 Ok(8)
             }),
-            Ok(Outcome::Committed(8))
+            Ok(Outcome::Confirmed(8))
         );
         assert_eq!(
             schedule.tick(now + Duration::from_secs(2), |_| panic!("not due")),
@@ -204,7 +331,7 @@ mod tests {
                 assert_eq!(id.get(), 43);
                 Ok(9)
             }),
-            Ok(Outcome::Committed(9))
+            Ok(Outcome::Confirmed(9))
         );
         assert_eq!(
             schedule.tick(now + Duration::from_secs(20), |_| panic!("no catch up")),
@@ -244,7 +371,7 @@ mod tests {
                 assert_eq!(id.get(), 10);
                 Ok(4)
             }),
-            Ok(Outcome::Committed(4))
+            Ok(Outcome::Confirmed(4))
         );
         assert!(matches!(
             Schedule::new(Duration::ZERO, 0),

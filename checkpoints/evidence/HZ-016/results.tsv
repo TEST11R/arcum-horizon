@@ -1,0 +1,6 @@
+check	status	exit	evidence
+source_and_toolchain	PASS	0	Exact HZ-015 source tree, pinned canonical blob hashes, Rust 1.89.0 component hashes
+native_enabled_sentinel	PASS	0	13 tests; strict Clippy and formatting; negative readback and aliased IDs exercised with local decisions
+base_sentinel	PASS	0	7 tests; strict Clippy and formatting
+core	PASS	0	22 tests; build, formatting and strict Clippy
+live_native_and_deployment	NOT_RUN	-	AF_UNIX unavailable in approved sandbox; no running service, native receipt readback or gate closure
