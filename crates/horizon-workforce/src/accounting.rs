@@ -184,15 +184,18 @@ pub fn revoke(
 ) -> Result<Receipt, Error> {
     attempt.validate().map_err(|_| Error::InvalidRecord)?;
     let decision = authorize(credentials, reference, WorkforceAction::Revoke)?;
-    let now = native_time(wall()?)?;
+    let observed = wall()?;
+    let now = native_time(observed)?;
+    let guard = LiveGuard::new(observed);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
     let result = registry.account_while(
         attempt,
         &reference.item,
         now,
         OperationKind::Revoke,
-        &|| decision.is_unexpired(),
+        &allowed,
     );
-    outcome(result, decision.is_unexpired())
+    outcome(result, allowed())
 }
 
 pub fn receipt(
@@ -205,10 +208,12 @@ pub fn receipt(
         return Err(Error::InvalidRecord);
     }
     let decision = authorize(credentials, reference, WorkforceAction::Receipt)?;
+    let guard = LiveGuard::new(wall()?);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
     let result = registry
-        .receipt_while(ids, &reference.item, &|| decision.is_unexpired())
+        .receipt_while(ids, &reference.item, &allowed)
         .map_err(|_| Error::Storage)?;
-    if !decision.is_unexpired() {
+    if !allowed() {
         return Err(Error::Authorization);
     }
     Ok(result)
@@ -317,6 +322,22 @@ mod tests {
             native_time(Duration::from_secs(i64::MAX as u64 + 1)),
             Err(Error::Clock)
         );
+    }
+    #[test]
+    fn revoked_reply_is_unknown_after_a_clock_or_authority_failure() {
+        let t = |seconds| Duration::from_secs(seconds);
+        for failed in [Ok(t(9)), Err(Error::Clock)] {
+            let guard = LiveGuard::new(t(10));
+            assert!(!guard.check(failed, |_| true));
+            let later = guard.check(Ok(t(11)), |_| true);
+            assert_eq!(
+                outcome(Ok(Receipt::Revoked), later),
+                Err(Error::MutationUnknown)
+            );
+        }
+        let guard = LiveGuard::new(t(10));
+        assert!(!guard.check(Ok(t(11)), |_| false));
+        assert!(!guard.check(Ok(t(12)), |_| true));
     }
     #[test]
     fn lost_or_expired_reply_needs_readback() {
