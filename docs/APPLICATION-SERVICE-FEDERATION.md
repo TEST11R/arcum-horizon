@@ -373,3 +373,32 @@ test enrollment. The fixture never makes these rows active. No service
 listener or application-row operations, audited backfill, or cutover are
 verified by this lane. Use the full, separately authorized native fixture
 to qualify row-level behavior and restart where actual serving is supported.
+
+### Offline catalogue recovery checks
+
+With a full SSDB-GRID Git checkout in SSDB_SOURCE, a separately built
+SSDB_BIN, its verified SSDB_PACKAGE_SHA256 and cached locked dependencies,
+run from the Horizon root:
+
+```sh
+HZ_EXACT_SCHEMA=1 sh scripts/test-ssdb-catalogue.sh --schema-only
+sh scripts/test-ssdb-catalogue.sh --offline-recovery
+```
+
+Both commands use a disposable Git archive of the reference pin for an
+engine-side test. Only the test module is added to the archive. Horizon
+continues to use the client alone. Without HZ_EXACT_SCHEMA the schema-only
+lane checks descriptor shape and CLI behavior only. Nullable integer and
+nullable text have indistinguishable widths. The engine test checks all
+ordered kinds, unique flags and nullability against the physical schema.
+The CLI requires a backup matching the source Rack and current generation.
+A legacy backup restored before migration cannot be assumed usable for
+rollback once that source advances. A failed restore can leave a directory.
+
+The second command also exercises synthetic rows inside GRID. In the
+pinned forward migration, the engine rewrites existing rows with NULL
+before it publishes the schema. A marker write must follow publication.
+Both Horizon audits reject versions inconsistent with that ordering,
+including a NULL rewritten after publication. Stop for investigation on
+such a mismatch. A restored epoch requires a new assessment. Never reuse
+the old write plan or infer cutover authority from an offline pass.

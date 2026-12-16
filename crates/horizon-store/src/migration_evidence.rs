@@ -135,7 +135,7 @@ impl AuditCommitment {
 
     fn check_binding(&self, tenant: &Name, binding: AuditBinding) -> Result<(), Error> {
         if self.binding != binding_digest(tenant, binding)
-            || binding.schema_revision <= self.schema_revision
+            || binding.schema_revision <= self.generation
         {
             return Err(Error::Scope);
         }
@@ -150,9 +150,8 @@ impl AuditCommitment {
     ) -> Result<MigrationComparison, Error> {
         self.require_row_evidence()?;
         self.check_binding(tenant, binding)?;
-        if candidate.generation <= self.generation
-            || candidate.generation < binding.schema_revision
-            || candidate.rows.len() != usize::from(self.row_count)
+        candidate.check_migration_versions(self.generation, binding.schema_revision)?;
+        if candidate.rows.len() != usize::from(self.row_count)
             || rows_digest(&candidate.rows)? != self.rows
         {
             return Err(Error::Rejected);
@@ -352,6 +351,7 @@ mod tests {
             ..old
         };
         let mut fill = original;
+        fill.version = 12;
         fill.values.push(Scalar::Text("a|eu|shop|one|".into()));
         let mut after = Captured {
             generation: 12,
@@ -370,11 +370,17 @@ mod tests {
             checkpoint.compare(&Name::parse("b").unwrap(), new, &after),
             Err(Error::Scope)
         );
+        let mut restored = new;
+        restored.rack.3 += 1;
+        assert_eq!(checkpoint.compare(&t, restored, &after), Err(Error::Scope));
         let swapped = AuditBinding {
             rack: ([1; 16], [2; 16], [6; 16], 4, 5),
             ..new
         };
         assert_eq!(checkpoint.compare(&t, swapped, &after), Err(Error::Scope));
+        after.rows[0].version = 11;
+        assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Schema));
+        after.rows[0].version = 12;
         after.rows[0].values[6] = Scalar::Null;
         assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Schema));
         after.rows[0].values[6] = Scalar::Text("a|eu|shop|one|".into());

@@ -295,15 +295,11 @@ impl LegacySnapshot {
         }
         let session = open_private_table(candidate_endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
         let binding = audit_binding(&session)?;
-        if binding.rack != self.binding.rack
-            || binding.schema_revision <= self.binding.schema_revision
-        {
+        if binding.rack != self.binding.rack || binding.schema_revision <= self.source.generation {
             return Err(Error::Scope);
         }
         let candidate = capture_native(&self.tenant, &session, ids, &CANDIDATE_COLUMNS)?;
-        if binding.schema_revision > candidate.generation {
-            return Err(Error::Schema);
-        }
+        candidate.check_migration_versions(self.source.generation, binding.schema_revision)?;
         Ok((session, candidate))
     }
 }
@@ -548,6 +544,28 @@ pub(crate) struct Captured {
     pub(crate) generation: u64,
     pub(crate) rows: Vec<ProjectedRow>,
     pub(crate) counts: AuditCounts,
+}
+
+impl Captured {
+    // GRID rewrites rows with NULL before publishing the new schema in
+    // a separate commit. Only a subsequent write can persist a marker.
+    // A later unrelated Rack commit cannot establish either transition.
+    pub(crate) fn check_migration_versions(&self, baseline: u64, schema: u64) -> Result<(), Error> {
+        if schema <= baseline || schema > self.generation {
+            return Err(Error::Schema);
+        }
+        for row in &self.rows {
+            if row.version <= baseline || row.version > self.generation {
+                return Err(Error::Rejected);
+            }
+            match row.values.get(6..) {
+                Some([Scalar::Null]) if row.version < schema => {}
+                Some([Scalar::Text(_)]) if row.version > schema => {}
+                _ => return Err(Error::Schema),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Validated legacy row families. Audit output never discloses names,
@@ -997,6 +1015,31 @@ mod tests {
         row.version = 2;
         row.values[6] = Scalar::Text("wrong".into());
         assert_eq!(backfill_fields(&row, "-"), Err(Error::Schema));
+    }
+
+    #[test]
+    fn migration_requires_rewrite_then_publication_then_marker() {
+        let mut pending = service(false);
+        pending.version = 11;
+        pending.values.push(Scalar::Null);
+        let mut filled = service(true);
+        filled.version = 13;
+        filled.values.push(Scalar::Text("a|eu|shop|one|".into()));
+        let mut candidate = Captured {
+            generation: 14,
+            rows: vec![pending, filled],
+            counts: Default::default(),
+        };
+        assert_eq!(candidate.check_migration_versions(10, 12), Ok(()));
+        for schema in [10, 11, 13, 15] {
+            assert!(candidate.check_migration_versions(10, schema).is_err());
+        }
+        for (index, version) in [(0, 10), (0, 13), (1, 11), (1, 15)] {
+            let saved = candidate.rows[index].version;
+            candidate.rows[index].version = version;
+            assert!(candidate.check_migration_versions(10, 12).is_err());
+            candidate.rows[index].version = saved;
+        }
     }
 
     #[test]
