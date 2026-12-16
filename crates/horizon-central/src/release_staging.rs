@@ -262,12 +262,53 @@ pub fn verify_sandbox_slot(
     sequence: u64,
     manifest: [u8; 32],
 ) -> Result<SandboxInstalledBase, Error> {
+    verify_sandbox_package(
+        root,
+        &sandbox_slot_name(&manifest),
+        signer,
+        sequence,
+        manifest,
+    )
+}
+
+/// Inspect a specific interrupted preparation under its original private
+/// root and an independent package pin. This neither adopts nor removes it.
+pub fn inspect_sandbox_preparation(
+    root: &Path,
+    preparation_id: u128,
+    signer: &[u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+) -> Result<(), Error> {
+    verify_sandbox_package(
+        root,
+        &format!("install-{preparation_id:032x}"),
+        signer,
+        sequence,
+        manifest,
+    )
+    .map(|_| ())
+}
+
+fn verify_sandbox_package(
+    root: &Path,
+    name: &str,
+    signer: &[u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+) -> Result<SandboxInstalledBase, Error> {
     let root = components::private(root, true).map_err(Error::Io)?;
-    let directory =
-        components::private(&root.join(sandbox_slot_name(&manifest)), true).map_err(Error::Io)?;
-    if fs::metadata(&directory).map_err(Error::Io)?.uid() != rustix::process::geteuid().as_raw() {
+    let owner = rustix::process::geteuid().as_raw();
+    let root_before = fs::symlink_metadata(&root).map_err(Error::Io)?;
+    if !root_before.is_dir() || root_before.uid() != owner || root_before.mode() & 0o077 != 0 {
         return Err(Error::Manifest);
     }
+    let directory = components::private(&root.join(name), true).map_err(Error::Io)?;
+    let before = fs::symlink_metadata(&directory).map_err(Error::Io)?;
+    if !before.is_dir() || before.uid() != owner || before.mode() & 0o7777 != 0o700 {
+        return Err(Error::Manifest);
+    }
+    check_package_entries(&directory)?;
     let files = FILES.map(|name| directory.join(name));
     for (file, expected_mode) in files.iter().zip([0o400, 0o400, 0o500, 0o500]) {
         let opened = components::open_operator_staging(file).map_err(Error::Io)?;
@@ -288,7 +329,31 @@ pub fn verify_sandbox_slot(
     if release.manifest_digest() != manifest {
         return Err(Error::Manifest);
     }
+    check_package_entries(&directory)?;
+    for (path, prior) in [(&root, root_before), (&directory, before)] {
+        let now = fs::symlink_metadata(path).map_err(Error::Io)?;
+        if (now.dev(), now.ino(), now.uid(), now.mode())
+            != (prior.dev(), prior.ino(), prior.uid(), prior.mode())
+        {
+            return Err(Error::Manifest);
+        }
+    }
     Ok(SandboxInstalledBase { directory, release })
+}
+
+fn check_package_entries(directory: &Path) -> Result<(), Error> {
+    let mut count = 0;
+    for entry in fs::read_dir(directory).map_err(Error::Io)? {
+        let name = entry.map_err(Error::Io)?.file_name();
+        if !FILES.iter().any(|expected| name == *expected) {
+            return Err(Error::Manifest);
+        }
+        count += 1;
+    }
+    if count != FILES.len() {
+        return Err(Error::Manifest);
+    }
+    Ok(())
 }
 
 /// Reopen the fixed-layout inert candidate and verify its current bytes.
@@ -481,6 +546,19 @@ mod tests {
         let installed =
             materialize_sandbox_base(staged.directory(), &root, signer, 3, exact).unwrap();
         assert_eq!(installed.release().manifest_digest(), exact);
+        let name = installed.directory().file_name().unwrap().to_str().unwrap();
+        let id = u128::from_str_radix(name.strip_prefix("install-").unwrap(), 16).unwrap();
+        assert!(inspect_sandbox_preparation(&root, id, signer, 3, exact).is_ok());
+        assert!(inspect_sandbox_preparation(&root, id, signer, 3, [9; 32]).is_err());
+        assert!(inspect_sandbox_preparation(&root, id ^ 1, signer, 3, exact).is_err());
+        let extra = installed.directory().join("partial.payload");
+        fs::write(&extra, b"unexpected bytes").unwrap();
+        assert!(matches!(
+            inspect_sandbox_preparation(&root, id, signer, 3, exact),
+            Err(Error::Manifest)
+        ));
+        assert_eq!(fs::read(&extra).unwrap(), b"unexpected bytes");
+        fs::remove_file(extra).unwrap();
         assert_eq!(
             fs::metadata(installed.directory().join("ssdb.elf"))
                 .unwrap()
@@ -495,6 +573,12 @@ mod tests {
                 & 0o777,
             0o400
         );
+        fs::remove_file(installed.directory().join("auth.elf")).unwrap();
+        assert!(matches!(
+            inspect_sandbox_preparation(&root, id, signer, 3, exact),
+            Err(Error::Manifest)
+        ));
+        assert!(installed.directory().exists());
         assert!(!root.join("sandbox-selection.record").exists());
         let placed = place_sandbox_slot(staged.directory(), &root, signer, 3, exact).unwrap();
         assert_eq!(
