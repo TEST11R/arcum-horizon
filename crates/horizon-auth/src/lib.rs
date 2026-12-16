@@ -85,6 +85,7 @@ impl GatewayAction {
 /// Each operation needs an independent exact Arcum Auth decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkforceAction {
+    Heartbeat,
     Preview,
     Assign,
     Revoke,
@@ -94,6 +95,7 @@ pub enum WorkforceAction {
 impl WorkforceAction {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Heartbeat => "mcp.horizon.workforce.heartbeat",
             Self::Preview => "mcp.horizon.workforce.preview",
             Self::Assign => "mcp.horizon.workforce.assign",
             Self::Revoke => "mcp.horizon.workforce.revoke",
@@ -864,7 +866,7 @@ mod tests {
         let owner = n("owner");
         let subject = n("app-1");
         let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
-        for action in [Preview, Assign, Revoke, Receipt] {
+        for action in [Heartbeat, Preview, Assign, Revoke, Receipt] {
             let kind = CatalogueAction::Workforce(action);
             assert_eq!(action.resource([0; 32]), Err(Denial::InvalidRequest));
             let resource = action.resource([1; 32]).unwrap();
@@ -894,7 +896,7 @@ mod tests {
                 check_introspection_for(input, &owner, &subject, AUD, 100, kind),
                 Ok(102)
             );
-            for other in [Preview, Assign, Revoke, Receipt] {
+            for other in [Heartbeat, Preview, Assign, Revoke, Receipt] {
                 let mut wire = decision();
                 wire.action = other.as_str().into();
                 wire.resource = resource.clone();

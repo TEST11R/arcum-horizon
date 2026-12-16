@@ -404,6 +404,31 @@ fn horizon_worker_approval_recovery() {
     drop(tx);
     // Same-table assignment and revocation at native transaction
     // boundaries. A stale capacity change must leave no extra receipt.
+    let worker = nonzero(5).unwrap();
+    let mut bytes = [0u8; 73];
+    bytes[..32].fill(7);
+    let initial = [
+        Value::Text("|worker|a|eu|w"),
+        Value::Integer(0),
+        Value::Bytes(&bytes),
+        Value::Boolean(false),
+    ];
+    let mut tx = open();
+    tx.put(table, worker, None, &initial).unwrap();
+    let enrolled = tx.commit().unwrap();
+    let mut pulse = bytes;
+    pulse[32..40].copy_from_slice(&100u64.to_be_bytes());
+    pulse[40] = 25;
+    pulse[41..].fill(8);
+    let live = [
+        initial[0],
+        Value::Integer(1),
+        Value::Bytes(&pulse),
+        Value::Boolean(false),
+    ];
+    let mut tx = open();
+    tx.put(table, worker, Some(enrolled), &live).unwrap();
+    let reported = tx.commit().unwrap();
     let capacity = nonzero(2).unwrap();
     let receipt = nonzero(3).unwrap();
     let mut slot = [1; 72];
@@ -425,9 +450,10 @@ fn horizon_worker_approval_recovery() {
     tx.put(table, row, Some(third), &next).unwrap();
     tx.put(table, capacity, None, &occupied).unwrap();
     tx.put(table, receipt, None, &recorded).unwrap();
+    tx.put(table, worker, Some(reported), &live).unwrap();
     let assigned = tx.commit().unwrap();
     let mut tx = open();
-    for (id, values) in [(capacity, occupied), (receipt, recorded)] {
+    for (id, values) in [(capacity, occupied), (receipt, recorded), (worker, live)] {
         let stored = tx.get(table, id).unwrap().unwrap();
         assert_eq!(stored.version, assigned);
         assert_eq!(stored.values, values);
@@ -457,5 +483,25 @@ fn horizon_worker_approval_recovery() {
         assert_eq!(stored.version, freed);
         assert_eq!(stored.values, values);
     }
+    drop(tx);
+    let mut tx = open();
+    let mut retired = live;
+    retired[3] = Value::Boolean(true);
+    tx.put(table, worker, Some(assigned), &retired).unwrap();
+    let retirement = tx.commit().unwrap();
+    let mut stale = open();
+    stale.put(table, capacity, Some(freed), &occupied).unwrap();
+    stale.put(table, extra, None, &other).unwrap();
+    assert!(matches!(
+        stale.put(table, worker, Some(assigned), &live),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale);
+    let tx = open();
+    let current = tx.get(table, worker).unwrap().unwrap();
+    assert_eq!(current.values, retired);
+    assert_eq!(current.version, retirement);
+    assert_eq!(tx.get(table, capacity).unwrap().unwrap().values, empty);
+    assert!(tx.get(table, extra).unwrap().is_none());
     tx.verify_indexes(table).unwrap();
 }

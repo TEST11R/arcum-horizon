@@ -195,8 +195,8 @@ eight-byte Unix expiry. Up to three slots fit in one bytes column.
 expiry, assignment digest and terminal revocation bit. Neither prefix
 can collide with the original approval keys, which start with a tenant.
 
-One sorted native transaction checks the exact approval row version,
-updates or inserts occupancy, and inserts a unique receipt. A separate
+One sorted native transaction checks the exact approval and worker row
+versions, updates or inserts occupancy, and inserts a unique receipt. A separate
 two-row transaction updates occupancy and marks the receipt revoked.
 Both consume fresh request IDs and use exact observed update versions.
 Use one authoritative enrollment and keep raw operator writes private.
@@ -210,3 +210,48 @@ This boundary accounts for capacity. It does not install software, run
 a job, enforce OS quotas, deliver a destination permit or issue a result
 receipt. Live Auth and native client concurrency, process isolation and
 end-to-end recovery remain open.
+
+### Worker enrollment, heartbeat and retirement
+
+Central uses the Mini Horizon `mh-workload::WorkerId` contract at
+`2366bee760597e47dd683b11d387522b5d18d7a5`. The operator resolves
+the current active zone, worker key, Auth principal and approved package
+independently of the report. The HZWRKR01 identity digest includes tenant,
+zone, physical Zero, Mini, worker, principal, type, version, rank, Ed25519
+public key, artifact digest and the ordered declared capabilities and
+workloads. A declaration must fit the catalogue definition. The heartbeat
+key cannot act as the owner key for placement.
+
+The operator inserts a private `|worker|tenant|zone|worker` row in the same
+approval table. Only the worker identity digest is populated at enrollment.
+The integer holds a nonnegative sequence. The 73-byte payload contains
+32 identity bytes, an eight-byte big-endian Unix timestamp, a load byte
+and the 32-byte signed-message digest. The boolean marks terminal retirement.
+An empty sequence cannot establish readiness. Reusing the same identity key
+after retirement is forbidden. No in-place key or package rotation is
+implemented.
+
+The signed input is exactly 57 bytes. HZWHBT01 is followed by the identity
+digest, positive big-endian i64 sequence, big-endian u64 Unix timestamp and
+load from 0 to 100. The sequence starts at one and advances by exactly one
+as the replay nonce. Times must increase. The original v3.7 signed report
+window is 90 seconds. Central also rejects future timestamps. Only the
+enrolled principal can present a report with an exact Arcum Auth
+`mcp.horizon.workforce.heartbeat` grant over the identity digest.
+The worker signature and Auth checks serve different purposes. The reported
+load is self-reported data, never independent Sentinel evidence.
+
+After an uncertain write, inspect the latest row with fresh read IDs.
+Compare the expected sequence, signed timestamp, load and payload digest.
+A missing or later row cannot establish what happened to a prior request.
+Do not resubmit. Raw enrollment, retirement, inspection and update functions
+are for trusted private storage custody only.
+
+A preview needs four fresh request IDs. An accounting attempt reserves
+nine. New assignment checks the exact live worker row in the four-change
+native commit, so a simultaneous heartbeat or retirement invalidates a
+stale attempt. Placement requires a matching timestamp no more than 120
+seconds old. The timestamp is checked with subsecond observation precision.
+Revocation and historical receipt reads remain possible after retirement.
+The caller still supplies trusted current zone data. This is separate
+from proving a live Mini connection or enforcing worker isolation.

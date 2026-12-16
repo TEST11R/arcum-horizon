@@ -28,7 +28,25 @@ fn fixture(check: impl FnOnce(Authority<'_>, Evidence<'_>, Request<'_>)) {
     let release = publisher.sign("v2", artifact).unwrap();
     let owner = Ed25519KeyPair::from_seed_unchecked(&[19; 32]).unwrap();
     let key = owner.public_key().as_ref().try_into().unwrap();
+    let worker_signer = Ed25519KeyPair::from_seed_unchecked(&[41; 32]).unwrap();
+    let worker_key = worker_signer.public_key().as_ref().try_into().unwrap();
+    let zone = horizon_core::catalogue::Zone {
+        key: ZoneKey {
+            tenant: name("a"),
+            zone: name("eu"),
+        },
+        zero_id: name("zero"),
+        mini_id: name("mini"),
+    };
+    let worker_id = mh_workload::WorkerId::parse("w1").unwrap();
+    let principal = name("agent");
     let authority = Authority {
+        enrollment: heartbeat::Enrollment {
+            zone: &zone,
+            worker: &worker_id,
+            principal: &principal,
+            public_key: &worker_key,
+        },
         release_der: &der,
         owner_key: &key,
         current_revision: 3,
@@ -507,5 +525,136 @@ fn receipt_reference_is_stable_and_exact_even_after_revocation() {
             )
             .is_err());
         }
+    });
+}
+
+#[test]
+fn worker_pulse_binds_exact_enrollment_time_sequence_and_load() {
+    use heartbeat::{identity, verify, Pulse};
+    fixture(|authority, _, request| {
+        let worker = request.worker;
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[41; 32]).unwrap();
+        let enrollment = authority.enrollment;
+        let id = identity(&enrollment, worker).unwrap();
+        let pulse = Pulse {
+            sequence: 7,
+            signed_at: 100,
+            load: 75,
+        };
+        let payload = heartbeat::signing_payload(id, pulse).unwrap();
+        let signature = signer.sign(&payload);
+        let check = |e: &heartbeat::Enrollment<'_>, subject: &Name, p: Pulse, now: Duration| {
+            verify(e, worker, subject, p, signature.as_ref(), now)
+        };
+        let cutoff = Duration::from_secs(190);
+        let (observed, report) = check(&enrollment, enrollment.principal, pulse, cutoff).unwrap();
+        assert_eq!(observed, id);
+        assert_eq!(report.sequence, 7);
+        assert_eq!(report.load, 75);
+        assert_eq!(report.signed_at, 100);
+        assert_ne!(report.digest, [0; 32]);
+        for time in [Duration::from_secs(99), cutoff + Duration::from_nanos(1)] {
+            assert_eq!(
+                check(&enrollment, enrollment.principal, pulse, time),
+                Err(Error::WorkerIdentity)
+            );
+        }
+        for bad in [
+            Pulse {
+                sequence: 8,
+                ..pulse
+            },
+            Pulse { load: 74, ..pulse },
+            Pulse {
+                signed_at: 101,
+                ..pulse
+            },
+        ] {
+            assert_eq!(
+                check(&enrollment, enrollment.principal, bad, cutoff),
+                Err(Error::WorkerIdentity)
+            );
+        }
+        for invalid in [
+            Pulse {
+                sequence: 0,
+                ..pulse
+            },
+            Pulse { load: 101, ..pulse },
+            Pulse {
+                signed_at: 0,
+                ..pulse
+            },
+        ] {
+            assert_eq!(
+                heartbeat::signing_payload(id, invalid),
+                Err(Error::InvalidRecord)
+            );
+        }
+        assert!(check(&enrollment, &name("other"), pulse, cutoff).is_err());
+        let mut zone = enrollment.zone.clone();
+        zone.mini_id = name("other-mini");
+        let other_zone = heartbeat::Enrollment {
+            zone: &zone,
+            ..enrollment
+        };
+        assert!(check(&other_zone, enrollment.principal, pulse, cutoff).is_err());
+        let other_worker = mh_workload::WorkerId::parse("other-worker").unwrap();
+        let swapped = heartbeat::Enrollment {
+            worker: &other_worker,
+            ..enrollment
+        };
+        assert!(check(&swapped, enrollment.principal, pulse, cutoff).is_err());
+        let other_key = heartbeat::Enrollment {
+            public_key: authority.owner_key,
+            ..enrollment
+        };
+        assert!(check(&other_key, enrollment.principal, pulse, cutoff).is_err());
+        assert_eq!(
+            heartbeat::expected(
+                &Authority {
+                    enrollment: other_key,
+                    ..authority
+                },
+                worker
+            ),
+            Err(Error::WorkerIdentity)
+        );
+    });
+}
+
+#[test]
+fn worker_identity_is_bound_to_package_and_declared_capabilities() {
+    fixture(|authority, _, request| {
+        let worker = request.worker;
+        let expected = heartbeat::expected(&authority, worker).unwrap();
+        assert_eq!(expected.signed_at, 99);
+        let mut changed = worker.definition.clone();
+        changed.artifact_digest = [1; 32];
+        let rotated = Worker {
+            definition: &changed,
+            ..*worker
+        };
+        assert_ne!(
+            heartbeat::expected(&authority, &rotated).unwrap().identity,
+            expected.identity
+        );
+        let expanded = BTreeSet::from([name("items"), name("other")]);
+        let overclaim = Worker {
+            declared: &expanded,
+            ..*worker
+        };
+        assert_eq!(
+            heartbeat::expected(&authority, &overclaim),
+            Err(Error::WorkerIdentity)
+        );
+        let missing = Worker {
+            heartbeat: None,
+            ..*worker
+        };
+        assert_eq!(
+            heartbeat::expected(&authority, &missing),
+            Err(Error::WorkerIdentity)
+        );
     });
 }

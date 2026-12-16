@@ -6,6 +6,7 @@ use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Ses
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
 pub mod assignment;
+pub mod worker;
 
 pub const TABLE: &str = "horizon-worker-approvals";
 pub const SCHEMA: [&str; 4] = ["!text", "integer", "bytes", "boolean"];

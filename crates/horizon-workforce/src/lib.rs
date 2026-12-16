@@ -2,6 +2,7 @@
 //! Central workforce checks and scoped accounting. No signer, installer,
 //! transport, destination permit or worker execution path is present.
 pub mod accounting;
+pub mod heartbeat;
 use horizon_core::{
     catalogue::{Family, Name, WorkerDefinition},
     workforce::{assess, Approval, Denial, Lease, Observation, Scope, Worker},
@@ -18,6 +19,7 @@ pub enum Error {
     InvalidRecord,
     Package,
     OwnerSignature,
+    WorkerIdentity,
     Storage,
     MutationUnknown,
     Authorization,
@@ -56,6 +58,7 @@ impl Budget {
 /// Independent release and scoped owner pins from trusted configuration.
 /// The revision and revocation state must be current authoritative inputs.
 pub struct Authority<'a> {
+    pub enrollment: heartbeat::Enrollment<'a>,
     pub release_der: &'a [u8],
     pub owner_key: &'a [u8; 32],
     pub current_revision: u64,
@@ -220,15 +223,18 @@ fn wall() -> Result<Duration, Error> {
 /// a read-only observation, never permission to assign or execute.
 pub fn preview_current(
     registry: &horizon_store::worker_approval::Registry,
-    ids: [[u8; 16]; 2],
+    ids: [[u8; 16]; 4],
     authority: &Authority<'_>,
     evidence: &Evidence<'_>,
     request: &Request<'_>,
     credentials: Credentials<'_>,
 ) -> Result<Preview, Error> {
-    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
+    if ids.contains(&[0; 16])
+        || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+    {
         return Err(Error::InvalidRecord);
     }
+    let expected_worker = heartbeat::expected(authority, request.worker)?;
     let mut decision = None;
     let result = checked_read(authority, evidence, request, wall, |digest| {
         let resource = request_digest(digest, credentials.principal, request);
@@ -247,8 +253,20 @@ pub fn preview_current(
                 && wall().is_ok_and(|now| evaluate(now, authority, evidence, request).is_ok())
         };
         let fence = registry
-            .read_while(ids, request.scope, &allowed)
+            .read_while([ids[0], ids[1]], request.scope, &allowed)
             .map_err(|_| Error::Storage)?;
+        let worker = registry
+            .worker_while(
+                [ids[2], ids[3]],
+                request.worker.zone,
+                request.worker.id,
+                &allowed,
+            )
+            .map_err(|_| Error::Storage)?
+            .ok_or(Error::WorkerIdentity)?;
+        if !worker.matches(expected_worker) {
+            return Err(Error::WorkerIdentity);
+        }
         decision = Some(permission);
         Ok(fence.is_some_and(|row| row.matches_active(evidence.owner.revision, &digest)))
     })?;
@@ -336,6 +354,9 @@ fn evaluate(
         || now >= record.expires
     {
         return Err(Error::StaleApproval);
+    }
+    if !horizon_core::workforce::heartbeat_current(observed, request.worker.heartbeat) {
+        return Err(Error::Ineligible(Denial::Heartbeat));
     }
     let mut ceiling = record.limit.intersect(authority.local_limit);
     // One observation covers exactly one prospective or existing lease.

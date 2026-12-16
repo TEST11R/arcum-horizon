@@ -53,6 +53,16 @@ pub struct Lease<'a> {
     pub revoked: bool,
 }
 
+/// Signed time is measured in Unix seconds. Retain subsecond precision
+/// in the observation so the v3.7 heartbeat limit is never rounded up.
+pub fn heartbeat_current(observed: std::time::Duration, heartbeat: Option<u64>) -> bool {
+    use std::time::Duration;
+    heartbeat
+        .filter(|at| *at != 0)
+        .and_then(|at| observed.checked_sub(Duration::from_secs(at)))
+        .is_some_and(|age| age <= Duration::from_secs(120))
+}
+
 pub struct Worker<'a> {
     pub id: &'a Name,
     pub zone: &'a ZoneKey,
@@ -115,10 +125,7 @@ pub fn assess(
     {
         return Err(Denial::Approval);
     }
-    if !worker
-        .heartbeat
-        .is_some_and(|at| at != 0 && at <= now && now - at <= 120)
-    {
+    if !heartbeat_current(std::time::Duration::from_secs(now), worker.heartbeat) {
         return Err(Denial::Heartbeat);
     }
     if !worker.workloads.contains(&requested.workload)
@@ -173,6 +180,20 @@ mod tests {
     use crate::catalogue::WorkerTypeKey;
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
+    }
+
+    #[test]
+    fn heartbeat_has_no_fractional_grace_period() {
+        use std::time::Duration;
+        let boundary = Duration::from_secs(200);
+        assert!(heartbeat_current(boundary, Some(80)));
+        assert!(!heartbeat_current(
+            boundary + Duration::from_nanos(1),
+            Some(80)
+        ));
+        for missing in [Some(0), None, Some(201)] {
+            assert!(!heartbeat_current(boundary, missing));
+        }
     }
 
     #[test]

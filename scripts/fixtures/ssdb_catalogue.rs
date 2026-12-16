@@ -80,7 +80,11 @@ fn run() -> Result<(), Error> {
                 OperationKind::Assign {
                     revision: 1,
                     approval: [1; 32],
-                    limit: 1
+                    limit: 1,
+                    expected_worker: horizon_store::worker_approval::worker::ExpectedWorker {
+                        identity: [5; 32],
+                        signed_at: 99
+                    }
                 },
                 &|| false
             ),
@@ -88,6 +92,22 @@ fn run() -> Result<(), Error> {
         );
         assert_eq!(
             registry.receipt_while([[1; 16], [2; 16]], &item, &|| false),
+            Err(Error::Rejected)
+        );
+        assert!(matches!(
+            registry.worker_while([[1; 16], [2; 16]], &scope.app.zone, &scope.worker, &|| {
+                false
+            }),
+            Err(Error::Rejected)
+        ));
+        assert_eq!(
+            registry.enroll_worker(
+                [0; 16],
+                NonZeroU64::MIN,
+                &scope.app.zone,
+                &scope.worker,
+                [5; 32]
+            ),
             Err(Error::Rejected)
         );
         scope.app.zone.tenant = name("other");

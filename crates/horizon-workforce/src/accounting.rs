@@ -100,6 +100,7 @@ pub fn assign(
     request: &Request<'_>,
 ) -> Result<Receipt, Error> {
     attempt.validate().map_err(|_| Error::InvalidRecord)?;
+    let expected_worker = heartbeat::expected(authority, request.worker)?;
     let expected = self::reference(
         authority,
         evidence,
@@ -134,6 +135,7 @@ pub fn assign(
             && wall().is_ok_and(|current| current >= last.replace(current) && valid_at(current))
     };
     let operation = OperationKind::Assign {
+        expected_worker,
         revision: evidence.owner.revision,
         approval: reference.approval,
         limit: usize::from(

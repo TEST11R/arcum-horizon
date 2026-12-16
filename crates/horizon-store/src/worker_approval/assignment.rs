@@ -20,10 +20,10 @@ pub struct Assignment<'a> {
     pub expires: i64,
 }
 
-/// Separate pairs for approval, receipt and occupancy, then one write ID.
+/// Separate pairs for approval, receipt, occupancy and worker, then one write ID.
 /// Callers must allocate fresh IDs even for operations that stop early.
 pub struct Attempt {
-    pub ids: [[u8; 16]; 7],
+    pub ids: [[u8; 16]; 9],
     pub new_capacity_row: NonZeroU64,
     pub new_receipt_row: NonZeroU64,
 }
@@ -206,11 +206,12 @@ impl Registry {
             .map(|(_, _, v)| receipt(v, item))
             .transpose()?;
         let duplicate = previous_result(matches!(operation, OperationKind::Assign { .. }), prior)?;
-        let (fence, limit) = match operation {
+        let (fence, worker, limit) = match operation {
             OperationKind::Assign {
                 revision,
                 approval,
                 limit,
+                expected_worker,
             } => {
                 let f = self
                     .read_while([ids[0], ids[1]], item.scope, allowed)?
@@ -218,9 +219,20 @@ impl Registry {
                 if !f.matches_active(revision, &approval) {
                     return Err(Error::Rejected);
                 }
-                (Some(f), Some(limit))
+                let enrolled = self
+                    .worker_while(
+                        [ids[6], ids[7]],
+                        &item.scope.app.zone,
+                        &item.scope.worker,
+                        allowed,
+                    )?
+                    .ok_or(Error::Rejected)?;
+                if !enrolled.matches(expected_worker) {
+                    return Err(Error::Rejected);
+                }
+                (Some(f), Some(enrolled), Some(limit))
             }
-            OperationKind::Revoke => (None, None),
+            OperationKind::Revoke => (None, None, None),
         };
         if let Some(result) = duplicate {
             return Ok(result);
@@ -297,6 +309,17 @@ impl Registry {
                 values: &checked,
             });
         }
+        let worker_bytes;
+        let worker_values;
+        if let Some(ref w) = worker {
+            worker_bytes = w.bytes();
+            worker_values = w.unchanged(&worker_bytes);
+            changes.push(Change::Update {
+                row: w.row.get(),
+                version: w.version,
+                values: &worker_values,
+            });
+        }
         let order = |c: &Change<'_>| match c {
             Change::Insert { row, .. }
             | Change::Update { row, .. }
@@ -308,7 +331,7 @@ impl Registry {
         }
         mutation(
             self.session
-                .submit(ids[6], &Operation::Commit { changes: &changes }),
+                .submit(ids[8], &Operation::Commit { changes: &changes }),
         )?;
         Ok(if revoked {
             Receipt::Revoked
@@ -323,6 +346,7 @@ pub enum OperationKind {
         revision: u64,
         approval: [u8; 32],
         limit: usize,
+        expected_worker: worker::ExpectedWorker,
     },
     Revoke,
 }
@@ -426,11 +450,11 @@ mod tests {
             new_receipt_row: NonZeroU64::new(2).unwrap(),
         };
         assert!(attempt.validate().is_ok());
-        attempt.ids[6] = attempt.ids[0];
+        attempt.ids[8] = attempt.ids[0];
         assert!(attempt.validate().is_err());
-        attempt.ids[6] = [0; 16];
+        attempt.ids[8] = [0; 16];
         assert!(attempt.validate().is_err());
-        attempt.ids[6] = [7; 16];
+        attempt.ids[8] = [9; 16];
         attempt.new_receipt_row = attempt.new_capacity_row;
         assert!(attempt.validate().is_err());
     }
