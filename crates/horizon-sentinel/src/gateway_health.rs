@@ -235,6 +235,33 @@ pub fn advise_checked(
     advise(published, target, ingress, evidence, now_ms)
 }
 
+/// An advisory and the accounting slot for its checked route. Dropping it
+/// (including on cancellation) releases the slot, not its rate charge.
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+pub struct BudgetedAdvice {
+    pub advice: GatewayAdvice,
+    _slot: horizon_central::gateway_budget::BudgetSlot,
+}
+
+/// No slot is acquired for an ineligible route. Accounting never turns
+/// advisory output into forwarding or an application authorization.
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+pub fn advise_budgeted(
+    budget: &horizon_central::gateway_budget::GatewayBudget,
+    request: &horizon_central::gateway_ingress::PublishedRequest<'_>,
+    evidence: &[&GatewayHealth<'_>],
+    now_ms: u64,
+) -> Result<BudgetedAdvice, Error> {
+    let advice = advise_checked(request, evidence, now_ms)?;
+    let slot = budget
+        .admit_checked(request, now_ms)
+        .map_err(|_| Error::NotEligible)?;
+    Ok(BudgetedAdvice {
+        advice,
+        _slot: slot,
+    })
+}
+
 #[cfg(all(feature = "managed-collector", target_os = "linux"))]
 #[derive(Debug, Eq, PartialEq)]
 pub struct GatewayAdvice {
