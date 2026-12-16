@@ -1,5 +1,9 @@
 //! Pure public HTTP policy primitives. No listener, DNS, forwarding, or grants.
-use std::net::IpAddr;
+use crate::catalogue::{Name, Protocol, ServiceKey};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputError {
@@ -121,6 +125,142 @@ pub struct RequestKey {
     pub method: PublicMethod,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RouteState {
+    Pending,
+    Published,
+    Revoked,
+}
+
+/// Input to the pure policy evaluator, not proof of domain ownership.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DomainBinding {
+    pub host: PublicHost,
+    pub owner: Name,
+    pub revision: u64,
+    pub verified_until_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RouteSpec {
+    pub request: RequestKey,
+    pub owner: Name,
+    pub revision: u64,
+    pub state: RouteState,
+    pub expires_at_ms: u64,
+    pub ingress: Name,
+    pub protocol: Protocol,
+    pub service_revision: u64,
+    pub primary: ServiceKey,
+    pub read_replicas: Vec<ServiceKey>,
+    pub max_body_bytes: u32,
+}
+
+const MAX_DOMAINS: usize = 256;
+const MAX_ROUTES: usize = 1024;
+const MAX_REPLICAS: usize = 7;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RouteError {
+    InvalidSnapshot,
+    Collision,
+    Scope,
+    NotPublished,
+}
+
+/// Private decision snapshot supplied by future verified registry adapters.
+/// It cannot publish records, verify DNS, or authorize application access.
+pub struct GatewaySnapshot {
+    domains: BTreeMap<PublicHost, DomainBinding>,
+    routes: BTreeMap<RequestKey, RouteSpec>,
+}
+
+impl GatewaySnapshot {
+    pub fn new(domains: &[DomainBinding], routes: &[RouteSpec]) -> Result<Self, RouteError> {
+        if domains.len() > MAX_DOMAINS || routes.len() > MAX_ROUTES {
+            return Err(RouteError::InvalidSnapshot);
+        }
+        let mut result = Self {
+            domains: BTreeMap::new(),
+            routes: BTreeMap::new(),
+        };
+        for domain in domains {
+            if domain.revision == 0 || domain.verified_until_ms == 0 {
+                return Err(RouteError::InvalidSnapshot);
+            }
+            if result
+                .domains
+                .insert(domain.host.clone(), domain.clone())
+                .is_some()
+            {
+                return Err(RouteError::Collision);
+            }
+        }
+        for route in routes {
+            let domain = result
+                .domains
+                .get(&route.request.host)
+                .ok_or(RouteError::Scope)?;
+            validate_route(domain, route)?;
+            if result
+                .routes
+                .insert(route.request.clone(), route.clone())
+                .is_some()
+            {
+                return Err(RouteError::Collision);
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn inspect_exact(
+        &self,
+        request: &RequestKey,
+        now_ms: u64,
+    ) -> Result<&RouteSpec, RouteError> {
+        let domain = self
+            .domains
+            .get(&request.host)
+            .ok_or(RouteError::NotPublished)?;
+        let route = self.routes.get(request).ok_or(RouteError::NotPublished)?;
+        if route.state != RouteState::Published
+            || now_ms >= domain.verified_until_ms
+            || now_ms >= route.expires_at_ms
+        {
+            return Err(RouteError::NotPublished);
+        }
+        Ok(route)
+    }
+}
+
+fn validate_route(domain: &DomainBinding, route: &RouteSpec) -> Result<(), RouteError> {
+    if route.owner != domain.owner || route.primary.app.zone.tenant != route.owner {
+        return Err(RouteError::Scope);
+    }
+    if route.protocol != Protocol::Http
+        || route.revision == 0
+        || route.expires_at_ms == 0
+        || route.service_revision == 0
+        || route.max_body_bytes > 65_536
+        || route.read_replicas.len() > MAX_REPLICAS
+    {
+        return Err(RouteError::InvalidSnapshot);
+    }
+    let mut keys = BTreeSet::from([&route.primary]);
+    for replica in &route.read_replicas {
+        if replica.app.zone.tenant != route.owner
+            || replica.app.app != route.primary.app.app
+            || replica.service != route.primary.service
+        {
+            return Err(RouteError::Scope);
+        }
+        if !keys.insert(replica) {
+            return Err(RouteError::Collision);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +333,99 @@ mod tests {
         assert_eq!(PublicMethod::parse("CONNECT"), Err(InputError::Method));
         assert_eq!(PublicMethod::parse("get"), Err(InputError::Method));
         assert!(!PublicMethod::Put.read_candidate_only());
+    }
+
+    fn n(value: &str) -> Name {
+        Name::parse(value).unwrap()
+    }
+
+    fn site() -> (DomainBinding, RouteSpec) {
+        use crate::catalogue::{AppKey, ZoneKey};
+        let owner = n("a");
+        let host = PublicHost::parse("app.example.test").unwrap();
+        let domain = DomainBinding {
+            host: host.clone(),
+            owner: owner.clone(),
+            revision: 1,
+            verified_until_ms: 100,
+        };
+        let route = RouteSpec {
+            request: RequestKey {
+                host,
+                path: PublicPath::parse("/v1/items").unwrap(),
+                method: PublicMethod::Get,
+            },
+            owner: owner.clone(),
+            revision: 2,
+            state: RouteState::Published,
+            expires_at_ms: 90,
+            ingress: n("edge"),
+            protocol: Protocol::Http,
+            service_revision: 5,
+            primary: ServiceKey {
+                app: AppKey {
+                    zone: ZoneKey {
+                        tenant: owner,
+                        zone: n("eu"),
+                    },
+                    app: n("shop"),
+                    deployment: n("main"),
+                },
+                service: n("items"),
+            },
+            read_replicas: vec![],
+            max_body_bytes: 128,
+        };
+        (domain, route)
+    }
+
+    #[test]
+    fn exact_route_requires_own_domain_and_never_inherits_a_method_or_prefix() {
+        let (domain, route) = site();
+        let snapshot =
+            GatewaySnapshot::new(std::slice::from_ref(&domain), std::slice::from_ref(&route))
+                .unwrap();
+        assert_eq!(snapshot.inspect_exact(&route.request, 89), Ok(&route));
+        for request in [
+            RequestKey {
+                method: PublicMethod::Head,
+                ..route.request.clone()
+            },
+            RequestKey {
+                path: PublicPath::parse("/v1/items/extra").unwrap(),
+                ..route.request.clone()
+            },
+            RequestKey {
+                host: PublicHost::parse("other.example.test").unwrap(),
+                ..route.request.clone()
+            },
+        ] {
+            assert_eq!(
+                snapshot.inspect_exact(&request, 89),
+                Err(RouteError::NotPublished)
+            );
+        }
+        assert_eq!(
+            snapshot.inspect_exact(&route.request, 90),
+            Err(RouteError::NotPublished)
+        );
+        let mut foreign = route.clone();
+        foreign.primary.app.zone.tenant = n("another");
+        assert_eq!(
+            GatewaySnapshot::new(std::slice::from_ref(&domain), &[foreign]).err(),
+            Some(RouteError::Scope)
+        );
+        assert_eq!(
+            GatewaySnapshot::new(
+                std::slice::from_ref(&domain),
+                &[route.clone(), route.clone()]
+            )
+            .err(),
+            Some(RouteError::Collision)
+        );
+        assert_eq!(
+            GatewaySnapshot::new(&[domain.clone(), domain], &[route]).err(),
+            Some(RouteError::Collision)
+        );
     }
 }
