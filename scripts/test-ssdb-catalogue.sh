@@ -2,7 +2,7 @@
 # Disposable native SSDB proof only. Never use a production connection or data directory.
 set -eu
 mode=${1:-full}
-case "$mode" in full|--compile-only|--schema-only) ;; *) echo "usage: $0 [--compile-only|--schema-only]" >&2; exit 2;; esac
+case "$mode" in full|--compile-only|--schema-only|--nonce-ids-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--nonce-ids-only]" >&2; exit 2;; esac
 [ "$#" -le 1 ] || exit 2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
@@ -10,6 +10,9 @@ case "$SSDB_SOURCE$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 
 if [ "$mode" != --compile-only ]; then
     SSDB_BIN=$(realpath "${SSDB_BIN:?set SSDB_BIN to a separately built canonical engine}")
     test -x "$SSDB_BIN"
+fi
+if [ "$mode" = --nonce-ids-only ]; then
+    test "$(sha256sum < "$SSDB_BIN" | cut -d ' ' -f1)" = "${SSDB_PACKAGE_SHA256:?supply the verified SSDB CLI digest}"
 fi
 # Verify the actual client inputs; do not silently substitute an installed client.
 check_client() {
@@ -73,6 +76,20 @@ if [ "$mode" = --compile-only ]; then
 fi
 probe="$target/debug/hz-catalogue-proof"
 "$SSDB_BIN" init "$db"
+if [ "$mode" = --nonce-ids-only ]; then
+    nonce_owner=$("$SSDB_BIN" enroll "$db" noncea private)
+    preflight=$("$SSDB_BIN" enroll "$db" preflight private)
+    "$SSDB_BIN" table "$db" noncea create horizon-nonces "!text" bytes
+    "$SSDB_BIN" table "$db" preflight create horizon-preflight "!text" integer bytes boolean bytes
+    test ! -e "$db/apps/noncea/nsoe.sock" && test ! -L "$db/apps/noncea/nsoe.sock" || exit 1
+    test ! -e "$db/apps/preflight/nsoe.sock" && test ! -L "$db/apps/preflight/nsoe.sock" || exit 1
+    "$probe" nonce-id-boundary "$nonce_owner"
+    "$probe" preflight-id-boundary "$preflight"
+    test ! -e "$db/apps/noncea/nsoe.sock" && test ! -L "$db/apps/noncea/nsoe.sock" || exit 1
+    test ! -e "$db/apps/preflight/nsoe.sock" && test ! -L "$db/apps/preflight/nsoe.sock" || exit 1
+    echo "HZ-NATIVE-NONCE-ID-PASS (native enrollment descriptors; no engine or data operation)"
+    exit 0
+fi
 owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)
 publisher=$("$SSDB_BIN" enroll "$db" publisher private wake_maximum=40)
 fenced=$("$SSDB_BIN" enroll "$db" fenced private wake_maximum=40)

@@ -1107,6 +1107,16 @@ fn nonce_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), Er
     let row = NonZeroU64::new(87).unwrap();
     match action {
         "nonce-enrollment" => println!("nonce-native-private-table-shape"),
+        "nonce-id-boundary" => {
+            assert_eq!(journal.insert([0; 16], row, &receipt), Err(Error::Rejected));
+            for (locate, read) in [([0; 16], [1; 16]), ([1; 16], [0; 16]), ([2; 16], [2; 16])] {
+                assert_eq!(
+                    journal.inspect(locate, read, &receipt),
+                    Err(Error::Rejected)
+                );
+            }
+            println!("nonce-invalid-native-ids-denied-before-io");
+        }
         "nonce-insert" => {
             journal.insert([31; 16], row, &receipt)?;
             receipt.decision = RecordedDecision::WorkerNotReady;
@@ -1443,6 +1453,25 @@ fn preflight_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<()
     }
     match action {
         "preflight-enrollment" => println!("preflight-native-private-table-shape"),
+        "preflight-id-boundary" => {
+            use horizon_store::nonce::fenced::PolicyStamp;
+            let stamp = PolicyStamp {
+                revision: NonZeroU64::MIN,
+                fingerprint: [10; 32],
+            };
+            assert_eq!(
+                store.provision([0; 16], root, &destination),
+                Err(Error::Rejected)
+            );
+            for (locate, read) in [([0; 16], [3; 16]), ([3; 16], [0; 16]), ([3; 16], [3; 16])] {
+                assert_eq!(store.load(locate, read, &destination), Err(Error::Rejected));
+                assert_eq!(
+                    store.inspect(locate, read, stamp, &receipt(&binding)),
+                    Err(Error::Rejected)
+                );
+            }
+            println!("preflight-invalid-native-ids-denied-before-io");
+        }
         "preflight-record" => {
             store.provision([124; 16], root, &destination)?;
             let blocked = store
