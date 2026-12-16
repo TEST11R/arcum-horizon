@@ -18,6 +18,8 @@ pub mod deployment;
 #[cfg(target_os = "linux")]
 mod deployment_scope;
 #[cfg(target_os = "linux")]
+pub mod domain_control;
+#[cfg(target_os = "linux")]
 pub mod migration_checkpoint;
 #[cfg(target_os = "linux")]
 pub mod release;
