@@ -35,6 +35,7 @@ pub struct Supervisor {
     managed: Managed,
     slots: [Slot; 4],
     last_exit: [Option<(Instance, ExitStatus)>; 4],
+    shutting_down: bool,
 }
 
 impl Supervisor {
@@ -45,6 +46,19 @@ impl Supervisor {
             managed,
             slots: std::array::from_fn(|_| Slot::Stopped),
             last_exit: [None; 4],
+            shutting_down: false,
+        }
+    }
+
+    /// Permanently inhibit launches and new readiness evidence on this
+    /// supervisor. This is idempotent and does not send any stop request.
+    /// Only a newly verified empty deployment may get a new supervisor.
+    pub fn begin_shutdown(&mut self) {
+        self.shutting_down = true;
+        for slot in &mut self.slots {
+            if let Slot::Owned(owned) = slot {
+                owned.probe = None;
+            }
         }
     }
 
@@ -56,6 +70,9 @@ impl Supervisor {
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
         let found = self.observe_at(now_ms);
+        if self.shutting_down && goal == Goal::Run {
+            return Vec::new();
+        }
         let mut actions = self.managed.plan(goal, &found, now_ms);
         actions.retain(|action| match *action {
             Action::Stop(component, _) => {
@@ -115,6 +132,9 @@ impl Supervisor {
         component: Component,
         instance: Instance,
     ) -> Result<(), Error> {
+        if self.shutting_down {
+            return Err(Error::NotAllowed);
+        }
         let found = self.observe();
         if found[component as usize].process != Process::Owned(instance) {
             return Err(Error::StaleInstance);
@@ -133,6 +153,9 @@ impl Supervisor {
     /// Install evidence only for the current invocation. The readiness policy
     /// separately checks its type, age and dependency state at disclosure.
     pub fn record_probe(&mut self, component: Component, probe: Probe) -> Result<(), Error> {
+        if self.shutting_down {
+            return Err(Error::NotAllowed);
+        }
         let mut found = self.observe();
         if found[component as usize].process != Process::Owned(probe.instance) {
             return Err(Error::StaleInstance);
