@@ -238,3 +238,22 @@ local budget slot, and returns only local advice. It does not mint a
 downstream credential or send a packet. Real application authorization,
 network transport, failure recovery and end-to-end qualification still
 require independent verification.
+
+### Authorized native route readback (HZ-056)
+
+The local coordinator can resolve one exact approved route with a separate
+`mcp.horizon.gateway.route.read` grant over the method/path resource. A
+domain read or publication grant is not interchangeable with route read.
+It checks the configured approval key, exact scope and the current
+native stored pointer, then validates the signed manifest before exposing
+a checked publication. Only the independently authenticated operator-bound
+caller supplies this management credential. Application access remains
+separate.
+
+The observation starts immediately before the native lookup/read; elapsed
+or wall-clock time over 500 ms, clock rewind, expiry, revoked state or a
+changed digest/revision denies the result. The native observation keeps its
+start timestamp; a delayed reply cannot extend it. The checked request
+retains the exact publication by value and is validated again before local
+advice. No body is sent, and no global revocation, transport or live latency
+qualification is claimed by this rule.

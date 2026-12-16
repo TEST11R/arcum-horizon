@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-055
+# Current checkpoint: HZ-056
 
-See [HZ-055](HZ-055.md) and [test evidence](evidence/HZ-055/results.tsv).
-Exact checked requests now require the applicable anonymous, app-session,
-or owner access decision before local gateway advice. There is no live
-serving; formal acceptance remains 0/11.
+See [HZ-056](HZ-056.md) and [test evidence](evidence/HZ-056/results.tsv).
+Exact authorized route readback is connected to checked request binding;
+delayed observations cannot become fresh. Public forwarding and formal
+runtime acceptance remain open (0/11).

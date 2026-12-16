@@ -24,6 +24,7 @@ fn main() {
             "--gateway-publish" => GatewayAction::PublishRoute,
             "--gateway-withdraw" => GatewayAction::WithdrawRoute,
             "--gateway-read" => GatewayAction::ReadDomain,
+            "--gateway-inspect" => GatewayAction::ReadRoute,
             "--gateway-app" => GatewayAction::AppAccess,
             "--gateway-owner" => GatewayAction::OwnerAccess,
             _ => return None,

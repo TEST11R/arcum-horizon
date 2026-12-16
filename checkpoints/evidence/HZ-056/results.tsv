@@ -1,0 +1,12 @@
+stage	command	exit	result
+sync	authenticated GitHub parent and exact local object tree	0	parent 449d9434a36ed270aca9be2e0dfa5299f961d380; tree c63eb1c3b853cb98de991cb3473093ed9152af48
+policy contract	reuse signed route commitment and native exact registry row read	0	read grant and app access distinct; observation anchored before native read, no automatic retry
+intermediate-1	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 38f036114a69e38e5aec15c6f99e122f024b3bb6b6d64667dc5e6b6583fac225
+intermediate-2	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 23113566b954f32cd0f0e535d98b3599db12a386668dbd1e9339adf2ea7964b9
+intermediate-3	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 ccd227ab543eeac66100dab353f7fb3265dd341ad213d7bd3ee742d46f7adaf0
+intermediate-4	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 1eb69d86b548563521518dac3487c4cb58359d832a80cac20fabd3b1de51a646
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	63 Rust tests, 1 descriptor ignored, strict Clippy, 42 synthetic TLS Auth cases; SHA256 1de7c7cfb075ce614dd8b6e4512e907595aa123cccb51c1bfec6f347dcad472d
+core	sh scripts/build-local.sh	0	33 Rust tests and offline build; SHA256 402658b4c948f3fc131e443654f3cb72144114c4c5e46ae6447c8e87545941ae
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	24 Rust tests, strict Clippy and local signed collector-pipe proof; SHA256 f8922644f8edd50cdeb47118b5ecd86921d5337f31fa2ebf65c85aac778a985b
+syntax	rustfmt --check; python3 -m py_compile; git diff --check	0	formatting, fixture syntax and patches checked
+live	not run	n/a	sandbox only; no actual native registry, public proxy, provider change, or deployment; 0/11

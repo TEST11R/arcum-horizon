@@ -447,6 +447,26 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn readback_never_looks_fresh_after_clock_rewind_or_native_delay() {
+        assert_eq!(check_read_window(900, 900, Duration::ZERO), Ok(()));
+        assert_eq!(
+            check_read_window(900, 1_400, Duration::from_millis(500)),
+            Ok(())
+        );
+        for (start, end, elapsed) in [
+            (0, 1, 1),
+            (900, 899, 1),
+            (900, 1_401, 100),
+            (900, 1_200, 501),
+        ] {
+            assert_eq!(
+                check_read_window(start, end, Duration::from_millis(elapsed)),
+                Err(Error::Unavailable)
+            );
+        }
+    }
+
+    #[test]
     fn expired_management_read_does_not_release_a_row_or_absence() {
         assert_eq!(
             disclose_if::<()>(|| false, || panic!("must not read")),
