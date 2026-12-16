@@ -1,7 +1,7 @@
 //! Same-table policy-stamp fence and regional nonce receipt.
 //! Storage primitive only: a trusted policy producer must own all writes.
 //! Do not use receipts to disclose a preflight result or enable execution.
-use super::{material, PreparedAdvisory, Receipt, ReceiptState};
+use super::{material, PreparedAdvisory, Receipt, ReceiptState, RecordedDecision};
 use crate::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
@@ -73,6 +73,35 @@ fn submit_while(
         return Err(Error::MutationUnknown);
     }
     Ok(result)
+}
+
+/// Original request identity retained independently of the disposition.
+pub struct AdviceLookup<'a> {
+    pub intent: &'a horizon_core::advisory::IntentBinding,
+    pub nonce: [u8; 16],
+    pub application_key: [u8; 32],
+    pub region_key: [u8; 32],
+    pub admitted_at_seconds: u64,
+}
+
+impl AdviceLookup<'_> {
+    fn receipt(&self, decision: RecordedDecision) -> Receipt<'_> {
+        Receipt {
+            intent: self.intent,
+            admission_nonce: self.nonce,
+            application_key: self.application_key,
+            region_key: self.region_key,
+            admitted_at_seconds: self.admitted_at_seconds,
+            decision,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdviceEvidence {
+    NotObserved,
+    Recorded(RecordedDecision),
+    Conflicting,
 }
 
 /// Trusted time and independent Auth/placement checks for one submission.
@@ -277,6 +306,29 @@ impl Fence {
         compare_receipt(&key, stamp_used, &evidence, &row.fields)
     }
 
+    /// With a fresh independent read grant, match either admissible historical
+    /// disposition from one row read. This does not reevaluate policy, confirm
+    /// absence of an in-flight write, or reissue an advisory.
+    pub fn inspect_advisory_while(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        original_stamp: PolicyStamp,
+        original: &AdviceLookup<'_>,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<AdviceEvidence, Error> {
+        let result_for = |decision| wrapped_material(&self.tenant, &original.receipt(decision));
+        let (key, eligible) = result_for(RecordedDecision::PolicyEligibleAdvisory)?;
+        let (_, not_ready) = result_for(RecordedDecision::WorkerNotReady)?;
+        let _ = receipt_fields(&key, &original_stamp, &eligible)?;
+        let Some(row) = self.read_row(locate_id, read_id, &key, allowed)? else {
+            return Ok(AdviceEvidence::NotObserved);
+        };
+        let result = classify_advisory(&key, original_stamp, &eligible, &not_ready, &row.fields)?;
+        authorized(allowed)?;
+        Ok(result)
+    }
+
     fn read_row(
         &self,
         locate_id: [u8; 16],
@@ -441,6 +493,24 @@ fn compare_receipt(
     }
 }
 
+fn classify_advisory(
+    key: &str,
+    stamp: PolicyStamp,
+    eligible: &[u8],
+    not_ready: &[u8],
+    fields: &[Scalar],
+) -> Result<AdviceEvidence, Error> {
+    for (evidence, decision) in [
+        (eligible, RecordedDecision::PolicyEligibleAdvisory),
+        (not_ready, RecordedDecision::WorkerNotReady),
+    ] {
+        if compare_receipt(key, stamp, evidence, fields)? == ReceiptState::Exact {
+            return Ok(AdviceEvidence::Recorded(decision));
+        }
+    }
+    Ok(AdviceEvidence::Conflicting)
+}
+
 fn pair<'a>(
     current: &Snapshot,
     receipt_row: NonZeroU64,
@@ -466,6 +536,54 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_disposition_recovery_requires_the_exact_stamp_and_evidence() {
+        let stamp = PolicyStamp {
+            revision: NonZeroU64::MIN,
+            fingerprint: [7; 32],
+        };
+        let key = "r|tenant|zone|nonce";
+        let eligible = b"HZNR\x01exact-eligible";
+        let not_ready = b"HZNR\x01exact-not-ready";
+        let values = |body: &[u8]| {
+            [
+                Scalar::Text(key.into()),
+                Scalar::Integer(1),
+                Scalar::Bytes(vec![7; 32]),
+                Scalar::Boolean(true),
+                Scalar::Bytes(body.to_vec()),
+            ]
+        };
+        let read = |body: &[u8], observed| {
+            classify_advisory(key, observed, eligible, not_ready, &values(body))
+        };
+        assert_eq!(
+            read(eligible, stamp),
+            Ok(AdviceEvidence::Recorded(
+                RecordedDecision::PolicyEligibleAdvisory
+            ))
+        );
+        assert_eq!(
+            read(not_ready, stamp),
+            Ok(AdviceEvidence::Recorded(RecordedDecision::WorkerNotReady))
+        );
+        assert_eq!(
+            read(
+                not_ready,
+                PolicyStamp {
+                    fingerprint: [8; 32],
+                    ..stamp
+                }
+            ),
+            Ok(AdviceEvidence::Conflicting)
+        );
+        assert_eq!(
+            read(b"HZNR\x01another-attempt", stamp),
+            Ok(AdviceEvidence::Conflicting)
+        );
+        assert_eq!(read(b"not-a-receipt", stamp), Err(Error::Schema));
+    }
 
     #[test]
     fn prepared_attempt_cannot_outlive_its_original_deadline_or_revive() {
