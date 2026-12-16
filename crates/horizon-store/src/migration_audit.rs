@@ -208,12 +208,8 @@ impl BackfillBatch<'_> {
             request_id,
             &self.exclusive_snapshot.source_audit_ids,
             &self.audit_ids,
-        ) || self
-            .exclusive_snapshot
-            .candidate_audit_ids
-            .borrow()
-            .contains(&request_id)
-        {
+            &self.exclusive_snapshot.candidate_audit_ids.borrow(),
+        ) {
             return Err(Error::Rejected);
         }
         let fields = self
@@ -249,10 +245,12 @@ fn fresh_commit_id(
     request_id: [u8; 16],
     source_ids: &[[u8; 16]; AUDIT_REQUESTS],
     candidate_ids: &[[u8; 16]; AUDIT_REQUESTS],
+    previous_candidate_ids: &BTreeSet<[u8; 16]>,
 ) -> bool {
     request_id != [0; 16]
         && !source_ids.contains(&request_id)
         && !candidate_ids.contains(&request_id)
+        && !previous_candidate_ids.contains(&request_id)
 }
 
 fn first_chunk(
@@ -1068,10 +1066,16 @@ mod tests {
             baseline.preview_backfill("/dev/null/never-open", &reused),
             Err(Error::Rejected)
         );
-        for id in [[0; 16], source_ids[0], candidate_ids[0]] {
-            assert!(!fresh_commit_id(id, &source_ids, &candidate_ids));
+        let previous = BTreeSet::from([[0xfe; 16]]);
+        for id in [[0; 16], source_ids[0], candidate_ids[0], [0xfe; 16]] {
+            assert!(!fresh_commit_id(id, &source_ids, &candidate_ids, &previous));
         }
-        assert!(fresh_commit_id([0xff; 16], &source_ids, &candidate_ids));
+        assert!(fresh_commit_id(
+            [0xff; 16],
+            &source_ids,
+            &candidate_ids,
+            &previous
+        ));
     }
 
     #[test]
