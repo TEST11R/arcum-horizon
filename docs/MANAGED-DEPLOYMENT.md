@@ -368,3 +368,9 @@ Central signing key or either base binary digest as a Sentinel input.
 It does not sign, run the candidate, or establish that it implements
 the collector protocol. Keep the independent Sentinel custody and
 existing companion verification step.
+
+The local Rust `collector_package::check_staged_bundle` validates both
+detached signatures and all three private staged binaries together,
+including the companion's binding to the exact base manifest. It
+reports digests only. A correctly signed test ELF does not establish
+that a companion implements the collector protocol.

@@ -50,6 +50,45 @@ pub fn staged_companion_payload(
     Ok(payload)
 }
 
+/// Digest-only report of two detached signatures and three private ELF
+/// files. Cannot be used as an installed or executable receipt.
+#[derive(Debug, Eq, PartialEq)]
+pub struct StagedBundleDigest {
+    pub base_manifest: [u8; 32],
+    pub companion_elf: [u8; 32],
+}
+
+#[derive(Debug)]
+pub enum StagedBundleError {
+    Base(crate::deployment::OpenError),
+    Companion(Error),
+}
+
+pub fn check_staged_bundle(
+    base: crate::deployment::ReleasePaths<'_>,
+    base_key: &[u8; 32],
+    sequence: u64,
+    companion: CollectorPaths<'_>,
+    companion_key: &[u8; 32],
+) -> Result<StagedBundleDigest, StagedBundleError> {
+    let base = base
+        .verify_private_staging(base_key, sequence)
+        .map_err(StagedBundleError::Base)?;
+    let checked = (|| -> Result<_, Error> {
+        use crate::components::open_operator_staging;
+        let bytes = record::<COLLECTOR_MANIFEST_LEN>(open_operator_staging(companion.manifest)?)?;
+        let signature = record::<64>(open_operator_staging(companion.signature)?)?;
+        let proof = VerifiedCollectorRelease::verify(&base, &bytes, &signature, companion_key)
+            .map_err(Error::Release)?;
+        VerifiedElf::check_staged(companion.binary, proof.digest())?;
+        Ok(StagedBundleDigest {
+            base_manifest: base.manifest_digest(),
+            companion_elf: proof.digest(),
+        })
+    })();
+    checked.map_err(StagedBundleError::Companion)
+}
+
 pub struct CollectorPackage {
     executable: VerifiedElf,
     exchange: Exchange,

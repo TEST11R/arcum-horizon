@@ -81,6 +81,16 @@ impl ReleasePaths<'_> {
         release_key: &[u8; 32],
         sequence: u64,
     ) -> Result<[u8; 32], OpenError> {
+        Ok(self
+            .verify_private_staging(release_key, sequence)?
+            .manifest_digest())
+    }
+
+    pub(crate) fn verify_private_staging(
+        self,
+        release_key: &[u8; 32],
+        sequence: u64,
+    ) -> Result<VerifiedRelease, OpenError> {
         use crate::components::open_operator_staging;
         let release = read_release(
             open_operator_staging(self.manifest)?,
@@ -90,7 +100,7 @@ impl ReleasePaths<'_> {
         )?;
         VerifiedElf::check_staged(self.ssdb_binary, release.digest(PackageRole::Ssdb))?;
         VerifiedElf::check_staged(self.auth_binary, release.digest(PackageRole::Auth))?;
-        Ok(release.manifest_digest())
+        Ok(release)
     }
 
     fn check(self, release_key: &[u8; 32], sequence: u64) -> Result<CheckedPackages, OpenError> {

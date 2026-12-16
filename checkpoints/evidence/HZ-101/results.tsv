@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	81 Rust library, 1 CLI, 3 pinned/offline fixtures including the complete signed staging check; strict Clippy; 42 isolated TLS cases

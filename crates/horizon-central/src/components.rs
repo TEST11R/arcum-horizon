@@ -1091,6 +1091,34 @@ mod tests {
         );
         assert!(paths().check_staging(&key, 42).is_err());
         assert!(paths().preflight(&key, 41).is_err());
+        use crate::collector_package::{check_staged_bundle, CollectorPaths, StagedBundleError};
+        use crate::collector_release::unsigned_companion;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        use std::os::unix::fs::PermissionsExt;
+        let (fixture_elf, fixture_digest) = system_fixture();
+        let collector_elf = state.join("collector-test-elf");
+        fs::copy(fixture_elf, &collector_elf).unwrap();
+        fs::set_permissions(&collector_elf, fs::Permissions::from_mode(0o700)).unwrap();
+        let independent = Ed25519KeyPair::from_seed_unchecked(&[27; 32]).unwrap();
+        let collector_key = independent.public_key().as_ref().try_into().unwrap();
+        let payload = unsigned_companion(&release, &collector_key, fixture_digest).unwrap();
+        let collector_manifest = state.join("collector.manifest");
+        let collector_signature = state.join("collector.signature");
+        fs::write(&collector_manifest, payload).unwrap();
+        fs::write(&collector_signature, independent.sign(&payload).as_ref()).unwrap();
+        let collector = || CollectorPaths {
+            manifest: &collector_manifest,
+            signature: &collector_signature,
+            binary: &collector_elf,
+        };
+        let report = check_staged_bundle(paths(), &key, 41, collector(), &collector_key).unwrap();
+        assert_eq!(report.base_manifest, release.manifest_digest());
+        assert_eq!(report.companion_elf, fixture_digest);
+        assert!(matches!(
+            check_staged_bundle(paths(), &key, 41, collector(), &key),
+            Err(StagedBundleError::Companion(_))
+        ));
+
         let key_hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         let cli = std::env::var_os("HZ_STAGING_CHECK_BIN").unwrap();
         let run = |sequence: &str| {
