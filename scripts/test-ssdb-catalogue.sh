@@ -134,8 +134,21 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
 if [ "$mode" = --schema-only ]; then
     source_shape=$("$probe" schema-legacy-shape "$backfill_catalogue")
+    source_descriptor=$(sha256sum < "$backfill_catalogue")
+    untouched_shape=$("$probe" schema-legacy-shape "$audit_catalogue")
+    if "$SSDB_BIN" migrate "$db" backfillcatalogue horizon-services text >"$dir/nonnullable.log" 2>&1; then
+        echo "non-nullable migration unexpectedly accepted" >&2
+        exit 1
+    fi
+    grep -Fq 'can add only nullable columns' "$dir/nonnullable.log"
+    test "$(sha256sum < "$backfill_catalogue")" = "$source_descriptor"
+    test "$("$probe" schema-legacy-shape "$backfill_catalogue")" = "$source_shape"
     "$SSDB_BIN" migrate "$db" backfillcatalogue horizon-services "?text"
     migrated_shape=$("$probe" schema-migrated-shape "$backfill_catalogue")
+    # The CLI republishes all descriptors. Compare the unrelated table's
+    # identity and schema facts instead of volatile descriptor bytes.
+    test "$("$probe" schema-legacy-shape "$audit_catalogue")" = "$untouched_shape"
+    echo "catalogue-offline-non-nullable-denial-and-unrelated-schema-unchanged"
     # The native CLI republished the same table identity with a newer schema.
     # Nothing here reads a catalogue row or activates the migrated layout.
     printf '%s\n%s\n' "$source_shape" "$migrated_shape" | awk '
