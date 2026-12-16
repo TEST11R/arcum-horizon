@@ -404,7 +404,9 @@ mod tests {
 
     #[test]
     fn installed_slots_switch_reopen_and_rollback_without_launching() {
-        use crate::release_transition::{BasePin, RollbackPin, SandboxSelector, SelectorError};
+        use crate::release_transition::{
+            compare, BasePin, RollbackPin, SandboxSelector, SelectionObservation, SelectorError,
+        };
         let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
         let root = std::env::temp_dir().join(format!("hz-install-{id:032x}"));
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
@@ -461,10 +463,18 @@ mod tests {
             }),
             Err(SelectorError::Installed(_))
         ));
+        let previous = selector.initialize_installed(first).unwrap();
+        let installed_source =
+            verify_sandbox_slot(&root, signer, first.sequence, first.manifest).unwrap();
+        let installed_next =
+            verify_sandbox_slot(&root, signer, next.sequence, next.manifest).unwrap();
+        let transition =
+            compare(installed_source.release(), installed_next.release(), None).unwrap();
         assert_eq!(
-            selector.initialize_installed(first).unwrap().generation(),
-            1
+            selector.observe_transition(previous, &transition).unwrap(),
+            SelectionObservation::PreviousVisible
         );
+        assert_eq!(selector.inspect().unwrap(), previous);
         assert_eq!(
             selector
                 .select_installed(1, next, None)
@@ -476,6 +486,17 @@ mod tests {
         let mut selector = SandboxSelector::open(&root).unwrap();
         let selected = selector.observe_selected_base().unwrap();
         assert_eq!(selected.release().manifest_digest(), next.manifest);
+        assert_eq!(
+            selector.observe_transition(previous, &transition).unwrap(),
+            SelectionObservation::ExpectedVisible
+        );
+        let suspect = selected.directory().join("auth.elf");
+        fs::set_permissions(&suspect, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            selector.observe_transition(previous, &transition).unwrap(),
+            SelectionObservation::Indeterminate
+        );
+        fs::set_permissions(&suspect, fs::Permissions::from_mode(0o500)).unwrap();
         let rollback = RollbackPin {
             current_manifest: next.manifest,
             target_manifest: first.manifest,
@@ -496,6 +517,11 @@ mod tests {
                 .manifest_digest(),
             first.manifest
         );
+        assert_eq!(
+            selector.observe_transition(previous, &transition).unwrap(),
+            SelectionObservation::Indeterminate
+        );
+        assert_eq!(selector.inspect().unwrap().generation(), 3);
         assert!(!root.join("current").exists());
         drop(selector);
         fs::remove_dir_all(root).unwrap();

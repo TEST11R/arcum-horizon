@@ -237,6 +237,15 @@ pub enum SelectorError {
     ObservationUnknown,
 }
 
+/// What a read-only observation can establish after an uncertain write.
+/// These are observations under the sandbox lock, not durability receipts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionObservation {
+    PreviousVisible,
+    ExpectedVisible,
+    Indeterminate,
+}
+
 const SELECTOR_NAME: &str = "sandbox-selection.record";
 
 impl SandboxSelector {
@@ -304,6 +313,12 @@ impl SandboxSelector {
     pub fn observe_selected_base(
         &self,
     ) -> Result<crate::release_staging::SandboxInstalledBase, SelectorError> {
+        self.observe_record_and_base().map(|(_, base)| base)
+    }
+
+    fn observe_record_and_base(
+        &self,
+    ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
         self.require_original_directory()?;
         let selection = self.inspect()?;
         let base = crate::release_staging::verify_sandbox_slot(
@@ -314,7 +329,29 @@ impl SandboxSelector {
         )
         .map_err(SelectorError::Installed)?;
         self.require_original_directory()?;
-        Ok(base)
+        if self.inspect()? != selection {
+            return Err(SelectorError::Policy(SelectionError::Stale));
+        }
+        Ok((selection, base))
+    }
+
+    /// Reconcile only the exact previously observed record and the exact
+    /// successor derived using the original independently validated transition.
+    /// A missing, replaced, damaged, or later state is indeterminate. No
+    /// write or service operation is performed.
+    pub fn observe_transition(
+        &self,
+        previous: Selection,
+        transition: &Transition,
+    ) -> Result<SelectionObservation, SelectorError> {
+        let expected = previous
+            .advance(previous.generation, transition)
+            .map_err(SelectorError::Policy)?;
+        Ok(match self.observe_record_and_base() {
+            Ok((observed, _)) if observed == expected => SelectionObservation::ExpectedVisible,
+            Ok((observed, _)) if observed == previous => SelectionObservation::PreviousVisible,
+            _ => SelectionObservation::Indeterminate,
+        })
     }
 
     /// Initialize from a fresh verified installed slot, not a stage copy.
@@ -359,13 +396,11 @@ impl SandboxSelector {
     }
 
     fn confirm_written(&self, written: Selection) -> Result<Selection, SelectorError> {
-        let candidate = self.observe_selected_base().ok();
-        if self.inspect().ok() != Some(written)
-            || !candidate.is_some_and(|base| {
-                base.release().manifest_digest() == written.manifest
-                    && base.release().sequence() == written.current_sequence
-                    && base.release().authority() == written.authority
-            })
+        if self
+            .observe_record_and_base()
+            .map(|(record, _)| record)
+            .ok()
+            != Some(written)
         {
             return Err(SelectorError::ObservationUnknown);
         }
