@@ -274,13 +274,19 @@ impl SignedDeployment {
         now_ms: u64,
     ) -> Result<Instance, supervisor::Error> {
         require_launch_offer(self.next_launch(now_ms), expected)?;
+        // A known pre-launch refusal is not an unknown child start. Check
+        // both local enrollments before handing control to either adapter.
+        self.auth
+            .validate_launch_enrollments(&self.ssdb_canary)
+            .map_err(|_| supervisor::Error::NotAllowed)?;
+
         match expected {
             LaunchTarget::Ssdb => self.start_ssdb(now_ms),
             LaunchTarget::Auth => self.start_auth(now_ms),
         }
     }
 
-    pub fn start_ssdb(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
+    fn start_ssdb(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
         self.check_scope()?;
         self.ssdb.start(&mut self.supervisor, now_ms)
     }
@@ -301,7 +307,7 @@ impl SignedDeployment {
         )
     }
 
-    pub fn start_auth(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
+    fn start_auth(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
         self.check_scope()?;
         self.auth.start(&mut self.supervisor, now_ms)
     }

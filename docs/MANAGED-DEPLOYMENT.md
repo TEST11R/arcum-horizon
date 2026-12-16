@@ -410,3 +410,9 @@ An Auth refresh now needs fresh SSDB readiness before entering its Auth
 canary. A provider that times out while its child still exists does not
 authorize further TLS checks. The supervisor still rechecks dependencies
 when recording the result.
+
+The explicit launch approval now rechecks both SSDB application
+enrollments before either component is launched. A stale, missing,
+public, shared or crossed descriptor is a refusal before spawn, not
+an ambiguous process outcome. This is local provisioning validation
+and does not replace the live catalogue and Auth canaries.

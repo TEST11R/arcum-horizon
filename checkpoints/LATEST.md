@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-109
+# Current checkpoint: HZ-110
 
-See [HZ-109](HZ-109.md) and [evidence](evidence/HZ-109/results.tsv).
+See [HZ-110](HZ-110.md) and [evidence](evidence/HZ-110/results.tsv).
 No deployment; formal acceptance 0/11.

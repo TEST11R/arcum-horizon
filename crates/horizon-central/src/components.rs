@@ -693,6 +693,16 @@ impl Auth {
         supervisor.request_stop(Component::Auth, instance, now_ms, terminate_owned)
     }
 
+    pub(crate) fn validate_launch_enrollments(&self, canary: &NativeCanary) -> io::Result<()> {
+        self.checked_connection()?;
+        self.check_ssdb_canary(canary)?;
+        let catalogue = canary.store.socket_path().with_file_name("connection");
+        check_managed_enrollment(&self.ssdb_state, &catalogue)?;
+        horizon_store::validate_private_enrollment(&catalogue)
+            .map_err(|_| invalid("catalogue canary requires a current private enrollment"))?;
+        Ok(())
+    }
+
     /// The catalogue canary must use its own private SSDB application,
     /// inside the same managed engine but never the Auth enrollment.
     pub(crate) fn check_ssdb_canary(&self, canary: &NativeCanary) -> io::Result<()> {
@@ -1035,6 +1045,15 @@ mod tests {
             .unwrap()
         };
         assert!(auth.check_ssdb_canary(&canary(&sibling)).is_ok());
+        let admitted = canary(&sibling);
+        assert!(auth.validate_launch_enrollments(&admitted).is_ok());
+        let saved_sibling = fs::read(&sibling).unwrap();
+        // A valid descriptor in the wrong slot is not safe current custody.
+        fs::write(&sibling, fs::read(&private).unwrap()).unwrap();
+        assert!(auth.validate_launch_enrollments(&admitted).is_err());
+        fs::write(&sibling, saved_sibling).unwrap();
+        assert!(auth.validate_launch_enrollments(&admitted).is_ok());
+
         assert!(auth.check_ssdb_canary(&canary(&private)).is_err());
         assert!(!sibling.with_file_name("nsoe.sock").exists());
         let absent = read_via_current_ssdb_socket(
