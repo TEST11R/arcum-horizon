@@ -11,11 +11,7 @@ fn arguments(args: &[std::ffi::OsString]) -> Option<([u8; 32], u64, ReleasePaths
     let [seq, key, manifest, signature, ssdb, auth] = args else {
         return None;
     };
-    let seq = seq.to_str()?;
-    if seq.starts_with('0') || !seq.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let sequence = seq.parse().ok()?;
+    let sequence = sequence_value(seq)?;
     let pubkey = key_value(key)?;
     Some((
         pubkey,
@@ -27,6 +23,57 @@ fn arguments(args: &[std::ffi::OsString]) -> Option<([u8; 32], u64, ReleasePaths
             auth_binary: Path::new(auth),
         },
     ))
+}
+
+#[cfg(target_os = "linux")]
+fn sequence_value(seq: &std::ffi::OsString) -> Option<u64> {
+    let value = seq.to_str()?;
+    if value.starts_with('0') || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_preparation(args: &[std::ffi::OsString]) -> ExitCode {
+    use horizon_central::release_staging::inspect_sandbox_preparation;
+    use std::path::Path;
+    let usage = || {
+        eprintln!("usage: horizon-package-check --sandbox-preparation-check ROOT ID SEQUENCE KEY MANIFEST_SHA256");
+        ExitCode::from(2)
+    };
+    let [root, id, sequence, key, manifest] = args else {
+        return usage();
+    };
+    let id = id
+        .to_str()
+        .filter(|id| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .and_then(|id| u128::from_str_radix(id, 16).ok());
+    let (Some(id), Some(sequence), Some(key), Some(manifest)) = (
+        id,
+        sequence_value(sequence),
+        key_value(key),
+        key_value(manifest),
+    ) else {
+        return usage();
+    };
+    match inspect_sandbox_preparation(Path::new(root), id, &key, sequence, manifest) {
+        Ok(()) => {
+            print!("SANDBOX_PREPARATION_VISIBLE sequence={sequence} manifest_sha256=");
+            print_digest(manifest);
+            println!("; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("SANDBOX_PREPARATION_UNVERIFIED");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -274,6 +321,12 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|arg| arg == "--bundle-staging") {
         return bundle(&args[1..]);
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--sandbox-preparation-check")
+    {
+        return inspect_preparation(&args[1..]);
     }
     let staging = args.first().is_some_and(|arg| arg == "--staging");
     let Some((key, sequence, paths)) = arguments(&args[usize::from(staging)..]) else {

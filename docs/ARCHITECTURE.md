@@ -68,6 +68,21 @@ Follow [Reference guide](REFERENCE-GUIDE.md). All new Horizon-owned executable c
 
 Horizon manages the whole Central deployment in Rust, with SSDB-GRID as the only authoritative database. Bundled Arcum Auth runs as its own authority service, and bundled Arcum Sentinel retains its independent verification boundary. See [Managed deployment](MANAGED-DEPLOYMENT.md) for ownership, process boundaries and readiness requirements.
 
+### Offline signed-package preparation inspection
+
+For an interrupted **sandbox** preparation, pass its 32-digit lowercase
+`install-…` suffix and separately verified public pins to the offline checker:
+
+```sh
+horizon-package-check --sandbox-preparation-check \
+  "$PRIVATE_ROOT" "$PREPARATION_ID" "$SEQUENCE" "$SIGNER_HEX" "$MANIFEST_SHA256"
+```
+
+Exit 0 means the exact prepared bytes were observed. Exit 1 means the
+preparation could not be verified; exit 2 means the arguments were invalid.
+The checker does not adopt, clean up, select or launch the preparation.
+Do not retry a write solely because inspection failed.
+
 ## Ordered owned shutdown
 
 The local signed deployment can latch shutdown before sending any request.
@@ -128,6 +143,7 @@ under SSDB-GRID, resource enforcement, worker isolation and receipts.
 The isolated Central library `crates/horizon-workforce` checks the pinned
 Mini Horizon `mh-release` ML-DSA-65 signature, version and actual package
 bytes. The fixture signs synthetic bytes and never installs or runs them.
+
 An independently provisioned Ed25519 owner key signs `signing_payload`.
 Its HZWORK01 input binds the release-key digest, artifact digest, type,
 version, tenant, zone, app, deployment, worker, capability, rank, workload,

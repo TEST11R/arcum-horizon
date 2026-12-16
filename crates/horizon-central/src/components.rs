@@ -1390,6 +1390,55 @@ mod tests {
         assert!(ok.status.success());
         assert!(ok.stdout.starts_with(b"SIGNED_STAGING_ONLY sequence=41 "));
         assert_eq!(run("42").status.code(), Some(1));
+
+        let sandbox = state.join("package-sandbox");
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&sandbox).unwrap();
+        let digest = release.manifest_digest();
+        let staged =
+            crate::release_staging::stage_base(paths(), &sandbox, &key, 41, digest).unwrap();
+        let prep = crate::release_staging::materialize_sandbox_base(
+            staged.directory(),
+            &sandbox,
+            &key,
+            41,
+            digest,
+        )
+        .unwrap();
+        let id = prep
+            .directory()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .strip_prefix("install-")
+            .unwrap();
+        let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let check_preparation = |id: &str, digest: &str| {
+            Command::new(&cli)
+                .arg("--sandbox-preparation-check")
+                .arg(&sandbox)
+                .args([id, "41", &key_hex, digest])
+                .output()
+                .unwrap()
+        };
+        let observed = check_preparation(id, &digest_hex);
+        assert!(observed.status.success());
+        assert!(observed
+            .stdout
+            .starts_with(b"SANDBOX_PREPARATION_VISIBLE sequence=41 "));
+        assert!(observed
+            .stdout
+            .ends_with(b"; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM\n"));
+        let wrong = check_preparation(id, &"5a".repeat(32));
+        assert_eq!(wrong.status.code(), Some(1));
+        assert!(wrong.stdout.is_empty());
+        assert_eq!(
+            check_preparation("../current", &digest_hex).status.code(),
+            Some(2)
+        );
+        assert!(!sandbox.join("sandbox-selection.record").exists());
+
         let sibling = std::env::var_os("HZ_AUTH_FIXTURE_SIBLING").unwrap();
         let installed = Command::new(&cli)
             .args(["--installed-native-check", "41", &key_hex])
