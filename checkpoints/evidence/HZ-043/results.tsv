@@ -1,0 +1,11 @@
+stage	command	exit	result
+sync	authenticated recursive GitHub tree and local hash verification	0	cc5e946832829de86774433fb1b75429d90c0e4c; tree 0da51ae1c3cd1ad52662bac3c6b5fd3ee34d70c6
+source-contract	inspect pinned SSDB custody read_nsoe_cancellable/filter_nsoe, reception read_nsoe_session and official libssdb Session::select	0	c79369139058319d808599322df94fa7bd1aa439; one table transaction, bounded exact Match, native authority and overflow checked by the engine
+intermediate-1	sh scripts/test-ssdb-catalogue.sh --compile-only	0	32 Rust store tests, strict Clippy; SHA256 4d2d9530bf0ae9cd53328030e49cefac63759b11afd58f7f129fc1dc5cad2660
+intermediate-2	sh scripts/test-ssdb-catalogue.sh --compile-only	0	32 Rust store tests, strict Clippy; SHA256 b5a8e72efec3635f2a5e817d86420fc2a191f9b4124694279f87f2444a260ea7
+intermediate-3	sh scripts/test-ssdb-catalogue.sh --compile-only	0	34 Rust store tests, strict Clippy; SHA256 a02f6e62870eb8aeeefd8b34619c33a04260e0de442ff019e830760df52b8fe3
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	47 Rust tests, 1 native descriptor ignored, strict Clippy, 27 loopback Auth TLS cases; SHA256 d8ee341a928e5f6cee1e2dbb8bd8454e5a35e7fcce644ba4b4f8042cce493522
+store	sh scripts/test-ssdb-catalogue.sh --compile-only	0	34 store unit tests, strict Clippy, native membership/reopen fixture compiled but not executed; SHA256 ae01b8b3064a593ed455781b2b700316eaff801bf19db48804391482132a69de
+core	sh scripts/build-local.sh	0	25 core/advisory tests, offline build; SHA256 1b43da84f727f24831ce9f5ac3aa8fdec2e19b21dad156306042ceeca9dfd7dc
+syntax	rustfmt --check; sh -n; python3 -m py_compile	0	modified Rust and fixture syntax validated
+live	not run	n/a	sandbox-only; no native engine serving, private Rack provisioning, or live membership/restart observed; 0/11 formal gates

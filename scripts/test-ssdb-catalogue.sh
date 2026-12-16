@@ -71,6 +71,8 @@ publisher=$("$SSDB_BIN" enroll "$db" publisher private wake_maximum=40)
 fenced=$("$SSDB_BIN" enroll "$db" fenced private wake_maximum=40)
 mixed=$("$SSDB_BIN" enroll "$db" mixed private wake_maximum=40)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+members=$("$SSDB_BIN" enroll "$db" members private wake_maximum=40)
+"$SSDB_BIN" table "$db" members create horizon-services "!text" integer integer bytes integer boolean text
 preflight=$("$SSDB_BIN" enroll "$db" preflight private wake_maximum=40)
 "$SSDB_BIN" table "$db" preflight create horizon-preflight "!text" integer bytes boolean bytes
 evidence=$("$SSDB_BIN" enroll "$db" evidence private wake_maximum=40)
@@ -105,6 +107,8 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 }
 "$probe" check-enrollment "$owner"
 "$probe" check-enrollment "$other"
+"$probe" membership-enrollment "$members"
+"$probe" membership-legacy-denied "$owner"
 "$probe" nonce-enrollment "$nonce_owner"
 "$probe" nonce-enrollment "$nonce_other"
 "$probe" zone-enrollment "$zones"
@@ -126,7 +130,8 @@ start() {
           [ -S "$db/apps/zones/nsoe.sock" ] && [ -S "$db/apps/intenta/nsoe.sock" ] &&
           [ -S "$db/apps/intentb/nsoe.sock" ] && [ -S "$db/apps/evidence/nsoe.sock" ] &&
           [ -S "$db/apps/preflight/nsoe.sock" ] && [ -S "$db/apps/publisher/nsoe.sock" ] &&
-          [ -S "$db/apps/fenced/nsoe.sock" ] && [ -S "$db/apps/mixed/nsoe.sock" ]; do
+          [ -S "$db/apps/fenced/nsoe.sock" ] && [ -S "$db/apps/mixed/nsoe.sock" ] &&
+          [ -S "$db/apps/members/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -147,6 +152,7 @@ start
 "$probe" publication-fenced "$fenced"
 "$probe" withdrawal-fenced "$fenced"
 "$probe" mixed-fenced "$mixed"
+"$probe" membership-write "$members"
 "$probe" withdrawal-atomic "$publisher"
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
@@ -161,6 +167,7 @@ start
 "$probe" publication-fenced-reopen "$fenced"
 "$probe" withdrawal-fenced-reopen "$fenced"
 "$probe" mixed-fenced-reopen "$mixed"
+"$probe" membership-reopen "$members"
 "$probe" withdrawal-reopen "$publisher"
 "$probe" nonce-restart "$nonce_owner"
 "$probe" zone-retire "$zones"

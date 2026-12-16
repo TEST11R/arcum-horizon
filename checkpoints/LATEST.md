@@ -1,6 +1,7 @@
-# Current checkpoint: HZ-042
+# Current checkpoint: HZ-043
 
-See [HZ-042](HZ-042.md) and [test evidence](evidence/HZ-042/results.tsv).
-Signed Central state now has exclusive cooperative ownership and fail-closed
-lifecycle checks. Native runtime qualification and complete catalogue
-membership remain open. Formal acceptance is 0/11.
+See [HZ-043](HZ-043.md) and [test evidence](evidence/HZ-043/results.tsv).
+The fresh private catalogue layout supports exact deployment membership
+without a duplicate store. Existing deployment migration, live native
+qualification and production deployment remain open. Formal acceptance
+is 0/11.

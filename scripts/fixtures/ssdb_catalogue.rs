@@ -33,6 +33,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("membership-") {
+        return membership_run(&action, &endpoint, key);
+    }
     if action.starts_with("preflight-") {
         return preflight_run(&action, &endpoint, key);
     }
@@ -692,6 +695,107 @@ fn run() -> Result<(), Error> {
         }
         _ => return Err(Error::InvalidManifest),
     }
+    Ok(())
+}
+
+fn membership_run(action: &str, endpoint: &str, items: ServiceKey) -> Result<(), Error> {
+    let name = |s: &str| Name::parse(s).expect("fixture name");
+    let n = |v| NonZeroU64::new(v).unwrap();
+    let tenant = &items.app.zone.tenant;
+    if action == "membership-legacy-denied" {
+        assert!(matches!(
+            Store::open_membership(tenant.clone(), endpoint),
+            Err(Error::Schema)
+        ));
+        return Ok(());
+    }
+    assert!(matches!(
+        Store::open(tenant.clone(), endpoint),
+        Err(Error::Schema)
+    ));
+    let store = Store::open_membership(tenant.clone(), endpoint)?;
+    if action == "membership-enrollment" {
+        return Ok(());
+    }
+    let sibling = ServiceKey {
+        app: AppKey {
+            deployment: name("two"),
+            ..items.app.clone()
+        },
+        service: name("spares"),
+    };
+    let retired = ServiceKey {
+        service: name("retired"),
+        ..items.clone()
+    };
+    let empty = AppKey {
+        app: name("empty"),
+        ..items.app.clone()
+    };
+    let mut other_tenant = items.app.clone();
+    other_tenant.zone.tenant = name("outside");
+    let manifest = Manifest {
+        protocol: Protocol::Http,
+        operations: BTreeSet::from([OperationName::parse("GET /items").unwrap()]),
+        max_payload_bytes: 64,
+    };
+    if action == "membership-write" {
+        let published = Publication {
+            service: &items,
+            revision: 1,
+            nonce: [110; 16],
+            digest: [111; 32],
+        };
+        let revision = AppRevision {
+            app: &items.app,
+            revision: 1,
+            digest: [112; 32],
+        };
+        store.commit_fenced_batch(
+            [1; 16],
+            &[BatchEntry {
+                target: Target::Create(n(1)),
+                nonce_row: n(2),
+                publication: &published,
+                manifest: &manifest,
+            }],
+            &RevisionWrite {
+                target: RevisionTarget::Create(n(3)),
+                receipt_row: n(4),
+                revision: &revision,
+            },
+        )?;
+        store.register([2; 16], n(5), &sibling, &manifest)?;
+        store.register([3; 16], n(6), &retired, &manifest)?;
+        let found = store
+            .read([4; 16], [5; 16], &retired)?
+            .ok_or(Error::UnexpectedReply)?;
+        store.withdraw([6; 16], &found)?;
+        assert_eq!(store.read_membership([7; 16], &items.app)?, [name("items")]);
+    } else if action != "membership-reopen" {
+        return Err(Error::InvalidManifest);
+    }
+    let offset = if action == "membership-reopen" {
+        20
+    } else {
+        10
+    };
+    assert_eq!(
+        store.read_membership([offset; 16], &items.app)?,
+        [name("items")]
+    );
+    assert_eq!(
+        store.read_membership([offset + 1; 16], &sibling.app)?,
+        [name("spares")]
+    );
+    assert!(store.read_membership([offset + 2; 16], &empty)?.is_empty());
+    assert_eq!(
+        store.read_membership([offset + 3; 16], &other_tenant),
+        Err(Error::Scope)
+    );
+    println!(
+        "{action}: exact deployment names; retired service, receipts, and foreign scope excluded"
+    );
     Ok(())
 }
 

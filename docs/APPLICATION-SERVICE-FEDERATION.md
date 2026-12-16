@@ -238,3 +238,36 @@ entry, and a denied grant, expired grant or native failure suppresses the
 whole result. Individual reads can observe different transaction moments.
 This does not claim complete membership, an atomic snapshot, a live
 route, or permission to execute an operation.
+
+## Opt-in native membership query (HZ-043)
+
+Fresh private catalogue deployments may provision the seven-column
+`horizon-services` layout exposed as `horizon_store::MEMBERSHIP_SCHEMA` and
+explicitly choose `Catalogue::open_membership`. Use one authoritative table;
+the existing six-column layout is unchanged and does not answer membership.
+Do not attach this interface to a partially backfilled or migrated catalogue.
+There is no migration command or dual-write path in this wave. The trusted
+operator must provision the exact schema and the tenant's private Rack with
+complete row coverage; a failure is not an empty catalogue.
+
+Every active service row carries an exact tenant/zone/application/deployment
+discriminator. All write paths change it with the existing service mutation;
+withdrawn rows, nonce receipts and deployment fences use a disjoint sentinel.
+The reader uses official libssdb's single native equality Match, projecting
+only the key, active flag and matching discriminator. The pinned engine
+runs the Match inside one table transaction, with its normal table scan,
+field/row policy and resource budgets. Horizon does not issue client-side
+scans, enumerate other deployments, use projection pages, or maintain a
+second membership index. It returns at most 32 names; overflow, incomplete
+authorization, corrupt projections and native budget failure yield no
+partial answer. No mutation or service-operation permission follows from
+receiving the names.
+
+Require distinct Arcum Auth proofs and the exact grant
+`mcp.horizon.catalogue.membership.read` on
+`horizon.catalogue.membership/<tenant>/<zone>/<application>/<deployment>`.
+Service and revision grants are not interchangeable with membership.
+Central checks the decision before the Match and checks expiry again before
+disclosure. This is not a second revocation check, a manifest grant, or a
+network endpoint. Only the Rust path, its units and the Auth loopback
+protocol fixture have been verified; live native qualification is open.
