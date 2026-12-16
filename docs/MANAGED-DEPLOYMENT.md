@@ -51,7 +51,8 @@ tracked child; it neither accepts a caller-supplied PID nor falls back to
 numeric PIDs or forced kill. A signal request is not observed exit or an HTTP
 drain. Unconfirmed stops are not reoffered, and SSDB's canonical stop still
 requires dependent processes to be observed stopped. The supervisor retains
-the last observed exit for that invocation until a new launch attempt; this
+the last observed exit until it confirms ownership of a new child. An
+unconfirmed launch retains that historical exit but still blocks retry; this
 is in-memory evidence, not a durable shutdown audit. The pinned Auth service
 does not provide a qualified graceful stop.
 

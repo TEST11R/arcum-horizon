@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	88 Rust library, 1 CLI, 3 pinned executable/offline fixture checks; actual prior child exit retained on unconfirmed replacement; strict Clippy; 42 isolated TLS cases

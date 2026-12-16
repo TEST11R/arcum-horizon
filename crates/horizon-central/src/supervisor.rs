@@ -208,9 +208,9 @@ impl Supervisor {
             digest: self.managed.digest(component).ok_or(Error::NotAllowed)?,
             run_id,
         };
-        self.last_exit[component as usize] = None;
         self.slots[component as usize] = Slot::Unknown;
         let child = launch_verified(component, instance).map_err(Error::ActionOutcomeUnknown)?;
+        self.last_exit[component as usize] = None;
         self.slots[component as usize] = Slot::Owned(Box::new(Owned {
             child,
             instance,
@@ -417,7 +417,8 @@ impl Supervisor {
     }
 
     /// The last actual reaped exit for this exact invocation, if any.
-    /// Cleared when a new launch is attempted; not a durable audit record.
+    /// An unconfirmed new launch does not erase the prior observed exit.
+    /// Cleared on confirmed child ownership, not a durable audit record.
     pub fn observed_exit(
         &mut self,
         component: Component,
@@ -566,6 +567,27 @@ mod tests {
         assert!(deadline.expired(now, validity));
         assert!(deadline.expired(now + remaining, wall - Duration::from_secs(1)));
         assert!(ProbeDeadline::for_authorization(now, validity, validity).is_none());
+    }
+
+    #[test]
+    fn unknown_relaunch_preserves_prior_observed_exit_without_adopting_a_child() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        let old = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        let Slot::Owned(owned) = &mut s.slots[0] else {
+            panic!("lost fixture")
+        };
+        close_pipe(&mut owned.child).unwrap();
+        assert!(owned.child.wait().unwrap().success());
+        assert!(s.observed_exit(Component::Ssdb, old).unwrap().success());
+        let result = s.start_owned(Component::Ssdb, 11, |_, _| {
+            Err(io::Error::other("launch unknown"))
+        });
+        assert!(matches!(result, Err(Error::ActionOutcomeUnknown(_))));
+        assert_eq!(s.status(12)[0], Status::UnknownProcess);
+        assert!(s.observed_exit(Component::Ssdb, old).unwrap().success());
+        assert!(s.plan(Goal::Run, 13).is_empty());
     }
 
     #[test]
