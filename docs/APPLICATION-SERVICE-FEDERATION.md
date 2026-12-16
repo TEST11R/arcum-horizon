@@ -355,3 +355,15 @@ file automatically, or turn a backfilled catalogue into a serving catalogue.
 Keep the signed record outside the database it describes. Basic signature,
 scope, expiry and content checks were exercised locally; real engine startup
 and recovery require qualification.
+
+### Physical schema qualification without serving (HZ-059)
+
+The schema-only catalogue fixture builds against the pinned libssdb and
+uses a separately built canonical `ssdb` CLI. It initializes a private
+disposable deployment; verifies physical nullable migration, refusal of
+non-nullable migration, enrollment isolation and mixed-layout denial; and
+checks the schema again after sealed backup, restore and reconnect to a new
+test enrollment. The fixture never makes these rows active. No service
+listener or application-row operations, audited backfill, or cutover are
+verified by this lane. Use the full, separately authorized native fixture
+to qualify row-level behavior and restart where actual serving is supported.

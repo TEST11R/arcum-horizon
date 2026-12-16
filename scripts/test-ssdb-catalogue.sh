@@ -161,7 +161,13 @@ if [ "$mode" = --schema-only ]; then
     "$SSDB_BIN" table "$db" offlinemixed create horizon-services "!text" integer integer bytes integer boolean >/dev/null
     "$SSDB_BIN" table "$db" offlinemixed create horizon-members "!text" integer integer bytes integer boolean text >/dev/null
     "$probe" schema-ambiguous-denied "$ambiguous"
-    echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
+    "$SSDB_BIN" backup "$db" backfillcatalogue "$dir/migrated.backup"
+    "$SSDB_BIN" restore "$db" backfillcatalogue "$dir/migrated.backup" offlinecopy >/dev/null
+    restored=$("$SSDB_BIN" reconnect "$db" offlinecopy offlinecopy)
+    test "$("$probe" schema-migrated-shape "$restored")" = "$migrated_shape"
+    test -z "$(find "$db" -type s -print -quit)"
+    echo "catalogue-offline-restored-schema-exact-and-still-not-active"
+    echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving or application-row operations)"
     exit 0
 fi
 start() {

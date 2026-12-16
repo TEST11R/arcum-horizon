@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-058
+# Current checkpoint: HZ-059
 
-See [HZ-058](HZ-058.md) and [test evidence](evidence/HZ-058/results.tsv).
-Regional intent policy and native record codecs share fail-closed structural
-checks. Stored or receipt evidence is not permission to execute.
-No native engine, network forwarding or deployment. Formal acceptance: 0/11.
+See [HZ-059](HZ-059.md) and [test evidence](evidence/HZ-059/results.tsv).
+Real offline migration and sealed schema backup/recovery verified against the
+pinned native CLI. Still no live engine service, row cutover or deployment.
+Formal acceptance remains 0/11.

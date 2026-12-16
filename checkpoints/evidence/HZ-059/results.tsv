@@ -1,0 +1,9 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and local object tree	0	22a00a22a6f95e0039a76f9f7114e3a3c723fdc5; b7ed919b46740caf169c79d41f7fb3c8081c929b
+engine initial	cargo build -p ssdb-reception --bin ssdb --locked	101	sparse source lacked the pinned CLIENT-API-v1.md doc include; log SHA256 5b6f9945fa13186a6d9f66304a99044a8afcf2a3787158c89fcec414431eca65
+engine	cargo build -p ssdb-reception --bin ssdb --locked --offline	0	119 exact pin source inputs verified; debug CLI SHA256 c6ed9392e1ab80ec6c050da08673ae8b2cf1edf33ee385deccfb64ed846721ef
+baseline	sh scripts/test-ssdb-catalogue.sh --schema-only	0	parent physical schema enrollment checks; log SHA256 42b109e877a641ea937479c305fd0b32d460c1f6e75a68039469cbc34e09dbee
+schema initial	sh scripts/test-ssdb-catalogue.sh --schema-only	1	CLI republishes unrelated descriptor bytes; fixed test to compare actual unrelated table ID and schema revision instead; log SHA256 8ed7903801dfe884813865395f6e0e92af6b43448a075d090dd63fc867bb3e8a
+schema	sh scripts/test-ssdb-catalogue.sh --schema-only	0	50 Rust tests, strict Clippy, physical migration/refusal, mixed-layout denial and sealed backup/recovery; log SHA256 6e0d12765998dff026784906926c09421a80dfdfd9b41179d3e0e784ecbac75f
+checks	sh -n; rustfmt --check; git diff --cached --check	0	all changed scripts and Rust fixtures validated
+live	not run	n/a	no serve, sockets, app-row operations, migration backfill or deployment; 0/11
