@@ -71,6 +71,8 @@ publisher=$("$SSDB_BIN" enroll "$db" publisher private wake_maximum=40)
 fenced=$("$SSDB_BIN" enroll "$db" fenced private wake_maximum=40)
 mixed=$("$SSDB_BIN" enroll "$db" mixed private wake_maximum=40)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+audit_catalogue=$("$SSDB_BIN" enroll "$db" auditcatalogue private wake_maximum=40)
+"$SSDB_BIN" table "$db" auditcatalogue create horizon-services "!text" integer integer bytes integer boolean
 members=$("$SSDB_BIN" enroll "$db" members private wake_maximum=40)
 "$SSDB_BIN" table "$db" members create horizon-services "!text" integer integer bytes integer boolean text
 preflight=$("$SSDB_BIN" enroll "$db" preflight private wake_maximum=40)
@@ -131,7 +133,7 @@ start() {
           [ -S "$db/apps/intentb/nsoe.sock" ] && [ -S "$db/apps/evidence/nsoe.sock" ] &&
           [ -S "$db/apps/preflight/nsoe.sock" ] && [ -S "$db/apps/publisher/nsoe.sock" ] &&
           [ -S "$db/apps/fenced/nsoe.sock" ] && [ -S "$db/apps/mixed/nsoe.sock" ] &&
-          [ -S "$db/apps/members/nsoe.sock" ]; do
+          [ -S "$db/apps/members/nsoe.sock" ] && [ -S "$db/apps/auditcatalogue/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -153,6 +155,7 @@ start
 "$probe" withdrawal-fenced "$fenced"
 "$probe" mixed-fenced "$mixed"
 "$probe" membership-write "$members"
+"$probe" audit-start "$audit_catalogue"
 "$probe" withdrawal-atomic "$publisher"
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
@@ -168,6 +171,7 @@ start
 "$probe" withdrawal-fenced-reopen "$fenced"
 "$probe" mixed-fenced-reopen "$mixed"
 "$probe" membership-reopen "$members"
+"$probe" audit-reopen "$audit_catalogue"
 "$probe" withdrawal-reopen "$publisher"
 "$probe" nonce-restart "$nonce_owner"
 "$probe" zone-retire "$zones"

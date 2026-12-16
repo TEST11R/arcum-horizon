@@ -1,0 +1,13 @@
+stage	command	exit	result
+sync	authenticated GitHub tree and local git object verification	0	parent d1f4f66c7e7538509a1b2af2454d67f7580f3172, tree 79cd85b820009a10352e0c839d45c5e576627039
+source-review	inspect pinned SSDB NSOE filter codec, native count and projection implementation	0	c79369139058319d808599322df94fa7bd1aa439: NULL is not filterable; counts carry native transaction generation; projection page retains authoritative row bounds
+initial-intermediate-harness	isolated fixture copy before its input completed	1	no tests started; waited for exact parent fixture and reran
+intermediate-1	sh scripts/test-ssdb-catalogue.sh --compile-only	0	36 Rust tests, strict Clippy; SHA256 fd5d0c66abb056d1e6e801685ba4c265a2d71d219b850d25e9026b7d9a532934
+intermediate-2	sh scripts/test-ssdb-catalogue.sh --compile-only	0	37 Rust tests, strict Clippy; SHA256 f007e23580b21d88c6373d6ae2979932e3e48f14df8ef08a2884a0be5dd146da
+intermediate-3	sh scripts/test-ssdb-catalogue.sh --compile-only	0	37 Rust tests, strict Clippy; SHA256 608c920ad6e45a80ef4707953a339cb32fef9a46fea33f20132af0b3f39fce38
+intermediate-4	sh scripts/test-ssdb-catalogue.sh --compile-only	0	38 Rust tests, strict Clippy; SHA256 01501a143f076ca513069503885bd4d6a86f496b762589bc64841504a4b347f2
+store	sh scripts/test-ssdb-catalogue.sh --compile-only	0	39 passed, strict Clippy; live audit fixture compiled only; SHA256 bef2e6c1541bee473680bd5cd59298b0f17bb85ca50485d7e46ad48d6d5b3d0a
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	47 passed, 1 descriptor ignored, strict Clippy and 27 loopback Auth TLS cases; SHA256 9418b68a9dba97e83950009b527de6faa33fcccc92f9c3af179a5347218c48df
+core	sh scripts/build-local.sh	0	25 passed and offline build; SHA256 c057656c1cfae0560f0021950fa928218e6229200549906577553dd9aa9ef63f
+syntax	rustfmt --check; sh -n; git diff --check	0	modified sources and native runner validated
+live	not run	n/a	sandbox-only; no native socket test, backfill, cutover or live state change; all 11 formal gates open

@@ -1,7 +1,6 @@
-# Current checkpoint: HZ-043
+# Current checkpoint: HZ-044
 
-See [HZ-043](HZ-043.md) and [test evidence](evidence/HZ-043/results.tsv).
-The fresh private catalogue layout supports exact deployment membership
-without a duplicate store. Existing deployment migration, live native
-qualification and production deployment remain open. Formal acceptance
-is 0/11.
+See [HZ-044](HZ-044.md) and [test evidence](evidence/HZ-044/results.tsv).
+Legacy catalogues have a read-only migration audit and before/after comparison.
+Actual backfill, cutover and live runtime qualification remain open.
+Formal acceptance is 0/11.

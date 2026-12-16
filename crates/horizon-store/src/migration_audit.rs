@@ -535,6 +535,53 @@ mod tests {
     }
 
     #[test]
+    fn full_pages_need_an_exact_cursor_and_terminal_confirmation() {
+        let t = tenant();
+        let mut rows: Vec<_> = (1..=u64::from(PAGE_ROWS))
+            .map(|id| {
+                let mut row = service(true);
+                row.row = id;
+                row.values[0] = Scalar::Text(format!("a|eu|shop|one|svc{id}"));
+                row
+            })
+            .collect();
+        let full = u64::from(PAGE_ROWS);
+        let count = |_, active| Ok((9, if active { u16::from(PAGE_ROWS) } else { 0 }));
+        let mut observations = Vec::new();
+        let complete = check_coverage(&t, &ids(), count, |_, after| {
+            observations.push(after);
+            Ok(if after.is_none() {
+                ProjectedPage {
+                    generation: 9,
+                    rows: rows.clone(),
+                    next_after: Some(full),
+                }
+            } else {
+                ProjectedPage {
+                    generation: 9,
+                    rows: vec![],
+                    next_after: None,
+                }
+            })
+        });
+        assert_eq!(observations, [None, Some(full)]);
+        assert_eq!(complete.unwrap().1.active, u16::from(PAGE_ROWS));
+        assert!(check_coverage(&t, &ids(), count, |_, _| Ok(ProjectedPage {
+            generation: 9,
+            rows: rows.clone(),
+            next_after: None,
+        }))
+        .is_err());
+        rows.swap(0, 1);
+        assert!(check_coverage(&t, &ids(), count, |_, _| Ok(ProjectedPage {
+            generation: 9,
+            rows: rows.clone(),
+            next_after: Some(full),
+        }))
+        .is_err());
+    }
+
+    #[test]
     fn rejects_foreign_and_unknown_rows_and_noncanonical_receipts() {
         let t = tenant();
         for key in [

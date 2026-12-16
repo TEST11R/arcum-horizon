@@ -3,6 +3,7 @@ use horizon_core::advisory::{
     IntentBinding, OperationName, OperationScope, OperationSelection, WorkerClass,
 };
 use horizon_core::catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey, ZoneKey};
+use horizon_store::migration_audit::{LegacyCatalogueAudit, AUDIT_REQUESTS};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
     publication::{
@@ -33,6 +34,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("audit-") {
+        return audit_run(&action, &endpoint, key);
+    }
     if action.starts_with("membership-") {
         return membership_run(&action, &endpoint, key);
     }
@@ -695,6 +699,56 @@ fn run() -> Result<(), Error> {
         }
         _ => return Err(Error::InvalidManifest),
     }
+    Ok(())
+}
+
+fn audit_run(action: &str, endpoint: &str, first: ServiceKey) -> Result<(), Error> {
+    let tenant = &first.app.zone.tenant;
+    let prior = action == "audit-start";
+    let other = ServiceKey {
+        service: Name::parse("legacy-retired").unwrap(),
+        ..first.clone()
+    };
+    if prior {
+        let store = Store::open(tenant.clone(), endpoint)?;
+        let manifest = Manifest {
+            protocol: Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /items").unwrap()]),
+            max_payload_bytes: 64,
+        };
+        store.register([1; 16], NonZeroU64::new(1).unwrap(), &first, &manifest)?;
+        store.register([2; 16], NonZeroU64::new(2).unwrap(), &other, &manifest)?;
+        let stored = store
+            .read([3; 16], [4; 16], &other)?
+            .ok_or(Error::UnexpectedReply)?;
+        store.withdraw([5; 16], &stored)?;
+    } else if action != "audit-reopen" {
+        return Err(Error::InvalidManifest);
+    }
+    let seed = if prior { 30 } else { 80 };
+    let ids = std::array::from_fn::<_, AUDIT_REQUESTS, _>(|index| {
+        [seed + u8::try_from(index).expect("bounded audit"); 16]
+    });
+    let reader = LegacyCatalogueAudit::open(tenant.clone(), endpoint)?;
+    let (generation, counts) = reader.verify(&ids)?;
+    assert!(generation > 0);
+    assert_eq!(counts.active, 1);
+    assert_eq!(counts.tombstones, 1);
+    assert_eq!(
+        counts.publication_receipts + counts.revision_fences + counts.revision_receipts,
+        0
+    );
+    // Compare detects the unopened legacy layout without acting on it.
+    assert!(matches!(
+        reader
+            .snapshot(&ids.map(|mut id| {
+                id[15] = 1;
+                id
+            }))?
+            .verify_backfill(endpoint, &ids),
+        Err(Error::Schema)
+    ));
+    println!("{action}: audited active and withdrawn rows, legacy cutover denied");
     Ok(())
 }
 

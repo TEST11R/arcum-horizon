@@ -271,3 +271,34 @@ Central checks the decision before the Match and checks expiry again before
 disclosure. This is not a second revocation check, a manifest grant, or a
 network endpoint. Only the Rust path, its units and the Auth loopback
 protocol fixture have been verified; live native qualification is open.
+
+### Read-only legacy migration audit (HZ-044)
+
+The separately provisioned local operator can verify a six-column source
+with `migration_audit::LegacyCatalogueAudit`. It is deliberately not exposed
+through `Catalogue`, MCP, HTTP, or the application membership grant. Use
+only the dedicated private catalogue Rack for the operator's tenant. Row
+keys claiming another tenant are rejected rather than skipped, and no
+record keys, proofs, manifests, nonces, or digest values leave the audit
+through its public result. This operation must not be used to enumerate
+applications or another owner's data.
+
+The pinned legacy client cannot filter on NULL: both client and NSOE reject
+a NULL filter, and text comparisons exclude null values. For this reason an
+empty normal membership query is not backfill evidence. Instead, the audit
+takes native true/false counts of the original non-null active column and
+validates every page against their one shared Rack generation, row counts,
+unique keys, exact continuation cursor, and a confirmed terminal page. A
+native policy/budget failure or unstable generation aborts. The operator
+audit is bounded to 128 rows, including tombstones and receipts. This differs
+from the ordinary exact-deployment Match path, which never projects the
+whole table. Use a fully covered Rack; a limited or incomplete reply is
+not an empty catalogue.
+
+The optional in-memory source snapshot can compare a separately performed
+backfill against the same Rack, epoch, and native table with a newer
+descriptor schema revision. It requires exactly the original row IDs and
+six logical values, plus the derived marker on every row. Aggregate counts
+alone are not a comparison. This is diagnostic only: it does not take
+exclusive write custody, mutate data, persist a release marker, or activate
+the membership API. No upgrade is authorized because this check passes.
