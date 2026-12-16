@@ -4,13 +4,6 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
 case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
-verify() {
-    test "$(git hash-object "$ssdb/libssdb/$1")" = "$2"
-}
-verify Cargo.toml 2c7afa06fe79a1bb285d574ea6012c811a7f98b1
-verify src/lib.rs e51c91e51943a4c4b55b913d4e8338c4f979256c
-verify src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
-verify compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
 engine=
 auth_package=
 standalone_sentinel=
@@ -35,13 +28,14 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
+sh "$root/scripts/fixtures/stage-libssdb.sh" "$ssdb" "$work/verified"
 mkdir -p "$work/src" "$work/store/src" "$work/examples"
 cp "$root/crates/horizon-central/src/"*.rs "$work/src/"
 cp -R "$root/crates/horizon-central/src/bin" "$work/src/"
 cp "$root/crates/horizon-store/src/"*.rs "$work/store/src/"
 cp -R "$root/crates/horizon-store/src/nonce" "$work/store/src/"
 cp "$root/crates/horizon-auth/examples/lab_probe.rs" "$work/examples/"
-python3 - "$root" "$ssdb" "$work" <<'PY'
+python3 - "$root" "$work/verified" "$work" <<'PY'
 import pathlib, sys
 root, ssdb, work = map(pathlib.Path, sys.argv[1:])
 pin = 'c79369139058319d808599322df94fa7bd1aa439'

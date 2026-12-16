@@ -48,14 +48,7 @@ features=
 if [ -n "${SSDB_SOURCE:-}" ]; then
     ssdb=$(realpath "$SSDB_SOURCE")
     case "$ssdb" in *\"*|*\\*) echo "unsupported path" >&2; exit 2;; esac
-    check_ssdb() {
-        [ "$(git hash-object "$ssdb/libssdb/$1")" = "$2" ] ||
-            { echo "pinned libssdb mismatch: $1" >&2; exit 2; }
-    }
-    check_ssdb Cargo.toml 2c7afa06fe79a1bb285d574ea6012c811a7f98b1
-    check_ssdb src/lib.rs e51c91e51943a4c4b55b913d4e8338c4f979256c
-    check_ssdb src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
-    check_ssdb compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
+    sh "$root/scripts/fixtures/stage-libssdb.sh" "$ssdb" "$dir/verified"
     mkdir -p "$dir/store/src"
     cp "$root/crates/horizon-store/src/"*.rs "$dir/store/src/"
     cp -R "$root/crates/horizon-store/src/nonce" "$dir/store/src/"
@@ -67,7 +60,7 @@ version = "0.1.0"
 edition = "2021"
 [dependencies]
 horizon-core = { path = "$root/crates/horizon-core" }
-libssdb = { path = "$ssdb/libssdb", default-features = false, features = ["client"] }
+libssdb = { path = "$dir/verified/libssdb", default-features = false, features = ["client"] }
 sha2 = { version = "=0.11.3", default-features = false }
 STORE
     printf '\n%s\n' 'horizon-store = { path = "store", optional = true }' >> "$dir/Cargo.toml"

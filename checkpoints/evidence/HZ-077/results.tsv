@@ -1,0 +1,5 @@
+check	exit	observed
+libssdb input snapshot	0	real exact files accepted; extra targets excluded; changed bytes and symlink refused
+store compile-only	0	54 store tests and strict Clippy; no native row I/O
+Sentinel managed proof runner	0	23 library plus 3 lab CLI tests; strict Clippy; real signed loopback pipe sample
+Central read proof runner	0	71 Rust tests; strict Clippy; 42 isolated TLS fixture cases

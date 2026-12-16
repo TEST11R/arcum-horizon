@@ -35,3 +35,14 @@ Observed facts: Auth store pins SSDB commit 9ea2d177fe7bde688ddfee88789c6555005a
 ## Preserve behavior and verify
 
 For each source module, identify owner, exact commit/archive hash and path, original behavior, target Rust crate/module, compatible schema/authority, positive/negative tests and status. Preserve existing node provenance and traffic counters, adapter state dimensions, reciprocal pairing, read-only connector.health and system.inventory capability contracts, provider Router Worker, all twelve historical logical decision stages and Sentinel evidence isolation. Registration is not authorization or activation. Research entries stay disabled. Only tested operational definitions may become assignable with exact scoped grants. Use [application federation](APPLICATION-SERVICE-FEDERATION.md) and [public gateway](PUBLIC-GATEWAY.md) contracts for new integration boundaries. No qualification based on documentation alone.
+
+### Offline libssdb proof inputs
+
+Central, catalogue, and Sentinel verifier runners stage only the four exact
+`c793691` client files they build or embed. They verify each staged file's
+SHA-256 before Cargo uses it. The catalogue runner additionally checks the
+canonical lockfile before using it as the initial resolution input. The
+separate Central lock is still used for Central tests. The runners do not
+load a build script or Cargo configuration from the supplied SSDB checkout.
+Use `SSDB_SOURCE=/path/to/pinned/source sh scripts/test-libssdb-inputs.sh`
+to verify the staging boundary without an engine or listener.

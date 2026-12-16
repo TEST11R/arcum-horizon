@@ -23,15 +23,6 @@ if [ "$mode" != --compile-only ]; then
         exit 2
     }
 fi
-# Verify the actual client inputs; do not silently substitute an installed client.
-check_client() {
-    [ "$(git hash-object "$SSDB_SOURCE/libssdb/$1")" = "$2" ] ||
-        { echo "pinned libssdb mismatch: $1" >&2; exit 2; }
-}
-check_client Cargo.toml 2c7afa06fe79a1bb285d574ea6012c811a7f98b1
-check_client src/lib.rs e51c91e51943a4c4b55b913d4e8338c4f979256c
-check_client src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
-check_client compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
 dir=$(mktemp -d /tmp/hz-catalogue.XXXXXXXX)
 db="$dir/db"
 pid=
@@ -51,6 +42,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
+sh "$root/scripts/fixtures/stage-libssdb.sh" "$SSDB_SOURCE" "$dir/verified" with-lock
 mkdir "$dir/src"
 cp -R "$root/crates/horizon-store/src/nonce" "$dir/src/"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
@@ -69,10 +61,10 @@ publish = false
 name = "horizon_store"
 [dependencies]
 horizon-core = { path = "$root/crates/horizon-core" }
-libssdb = { path = "$SSDB_SOURCE/libssdb", default-features = false, features = ["client"] }
+libssdb = { path = "$dir/verified/libssdb", default-features = false, features = ["client"] }
 sha2 = { version = "=0.11.3", default-features = false }
 MANIFEST
-cp "$SSDB_SOURCE/Cargo.lock" "$dir/Cargo.lock"
+cp "$dir/verified/Cargo.lock" "$dir/Cargo.lock"
 target=${CARGO_TARGET_DIR:-"$dir/target"}
 export CARGO_TARGET_DIR="$target"
 cargo build --manifest-path "$dir/Cargo.toml" --offline
