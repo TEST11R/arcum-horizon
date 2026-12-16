@@ -262,6 +262,10 @@ impl SignedDeployment {
         })
     }
 
+    pub(crate) fn scope_witness(&self) -> io::Result<crate::deployment_scope::ScopeWitness> {
+        self.scope.witness()
+    }
+
     pub fn release_sequence(&self) -> u64 {
         self.release.sequence()
     }

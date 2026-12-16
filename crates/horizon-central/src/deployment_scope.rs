@@ -36,23 +36,56 @@ impl LockedDirectory {
     }
 
     fn validate(&self) -> io::Result<()> {
-        if self.owner != rustix::process::geteuid().as_raw() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "managed state belongs to a different service account",
-            ));
-        }
-        private(&self.path, true)?;
-        let current = fs::symlink_metadata(&self.path)?;
-        let held = self.handle.metadata()?;
-        require_private_owner(&current, self.owner)?;
-        require_private_owner(&held, self.owner)?;
-        if (current.dev(), current.ino()) != (held.dev(), held.ino()) {
-            return Err(io::Error::other(
-                "managed state no longer names the locked directory",
-            ));
-        }
-        Ok(())
+        validate_directory(&self.path, &self.handle, self.owner)
+    }
+
+    fn witness(&self) -> io::Result<DirectoryWitness> {
+        self.validate()?;
+        Ok(DirectoryWitness {
+            path: self.path.clone(),
+            hold: self.handle.try_clone()?,
+            owner: self.owner,
+        })
+    }
+}
+
+struct DirectoryWitness {
+    path: PathBuf,
+    hold: File,
+    owner: u32,
+}
+
+fn validate_directory(path: &Path, handle: &File, owner: u32) -> io::Result<()> {
+    if owner != rustix::process::geteuid().as_raw() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "managed state belongs to a different service account",
+        ));
+    }
+    private(path, true)?;
+    let current = fs::symlink_metadata(path)?;
+    let held = handle.metadata()?;
+    require_private_owner(&current, owner)?;
+    require_private_owner(&held, owner)?;
+    if (current.dev(), current.ino()) != (held.dev(), held.ino()) {
+        return Err(io::Error::other(
+            "managed state no longer names the held directory",
+        ));
+    }
+    Ok(())
+}
+
+/// Open descriptors keep the original inodes from being reused. They
+/// confer no exclusive lock after the source Scope is dropped.
+pub(crate) struct ScopeWitness {
+    ssdb: DirectoryWitness,
+    auth: DirectoryWitness,
+}
+
+impl ScopeWitness {
+    pub(crate) fn check_original_paths(&self) -> io::Result<()> {
+        validate_directory(&self.ssdb.path, &self.ssdb.hold, self.ssdb.owner)?;
+        validate_directory(&self.auth.path, &self.auth.hold, self.auth.owner)
     }
 }
 
@@ -94,6 +127,15 @@ impl Scope {
     pub(crate) fn validate(&self) -> io::Result<()> {
         self.validate_ssdb()?;
         self.auth.validate()
+    }
+
+    pub(crate) fn witness(&self) -> io::Result<ScopeWitness> {
+        let witness = ScopeWitness {
+            ssdb: self.ssdb.witness()?,
+            auth: self.auth.witness()?,
+        };
+        witness.check_original_paths()?;
+        Ok(witness)
     }
 
     pub(crate) fn validate_ssdb(&self) -> io::Result<()> {
@@ -165,6 +207,26 @@ mod tests {
             Scope::acquire(&ssdb, &auth).err().unwrap().kind(),
             io::ErrorKind::WouldBlock
         );
+    }
+
+    #[test]
+    fn closed_witness_pins_directories_without_reserving_the_lock() {
+        let f = Fixture::new();
+        let ssdb = f.0.join("ssdb");
+        let auth = f.0.join("auth");
+        let owner = Scope::acquire(&ssdb, &auth).unwrap();
+        let witness = owner.witness().unwrap();
+        drop(owner);
+        let next = Scope::acquire(&ssdb, &auth).unwrap();
+        witness.check_original_paths().unwrap();
+        drop(next);
+
+        fs::rename(&auth, f.0.join("auth-old")).unwrap();
+        Fixture::dir(&auth);
+        assert!(witness.check_original_paths().is_err());
+        // The comparison refused a different inode, not the pathname
+        // itself or some stale lock that prohibited acquiring it.
+        assert!(Scope::acquire(&ssdb, &auth).is_ok());
     }
 
     #[test]

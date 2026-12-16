@@ -86,6 +86,24 @@ pub struct BaseShutdownEvidence {
     pub auth_exit: (Instance, std::process::ExitStatus),
 }
 
+/// An observed close with held directory identities, but no service custody
+/// or retained cooperative lock. The observation is process-local.
+pub struct ClosedBase {
+    evidence: BaseShutdownEvidence,
+    scope: crate::deployment_scope::ScopeWitness,
+}
+
+impl ClosedBase {
+    pub fn evidence(&self) -> BaseShutdownEvidence {
+        self.evidence
+    }
+
+    /// Does not re-lock the directories or prove anything about processes.
+    pub fn check_original_state(&self) -> std::io::Result<()> {
+        self.scope.check_original_paths()
+    }
+}
+
 /// A recommendation from owned observations, not a credential or approval.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommissioningStep {
@@ -205,6 +223,18 @@ impl OperatorSession {
         let progress = self.shutdown_progress();
         let report = self.inspect();
         shutdown_evidence(pair, &report, progress)
+    }
+
+    /// Return a restart baseline only for the exact observed shutdown.
+    /// A failure keeps the original session and its cooperative locks.
+    pub fn close_for_reopen(mut self) -> Result<ClosedBase, Box<Self>> {
+        let Some(evidence) = self.shutdown_evidence() else {
+            return Err(Box::new(self));
+        };
+        match self.deployment.scope_witness() {
+            Ok(scope) => Ok(ClosedBase { evidence, scope }),
+            Err(_) => Err(Box::new(self)),
+        }
     }
 
     /// Release the cooperative scope only after an explicitly requested

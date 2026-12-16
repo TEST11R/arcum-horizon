@@ -589,3 +589,10 @@ exits and endpoint cleanup have been confirmed in the held scope. An
 already-empty scope or an earlier invocation's exit is not this proof.
 A signal status is preserved, never translated into successful drain or
 durable recovery. The evidence is not authorization to restart.
+
+`close_for_reopen` preserves the observed shutdown with held, read-only
+references to both original directories. On refusal it returns the same
+operator session and leaves its cooperative locks in place. Successful
+close releases the locks. `ClosedBase::check_original_state` refuses
+replaced directories but does not reacquire locks, inspect host processes
+or constitute empty-scope confirmation.
