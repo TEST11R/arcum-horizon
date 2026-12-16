@@ -4,7 +4,7 @@
 //! Arcum Auth owns credentials, revocation and policy. This client calls the
 //! independent pinned service and interprets only exact scoped decisions.
 //! It neither issues a grant nor authenticates against any local fallback.
-use horizon_core::catalogue::{Name, ServiceKey};
+use horizon_core::catalogue::{AppKey, Name, ServiceKey};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ureq::{
@@ -14,6 +14,7 @@ use ureq::{
 };
 
 pub const READ_ACTION: &str = "mcp.horizon.catalogue.read";
+const REVISION_READ_ACTION: &str = "mcp.horizon.catalogue.revision.read";
 const WITHDRAW_ACTION: &str = "mcp.horizon.catalogue.withdraw";
 const PUBLISH_ACTION: &str = "mcp.horizon.catalogue.publish";
 
@@ -22,6 +23,7 @@ enum CatalogueAction {
     Read,
     Publish,
     Withdraw,
+    RevisionRead,
 }
 
 impl CatalogueAction {
@@ -30,6 +32,7 @@ impl CatalogueAction {
             Self::Read => READ_ACTION,
             Self::Publish => PUBLISH_ACTION,
             Self::Withdraw => WITHDRAW_ACTION,
+            Self::RevisionRead => REVISION_READ_ACTION,
         }
     }
 }
@@ -65,6 +68,16 @@ pub struct Proofs<'a> {
 /// A fresh reply for one exact read. Not a cache entry or destination grant.
 #[derive(Debug, Eq, PartialEq)]
 pub struct ReadDecision(Decision);
+
+/// Fresh permission to observe one deployment's current fence, not its members.
+#[derive(Debug, Eq, PartialEq)]
+pub struct RevisionReadDecision(Decision);
+
+impl RevisionReadDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
 
 /// Independently allowed publication of metadata for an exact service.
 #[derive(Debug, Eq, PartialEq)]
@@ -223,11 +236,52 @@ impl Client {
             .map(WithdrawDecision)
     }
 
+    /// Service discovery and write grants do not imply revision-read access.
+    pub fn catalogue_revision_read(
+        &self,
+        token: &str,
+        principal: &Name,
+        app: &AppKey,
+        proofs: Proofs<'_>,
+    ) -> Result<RevisionReadDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            &app.zone.tenant,
+            &revision_resource_for(app)?,
+            proofs,
+            CatalogueAction::RevisionRead,
+        )
+        .map(RevisionReadDecision)
+    }
+
     fn catalogue_authorize(
         &self,
         token: &str,
         principal: &Name,
         key: &ServiceKey,
+        proofs: Proofs<'_>,
+        action: CatalogueAction,
+    ) -> Result<Decision, Denial> {
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            &key.app.zone.tenant,
+            &resource_for(key)?,
+            proofs,
+            action,
+        )
+    }
+
+    fn catalogue_authorize_resource(
+        &self,
+        token: &str,
+        principal: &Name,
+        tenant: &Name,
+        resource: &str,
         proofs: Proofs<'_>,
         action: CatalogueAction,
     ) -> Result<Decision, Denial> {
@@ -241,8 +295,6 @@ impl Client {
         {
             return Err(Denial::InvalidRequest);
         }
-        let resource = resource_for(key)?;
-        let tenant = &key.app.zone.tenant;
         self.verify_native_health()?;
 
         let introspected: Introspection =
@@ -262,13 +314,13 @@ impl Client {
             proofs.authorize,
             &ActionBody {
                 action: action.as_str(),
-                resource: &resource,
+                resource,
             },
         )?;
         if now_seconds()? >= expires {
             return Err(Denial::Expired);
         }
-        let mut decision = check_decision_for(reply, tenant, &resource, action)?;
+        let mut decision = check_decision_for(reply, tenant, resource, action)?;
         decision.expires_at = expires;
         Ok(decision)
     }
@@ -372,6 +424,17 @@ fn resource_for(key: &ServiceKey) -> Result<String, Denial> {
     .map(Name::as_str)
     .join("/");
     let resource = format!("horizon.catalogue/{path}");
+    if resource.len() > 128 {
+        return Err(Denial::InvalidRequest);
+    }
+    Ok(resource)
+}
+
+fn revision_resource_for(app: &AppKey) -> Result<String, Denial> {
+    let path = [&app.zone.tenant, &app.zone.zone, &app.app, &app.deployment]
+        .map(Name::as_str)
+        .join("/");
+    let resource = format!("horizon.catalogue.revision/{path}");
     if resource.len() > 128 {
         return Err(Denial::InvalidRequest);
     }
