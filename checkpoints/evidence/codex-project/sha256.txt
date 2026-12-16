@@ -6,3 +6,16 @@
 bdad448195b78704f9d65da7ced9bfdd4104fa9de22efa90aba9a7d66b33752a  ../central108.log
 96351c45541ab9152ed6c5514bb639da0edf637ddd63fc34bfa78bd7eb613b49  ../central110.log
 ae4ecc669d4a03e5d6a74b0ef676b34f3fa8475881d731fdad9f415a63a6f175  docs/v37-inventory.tsv
+baf3e6f9b0244d5365788bfb609db16db863f875c888e9445fa0e6adba4f6635  ../worker-build.log
+af0650752edb7113e9430a771f412304b5ac2c08ebbc87a4d1ed0176f8fadcd2  ../worker-tests.log
+e06ed58971b042d2012e1d704952463e0ea9e430040fdbeb9c9c709c79a4a243  ../worker-tests2.log
+f02f56bac1f90b2d282ec694ea6a663503589245e19f86967dce4d60d674904c  ../worker-lint.log
+d6d0de06a5a667048495fe7bd9d721f2961be704dd1e10e6c56bffbab24a283b  ../worker-tree.log
+4b39a388fa87baa4116e9fc4f2e871f440cc7dd6a76302bcf5d9d5c37eb86190  ../worker-recovery.log
+00be34146c00ad55199d58b9159fd381f19af026af6fef5a1f1b6af7b7aa1a1d  ../worker-combined.log
+4c9a503dffe41b262745994371892853ecefe1eac82fd53dee3b719f930ef244  ../worker-combined-lint.log
+a5b91f95ba0bfadbe87b04d59cf85a8986fea64b81547f81a36533fcc615d22d  ../worker-final.log
+9911140eaabe544e70988f243dd79d2e9df7de35e6e7beb35f83ee0be1b8a708  ../worker-final-lint.log
+59afeeb21e64dde6e24b607dec9736d52bbbc5046331f84756d83ab4a522ea64  ../fence.log
+70a249cd471bcafd59d9c7157df7060ed12c7712e906a36363419b5618d2ea03  ../central-worker.log
+f6f118c9503c141cc825528e9e33c42e2301cbce0da56f3f59ae268866270a51  crates/horizon-workforce/Cargo.lock

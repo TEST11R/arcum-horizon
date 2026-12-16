@@ -43,3 +43,52 @@ keep Dot's lifecycle work separate, and preserve the existing migration
 safeguards. Connect H07 eligibility to scoped, verified worker package
 and owner evidence. Keep research disabled and do not grant execution.
 All 11 formal gates remain open.
+
+## H07 signed worker evidence and private approval registry
+
+Parent `c3dd8db38cf4217a03f57b32e2cb1a57f6f01a28`, implementation
+`a8515f95d6b4ebaa8969106377ac265601e78387`. HZ-110 unchanged. Same
+sandbox, toolchain, SSDB pin and CLI as earlier. Commands in Bash from
+the repository root, exit 0 unless marked. Intermediate worker-only runs
+preceded the official client dependency and final combined checks.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+git clone -q https://github.com/TEST11R/mini-horizon.git ../mini # 128 HTTP 503
+git clone -q --no-checkout https://github.com/TEST11R/mini-horizon.git ../mini
+git -C ../mini checkout -q 2366bee760597e47dd683b11d387522b5d18d7a5
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///workspace/mini.insteadOf GIT_CONFIG_VALUE_0=https://github.com/TEST11R/mini-horizon CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --manifest-path crates/horizon-workforce/Cargo.toml >../worker-build.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-tests.log 2>&1) # 101 redundant Clone/Copy derivation on non-Copy denial
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-tests2.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../worker-lint.log 2>&1)
+cargo tree --offline --manifest-path crates/horizon-workforce/Cargo.toml >../worker-tree.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --compile-only >../fence.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../worker-recovery.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-combined.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../worker-combined-lint.log 2>&1)
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-final.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../worker-final-lint.log 2>&1 && cargo fmt --check)
+sh scripts/test-central-read.sh --offline-only >../central-worker.log 2>&1
+rustfmt --edition 2021 --check crates/horizon-store/src/worker_approval.rs scripts/fixtures/ssdb_catalogue.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+sh -n scripts/test-ssdb-catalogue.sh
+git diff --cached --check
+```
+
+Six workforce tests passed with synthetic bytes, ephemeral Mini ML-DSA-65
+signatures, independent test owner signatures and injected approval read
+results. The locked combined graph passed with zeroize 1.8.2 after the
+preliminary standalone build selected 1.9.2. See the [architecture
+notes](../../../docs/ARCHITECTURE.md#signed-worker-preview-and-native-approval-revision).
+The catalogue lane passed 63 Rust tests plus four GRID tests including
+physical approval schema, unique identity, revocation, stale CAS denial
+and reopen. The official client checked private enrollment and pre-I/O
+denials. Central passed 86 library cases, one CLI and the separately run
+Auth descriptor case. Signed package pair and standalone Sentinel CLI
+fixtures remain unrun. No actual client row exchange or worker execution.
+
+### Continuation prompt
+
+Check both heads. Continue project work H01–H11, including H07 exact
+Auth binding and atomic assignment, idempotent revocation and receipts
+under concurrent capacity limits. Preserve the Mini destination boundary,
+keep unknown writes unreplayed and use the pinned native tools. Live
+client reconciliation, custody and isolation remain unqualified. No
+deployment or formal acceptance (0/11).
