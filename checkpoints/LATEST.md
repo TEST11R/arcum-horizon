@@ -30,3 +30,5 @@ Codex exact heartbeat read authorization evidence is in [the project evidence](e
 Codex heartbeat resource evidence is in [the project evidence](evidence/codex-project/README.md#reconstructible-heartbeat-read-resource). Canonical checkpoint remains HZ-146.
 
 Codex heartbeat enrollment isolation evidence is in [the project evidence](evidence/codex-project/README.md#heartbeat-read-resource-enrollment-isolation). Canonical checkpoint remains HZ-146.
+
+Codex H01 license screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-v37-archive-licensing-metadata-screening). Canonical checkpoint remains HZ-146.

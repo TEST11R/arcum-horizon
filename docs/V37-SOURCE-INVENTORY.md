@@ -79,3 +79,9 @@ the generated TSV without replacing the checked-in evidence.
   split, unusual or unrecognized credentials. No matched values are stored.
 * H01 remains open for dependency and license review, compatibility tests
   and behavior-level verification against the referenced modules.
+
+## Archive licensing metadata screening
+
+The exact owner archive was screened locally by examining ZIP member names and searching member bytes for common licensing markers. The archive SHA-256 was `773ee0d37940567d4d6dd8a70ebc04f5bf77f3de49d6c88c47930d83e88a3a1f`. All 198 file members passed CRC checks. No file name matched LICENSE, LICENCE, COPYING or NOTICE, including common extensions. A search for SPDX identifiers, copyright, rights-reserved and common MIT, Apache and GPL license labels found one member, `arcum-horizon-v37/arcum-workers-v9/public/horizon.html`. Inspection found `copyright` in CSS class names and markup. It did not identify a license grant.
+
+This screening does not establish the license or ownership of the archive, its embedded material, or upstream dependencies. It is not a legal review or a secret scan. Owner provenance and rights clarification, individual dependency license review and behavioral compatibility remain open before H01 acceptance. No archive code was executed.

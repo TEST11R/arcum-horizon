@@ -383,3 +383,30 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: continue authenticated Central-to-Mini handoff, isolation and live Auth and native receipt verification in an authorized lab. Preserve unknown outcomes and never replay writes. Respect the upstream ANP and ZERO gates. Formal acceptance 0/11.
+
+## H01 v3.7 archive licensing metadata screening
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`. Archive SHA-256 `773ee0d37940567d4d6dd8a70ebc04f5bf77f3de49d6c88c47930d83e88a3a1f`. Python 3 standard-library ZIP CRC, file-name and common marker screening exited 0 across 198 members, with no LICENSE, LICENCE, COPYING or NOTICE named files. One HTML member contained copyright as a CSS/markup class; no license grant was identified by the screening. See `docs/V37-SOURCE-INVENTORY.md` for limits. This is not legal review or secret scanning. Owner rights clarification and dependency license review remain open. The archive was not executed.
+
+Exact commands from repository root:
+
+```sh
+python3 - <<'PY'
+import zipfile,re,hashlib
+p='arcum-horizon-v37-source.zip'
+with open(p,'rb') as f: print('sha256',hashlib.file_digest(f,'sha256').hexdigest())
+with zipfile.ZipFile(p) as z:
+ files=[x for x in z.infolist() if not x.is_dir()]
+ print('files',len(files),'crc_failure',z.testzip())
+ terms=re.compile(rb'(?i)\b(?:SPDX-License-Identifier|licensed under|copyright|all rights reserved|MIT License|Apache License|GNU General Public License)\b')
+ matches=[]
+ for i in files:
+  if i.file_size<=2000000 and terms.search(z.read(i)): matches.append(i.filename)
+ print('license_marker_file_count',len(matches))
+ for name in matches: print(name)
+ print('license_named_files',sum(bool(re.search(r'(^|/)(licen[cs]e|copying|notice)(\.|$)',x.filename,re.I)) for x in files))
+PY
+unzip -p arcum-horizon-v37-source.zip arcum-horizon-v37/arcum-workers-v9/public/horizon.html | rg -in 'SPDX-License-Identifier|licensed under|copyright|all rights reserved|MIT License|Apache License|GNU General Public License' | cut -c1-240
+```
+
+Both commands exited 0. Next builder: complete owner rights and dependency license review, and continue H07/H08 authenticated Mini integration, isolation and live Auth/native verification under existing release gates. Formal acceptance remains 0/11.
