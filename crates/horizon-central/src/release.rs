@@ -18,6 +18,33 @@ pub enum ReleaseError {
     InvalidSignature,
 }
 
+/// Prepare the exact existing detached-signature payload from independently
+/// obtained role digests. This neither reads binaries nor grants approval.
+pub fn unsigned_manifest(
+    sequence: u64,
+    ssdb: [u8; 32],
+    auth: [u8; 32],
+) -> Result<[u8; MANIFEST_LEN], ReleaseError> {
+    check_fields(sequence, ssdb, auth)?;
+    Ok(encode_manifest(sequence, ssdb, auth))
+}
+
+fn check_fields(sequence: u64, ssdb: [u8; 32], auth: [u8; 32]) -> Result<(), ReleaseError> {
+    if sequence == 0 || ssdb == [0; 32] || auth == [0; 32] || ssdb == auth {
+        return Err(ReleaseError::InvalidManifest);
+    }
+    Ok(())
+}
+
+fn encode_manifest(sequence: u64, ssdb: [u8; 32], auth: [u8; 32]) -> [u8; MANIFEST_LEN] {
+    let mut manifest = [0; MANIFEST_LEN];
+    manifest[..8].copy_from_slice(DOMAIN);
+    manifest[8..16].copy_from_slice(&sequence.to_be_bytes());
+    manifest[16..48].copy_from_slice(&ssdb);
+    manifest[48..80].copy_from_slice(&auth);
+    manifest
+}
+
 /// A receipt for one operator-pinned release. The key and expected sequence
 /// must be provisioned independently of the package and request input.
 pub struct VerifiedRelease {
@@ -49,9 +76,7 @@ impl VerifiedRelease {
         let sequence = u64::from_be_bytes(manifest[8..16].try_into().unwrap());
         let ssdb: [u8; 32] = manifest[16..48].try_into().unwrap();
         let auth: [u8; 32] = manifest[48..80].try_into().unwrap();
-        if sequence == 0 || ssdb == [0; 32] || auth == [0; 32] || ssdb == auth {
-            return Err(ReleaseError::InvalidManifest);
-        }
+        check_fields(sequence, ssdb, auth)?;
         if sequence != expected_sequence {
             return Err(ReleaseError::WrongSequence);
         }
@@ -95,11 +120,7 @@ pub(crate) fn fixture_release(
 ) -> ([u8; MANIFEST_LEN], [u8; 64], [u8; 32]) {
     use ring::signature::{Ed25519KeyPair, KeyPair};
     let key = Ed25519KeyPair::from_seed_unchecked(&[31; 32]).unwrap();
-    let mut manifest = [0; MANIFEST_LEN];
-    manifest[..8].copy_from_slice(DOMAIN);
-    manifest[8..16].copy_from_slice(&sequence.to_be_bytes());
-    manifest[16..48].copy_from_slice(&ssdb);
-    manifest[48..80].copy_from_slice(&auth);
+    let manifest = encode_manifest(sequence, ssdb, auth);
     (
         manifest,
         key.sign(&manifest).as_ref().try_into().unwrap(),

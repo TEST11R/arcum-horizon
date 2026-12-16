@@ -1,5 +1,4 @@
-# Current checkpoint: HZ-095
+# Current checkpoint: HZ-096
 
-See [HZ-095](HZ-095.md) and [evidence](evidence/HZ-095/results.tsv).
-Bind managed SSDB readiness to a separate private catalogue enrollment.
+See [HZ-096](HZ-096.md) and [evidence](evidence/HZ-096/results.tsv).
 No deployment; formal acceptance 0/11.

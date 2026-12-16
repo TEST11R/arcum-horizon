@@ -118,6 +118,29 @@ status=$?
 set -e
 [ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^PACKAGE_REFUSED " "$work/check.err" || exit 1
 echo "PACKAGE-PREFLIGHT-CLI-REFUSALS-PASS"
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-signing-payload --locked --offline
+python3 - "$CARGO_TARGET_DIR/debug/horizon-signing-payload" <<'CHECK_PAYLOAD'
+import struct
+import subprocess
+import sys
+
+tool = sys.argv[1]
+ssdb, auth = "12" * 32, "34" * 32
+run = lambda *args: subprocess.run([tool, *args], capture_output=True, timeout=5)
+ok = run("258", ssdb, auth)
+assert ok.returncode == 0 and not ok.stderr
+assert ok.stdout == b"AHZREL01" + struct.pack(">Q", 258) + bytes.fromhex(ssdb + auth)
+for args in [
+    ("0", ssdb, auth), ("0258", ssdb, auth), ("+258", ssdb, auth),
+    ("18446744073709551616", ssdb, auth), ("258", ssdb, ssdb),
+    ("258", "00" * 32, auth), ("258", "AB" * 32, auth),
+    ("258", ssdb[:-1], auth), ("258", ssdb, auth, "extra"),
+]:
+    refused = run(*args)
+    assert refused.returncode == 2 and not refused.stdout
+print("UNSIGNED-SIGNING-PAYLOAD-WIRE-AND-REFUSALS-PASS")
+CHECK_PAYLOAD
+
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
 python3 "$root/scripts/fixtures/auth_tls_contract.py" "$CARGO_TARGET_DIR/debug/examples/lab_probe"

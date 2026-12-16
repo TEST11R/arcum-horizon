@@ -325,3 +325,15 @@ and must be a different app path from Auth's enrollment, even if both apps
 carry the same catalogue schema. This guards placement and use of separate
 app endpoints; it does not attest independent OS custodians or a live
 successful canary.
+
+### Offline signature handoff
+
+`horizon-signing-payload SEQUENCE SSDB_SHA256 AUTH_SHA256` emits only
+the canonical 80-byte unsigned base record on standard output. Use
+independently confirmed component digests in SSDB/Auth order. Redirect it
+to a new staging file and discard output on nonzero exit. The command
+never opens binaries, signs, handles private keys, or authorizes startup.
+The independent signing operator reviews the two hashes and exact
+sequence before signing the raw record. Keep using
+`horizon-package-check` to verify the resulting signed bytes and the
+actual root-controlled packages before any managed startup.
