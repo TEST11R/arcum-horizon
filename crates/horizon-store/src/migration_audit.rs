@@ -170,29 +170,47 @@ fn compare_backfill(
     source: &Captured,
     candidate: &Captured,
 ) -> Result<MigrationComparison, Error> {
-    if candidate.generation <= source.generation
-        || source.counts != candidate.counts
-        || source.rows.len() != candidate.rows.len()
-    {
-        return Err(Error::Rejected);
-    }
-    for (old, new) in source.rows.iter().zip(&candidate.rows) {
-        if old.row != new.row
-            || old.values.len() != COLUMNS.len()
-            || new.values.get(..6) != Some(old.values.as_slice())
-        {
-            return Err(Error::Rejected);
-        }
-        let (_, marker) = classify(tenant, old)?;
-        if new.values.get(6..) != Some(&[Scalar::Text(marker)]) {
-            return Err(Error::Schema);
-        }
+    if !pending_backfill(tenant, source, candidate)?.is_empty() {
+        return Err(Error::Schema);
     }
     Ok(MigrationComparison {
         source_generation: source.generation,
         candidate_generation: candidate.generation,
         counts: source.counts,
     })
+}
+
+/// A row with the correct marker is already reconciled. Only native NULL
+/// is eligible for fill; a conflicting non-null value must never be repaired
+/// by silently overwriting evidence. Verify the whole catalogue first.
+fn pending_backfill(
+    tenant: &Name,
+    source: &Captured,
+    candidate: &Captured,
+) -> Result<Vec<(usize, String)>, Error> {
+    if candidate.generation <= source.generation
+        || source.counts != candidate.counts
+        || source.rows.len() != candidate.rows.len()
+    {
+        return Err(Error::Rejected);
+    }
+    let mut pending = Vec::new();
+    for (index, (old, new)) in source.rows.iter().zip(&candidate.rows).enumerate() {
+        if old.row != new.row
+            || new.version < old.version
+            || old.values.len() != COLUMNS.len()
+            || new.values.get(..6) != Some(old.values.as_slice())
+        {
+            return Err(Error::Rejected);
+        }
+        let (_, marker) = classify(tenant, old)?;
+        match new.values.get(6..) {
+            Some([Scalar::Null]) => pending.push((index, marker)),
+            Some([Scalar::Text(actual)]) if actual == &marker => (),
+            _ => return Err(Error::Schema),
+        }
+    }
+    Ok(pending)
 }
 
 fn count_native(
@@ -532,6 +550,42 @@ mod tests {
         }
         assert!(compare_backfill(&t, &before, &projected(9, vec![])).is_err());
         assert!(compare_backfill(&t, &before, &projected(8, vec![mapped])).is_err());
+    }
+
+    #[test]
+    fn resume_only_plans_nulls_and_rejects_conflicting_non_null_markers() {
+        let t = tenant();
+        let mut source_rows = vec![service(true), service(false)];
+        source_rows[1].row = 2;
+        source_rows[1].values[0] = Scalar::Text("a|eu|shop|one|retired".into());
+        let counts = AuditCounts {
+            active: 1,
+            tombstones: 1,
+            ..AuditCounts::default()
+        };
+        let source = Captured {
+            generation: 8,
+            rows: source_rows,
+            counts,
+        };
+        let mut rows = source.rows.clone();
+        rows[0].values.push(Scalar::Text("a|eu|shop|one|".into()));
+        rows[1].values.push(Scalar::Null);
+        let mut candidate = Captured {
+            generation: 9,
+            rows,
+            counts,
+        };
+        assert_eq!(
+            pending_backfill(&t, &source, &candidate),
+            Ok(vec![(1, "-".into())])
+        );
+        assert!(compare_backfill(&t, &source, &candidate).is_err());
+        candidate.rows[0].values[6] = Scalar::Text("foreign".into());
+        assert!(pending_backfill(&t, &source, &candidate).is_err());
+        candidate.rows[0].values[6] = Scalar::Text("a|eu|shop|one|".into());
+        candidate.rows[1].version = 1;
+        assert!(pending_backfill(&t, &source, &candidate).is_err());
     }
 
     #[test]
