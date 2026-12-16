@@ -573,9 +573,31 @@ impl Auth {
 }
 
 fn check_auth_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
-    let socket = horizon_store::private_enrollment_socket(connection)
-        .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))?;
-    check_managed_socket(ssdb_state, &socket)
+    check_managed_enrollment(ssdb_state, connection)?;
+    horizon_store::validate_private_enrollment(connection)
+        .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))
+}
+
+fn check_managed_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
+    if connection.file_name() != Some(std::ffi::OsStr::new("connection")) {
+        return Err(invalid(
+            "SSDB enrollment must use the engine's exact descriptor path",
+        ));
+    }
+    let expected_socket = connection.with_file_name("nsoe.sock");
+    let expected_seed = connection.with_file_name("seed");
+    check_managed_socket(ssdb_state, &expected_socket)?;
+    let (socket, seed) = horizon_store::private_enrollment_paths(connection)
+        .map_err(|_| invalid("invalid private SSDB enrollment descriptor"))?;
+    if socket.as_os_str() != expected_socket.as_os_str()
+        || seed.as_os_str() != expected_seed.as_os_str()
+    {
+        return Err(invalid(
+            "SSDB descriptor references another application or state",
+        ));
+    }
+    private(&seed, false)?;
+    Ok(())
 }
 
 /// Signal an exclusive child, not an externally supplied PID. Opening the
@@ -819,8 +841,8 @@ mod tests {
         let database = dirpath.join("db");
         let other = dirpath.join("other");
         let auth_state = dirpath.join("auth");
-        let key = dirpath.join("test-seed");
-        let connection = dirpath.join("connection");
+        let key = database.join("apps/auth/seed");
+        let connection = database.join("apps/auth/connection");
         for root in [&database, &other] {
             dir(root);
             dir(&root.join("apps"));
