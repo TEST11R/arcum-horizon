@@ -41,4 +41,12 @@ SSDBCONN1
 profile=private
 DESCRIPTOR
 refuse partial-descriptor "$work/partial.connection" "$unusable"
+ssdb=$(realpath "${SSDB_BIN:?set SSDB_BIN to the verified SSDB-GRID executable}")
+[ -f "$ssdb" ] && [ -x "$ssdb" ]
+test "$(sha256sum < "$ssdb" | cut -d ' ' -f1)" = "${SSDB_SHA256:?supply the independently verified SSDB binary digest}"
+deployment="$work/ssdb"
+"$ssdb" init "$deployment"
+vault=$("$ssdb" enroll "$deployment" sealed vault)
+test "$vault" = "$deployment/apps/sealed/connection"
+refuse vault-profile "$vault"     'arcum-auth: refused: a VAULT profile is not an ordinary auth rack; credentials stay sealed'
 echo "HZ-AUTH-NATIVE-REFUSAL-PASS (negative startup only; no Auth listener)"
