@@ -161,12 +161,14 @@ pub struct BoundedRequest {
     key: RequestKey,
     ingress: Name,
     observed_body_bytes: u64,
+    received_at_ms: u64,
     expires_at_ms: u64,
+    manifest_digest: [u8; 32],
 }
 
 impl CheckedHead {
     /// Check the exact manifest resource limits against the local transport's
-    /// observed byte count and monotone request timing from its trusted clock.
+    /// observed byte count and request timing from the same trusted clock.
     /// This structural check alone does not validate publication or a grant.
     pub fn check_manifest(
         self,
@@ -175,7 +177,7 @@ impl CheckedHead {
         now_ms: u64,
         observed_body_bytes: u64,
     ) -> Result<BoundedRequest, Error> {
-        config.validate().map_err(|_| Error::Policy)?;
+        let manifest_digest = config.digest().map_err(|_| Error::Policy)?;
         if self.request != config.route.request || self.ingress != config.route.ingress {
             return Err(Error::Policy);
         }
@@ -198,7 +200,9 @@ impl CheckedHead {
             key: self.request,
             ingress: self.ingress,
             observed_body_bytes,
+            received_at_ms,
             expires_at_ms,
+            manifest_digest,
         })
     }
 }
@@ -208,11 +212,23 @@ impl BoundedRequest {
         &self.key
     }
 
-    pub fn candidate_inputs(
+    pub fn bind_publication<'a>(
+        self,
+        published: &'a crate::gateway_manifest::PublishedConfig<'a>,
+        now_ms: u64,
+    ) -> Result<PublishedRequest<'a>, Error> {
+        check_publication(&self, published, now_ms)?;
+        Ok(PublishedRequest {
+            bounded: self,
+            published,
+        })
+    }
+
+    fn candidate_inputs(
         &self,
         now_ms: u64,
     ) -> Result<(&RequestKey, horizon_core::gateway::IngressFacts<'_>), Error> {
-        if now_ms >= self.expires_at_ms {
+        if !(self.received_at_ms..self.expires_at_ms).contains(&now_ms) {
             return Err(Error::Deadline);
         }
         Ok((
@@ -224,5 +240,45 @@ impl BoundedRequest {
                 observed_body_bytes: self.observed_body_bytes,
             },
         ))
+    }
+}
+
+fn check_publication(
+    request: &BoundedRequest,
+    published: &crate::gateway_manifest::PublishedConfig<'_>,
+    now_ms: u64,
+) -> Result<(), Error> {
+    if request.manifest_digest != published.digest() {
+        return Err(Error::Policy);
+    }
+    request.candidate_inputs(now_ms)?;
+    published
+        .gateway_snapshot(now_ms)
+        .map_err(|_| Error::Policy)?;
+    Ok(())
+}
+
+/// The checked request remains tied to the exact approved native pointer.
+/// This is still only local input to Sentinel advice, not forwarding access.
+pub struct PublishedRequest<'a> {
+    bounded: BoundedRequest,
+    published: &'a crate::gateway_manifest::PublishedConfig<'a>,
+}
+
+impl PublishedRequest<'_> {
+    pub fn selection(
+        &self,
+        now_ms: u64,
+    ) -> Result<
+        (
+            &crate::gateway_manifest::PublishedConfig<'_>,
+            &RequestKey,
+            horizon_core::gateway::IngressFacts<'_>,
+        ),
+        Error,
+    > {
+        check_publication(&self.bounded, self.published, now_ms)?;
+        let (key, ingress) = self.bounded.candidate_inputs(now_ms)?;
+        Ok((self.published, key, ingress))
     }
 }

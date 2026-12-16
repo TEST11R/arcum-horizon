@@ -195,7 +195,7 @@ impl GatewayHealth<'_> {
 /// Pure advisory composition over verified publication and exact canonical
 /// producer reports. No later forwarding, retry or application access follows.
 #[cfg(all(feature = "managed-collector", target_os = "linux"))]
-pub fn advise(
+fn advise(
     published: &horizon_central::gateway_manifest::PublishedConfig<'_>,
     request: &horizon_core::gateway::RequestKey,
     ingress: horizon_core::gateway::IngressFacts<'_>,
@@ -221,6 +221,18 @@ pub fn advise(
         exposure: published.manifest().exposure.clone(),
         limits: published.manifest().limits,
     })
+}
+
+/// Consume checked native publication plus exact HTTP request metadata and
+/// signed service observations. This returns only local routing advice.
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+pub fn advise_checked(
+    request: &horizon_central::gateway_ingress::PublishedRequest<'_>,
+    evidence: &[&GatewayHealth<'_>],
+    now_ms: u64,
+) -> Result<GatewayAdvice, Error> {
+    let (published, target, ingress) = request.selection(now_ms).map_err(|_| Error::NotEligible)?;
+    advise(published, target, ingress, evidence, now_ms)
 }
 
 #[cfg(all(feature = "managed-collector", target_os = "linux"))]
