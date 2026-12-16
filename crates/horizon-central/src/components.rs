@@ -878,6 +878,23 @@ mod tests {
         // A valid fixture signature never authorizes an unprivileged install.
         // This path is inside the caller-created disposable state directory.
         assert!(PackageBinary::open(&staged, &release, PackageRole::Ssdb).is_err());
+        {
+            use std::io::Write;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(signed_binary(&staged, PackageRole::Ssdb).is_ok());
+            let mut file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&staged)
+                .unwrap();
+            file.seek(SeekFrom::End(-1)).unwrap();
+            let mut byte = [0];
+            file.read_exact(&mut byte).unwrap();
+            file.seek(SeekFrom::End(-1)).unwrap();
+            file.write_all(&[byte[0] ^ 1]).unwrap();
+        }
+        assert!(signed_binary(&staged, PackageRole::Ssdb).is_err());
         let ssdb = Ssdb::new(
             signed_binary(&ssdb_path, PackageRole::Ssdb).unwrap(),
             deployment,

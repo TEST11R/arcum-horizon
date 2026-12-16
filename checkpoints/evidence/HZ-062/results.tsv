@@ -1,0 +1,11 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and local tree	0	4b6e014b659808b7953719931db57b66d4408ffd; 5a974d514053b64ebf23cd29efeb3cb06d9de73a
+auth artifact	verified HZ-061 canonical build	0	92272950898602ae463ea1f7c25468e409ca6694; SHA256 1cb4ed65589314c0e742c8e5b33ce76eae9b9ff508a638568b87ca648c9d9983
+SSDB artifact	verified HZ-059 canonical build	0	c79369139058319d808599322df94fa7bd1aa439; SHA256 c6ed9392e1ab80ec6c050da08673ae8b2cf1edf33ee385deccfb64ed846721ef
+intermediate	sh scripts/test-central-read.sh with both build artifacts	0	65 Rust plus 2 real-binary/descriptor fixtures, 42 TLS cases, strict Clippy; log SHA256 066a251b03251122b0bdb95f4e122b7c1f0cc606f0dadcc0979f0464d23b5676
+negative digest	wrong AUTH_PACKAGE_SHA256 sh scripts/test-central-read.sh	1	refused before fixture execution
+parallel retry before lock fix	sh scripts/test-central-read.sh	101	prior scope-lock test intermittently reported busy after drop; log SHA256 6a55188c8e724c4be8d7a47855ef779528d791ef2f1739156bac57cde9216d23
+final parallel	sh scripts/test-central-read.sh with both build artifacts	0	66 Rust plus 2 real-binary/descriptor fixtures, 42 TLS cases and strict Clippy; log SHA256 8e9369f08be775c3557486d13ece7975c44caf322f74f566b62c9c0439460f19
+lock repeat	exact Central test binary --test-threads=8 (12 repetitions)	0	66 passes each; 2 separately qualified fixtures excluded; summary SHA256 48b10033020bee2a4f16a7319703a19e8709766333c553f5d6fc229d6c036282
+checks	sh -n; rustfmt --check; git diff --cached --check	0	clean changed files
+runtime	not run	n/a	fixture signature only; no real process launch, production custody, readiness or deployment; 0/11

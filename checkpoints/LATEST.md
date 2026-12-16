@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-061
+# Current checkpoint: HZ-062
 
-See [HZ-061](HZ-061.md) and [test evidence](evidence/HZ-061/results.tsv).
-The real pinned Arcum Auth executable refuses unavailable or sealed native
-custody, including after retry, without falling back or opening listeners.
-Actual service readiness and deployment are unverified. Acceptance: 0/11.
+See [HZ-062](HZ-062.md) and [test evidence](evidence/HZ-062/results.tsv).
+Real Auth and SSDB packages passed disposable signed-artifact preflight;
+swaps, byte changes and unprivileged package custody were denied.
+No services started or deployed. Formal acceptance remains 0/11.

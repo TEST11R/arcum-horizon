@@ -44,6 +44,15 @@ impl LockedDirectory {
     }
 }
 
+impl Drop for LockedDirectory {
+    fn drop(&mut self) {
+        // A concurrent child may briefly inherit the open description between
+        // fork and exec despite CLOEXEC. Scope ownership has ended: release the
+        // lock explicitly so the inherited descriptor cannot keep it busy.
+        let _ = flock(&self.handle, FlockOperation::Unlock);
+    }
+}
+
 pub(crate) struct Scope {
     ssdb: LockedDirectory,
     auth: LockedDirectory,
@@ -112,6 +121,28 @@ mod tests {
         independent.validate().unwrap();
         drop(owner);
         assert!(Scope::acquire(&a, &b).is_ok());
+    }
+
+    #[test]
+    fn releasing_scope_releases_locks_even_if_descriptors_are_still_duplicated() {
+        let f = Fixture::new();
+        let ssdb = f.0.join("ssdb");
+        let auth = f.0.join("auth");
+        let owner = Scope::acquire(&ssdb, &auth).unwrap();
+        let inherited_ssdb = owner.ssdb.handle.try_clone().unwrap();
+        let inherited_auth = owner.auth.handle.try_clone().unwrap();
+        assert_eq!(
+            Scope::acquire(&ssdb, &auth).err().unwrap().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(owner);
+        let next = Scope::acquire(&ssdb, &auth).unwrap();
+        next.validate().unwrap();
+        drop((inherited_ssdb, inherited_auth));
+        assert_eq!(
+            Scope::acquire(&ssdb, &auth).err().unwrap().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 
     #[test]

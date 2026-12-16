@@ -211,3 +211,20 @@ diagnosis before listener startup. It checks that initial and repeat failure
 leave no local file-backed rack or workload socket. Only disposable Auth
 state is created. This proves neither positive native service startup
 nor a signed managed deployment, shutdown or rollback.
+
+### Exact binary pair in signed preflight (HZ-062)
+
+The optional `AUTH_PACKAGE_BIN` lane in `scripts/test-central-read.sh`
+binds the separately verified Auth and SSDB digests to one disposable
+release signing key. It checks real file handles, role assignment and
+planned launch against an actual native private enrollment. The fixture
+also checks that signature validity does not waive production path
+ownership and that changing the staged bytes invalidates the file check.
+Do not admit the fixture key as operator authority. Command construction
+does not execute either binary or qualify managed startup.
+
+A dropped deployment scope explicitly unlocks the owned directory handle.
+A briefly inherited descriptor does not extend the previous operator's
+lease. This is cooperative locking only: unlocking does not prove that
+owned processes have exited or let another operator skip empty-scope
+confirmation.
