@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-077
+# Current checkpoint: HZ-078
 
-See [HZ-077](HZ-077.md) and [evidence](evidence/HZ-077/results.tsv).
-Offline proof runners use a verified official libssdb snapshot.
+See [HZ-078](HZ-078.md) and [evidence](evidence/HZ-078/results.tsv).
+Managed Sentinel proofs now build only the exact verified upstream inputs.
 No native data path or deployment qualification; acceptance 0/11.

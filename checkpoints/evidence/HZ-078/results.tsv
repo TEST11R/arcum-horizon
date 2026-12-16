@@ -1,0 +1,3 @@
+check	exit	observed
+Sentinel source snapshot	0	exact seven files staged; extra target and config excluded; altered workspace, altered verifier and symlink refused
+managed Sentinel verifier	0	23 library and 3 lab CLI tests; strict Clippy and formatting; real signed kernel sample over child pipes

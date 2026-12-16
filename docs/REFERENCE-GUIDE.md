@@ -46,3 +46,11 @@ separate Central lock is still used for Central tests. The runners do not
 load a build script or Cargo configuration from the supplied SSDB checkout.
 Use `SSDB_SOURCE=/path/to/pinned/source sh scripts/test-libssdb-inputs.sh`
 to verify the staging boundary without an engine or listener.
+
+The Sentinel proof runner also builds its three upstream leaf crates from
+a verified private copy of the exact `06ade2e` crate and workspace
+inputs. The local reduced workspace retains the checked package metadata
+without trying to build the rest of upstream. Use
+`SENTINEL_SOURCE=/path/to/pinned/source sh scripts/test-sentinel-inputs.sh`
+to check the boundary. This pins the upstream source inputs, not a full
+standalone Sentinel release or live native-store run.
