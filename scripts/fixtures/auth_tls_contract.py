@@ -30,8 +30,8 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
     revision = mode.startswith("revision-")
     action = REVISION if revision else WITHDRAW if withdraw else PUBLISH if publish else ACTION
     resource = REVISION_RESOURCE if revision else RESOURCE
-    echoed_resource = resource + "-foreign" if mode == "revision-wrong-deployment" else resource
-    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION}.get(mode, action)
+    echoed_resource = resource + "-foreign" if mode in {"revision-wrong-deployment", "read-wrong-service"} else resource
+    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION, "read-revision-token": REVISION}.get(mode, action)
     echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH, "revision-service-echo": ACTION}.get(mode, action)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -142,6 +142,8 @@ def main():
             ("revision-service-token", "deny:WrongScope", inspect),
             ("revision-service-echo", "deny:WrongScope", full),
             ("revision-wrong-deployment", "deny:WrongScope", full),
+            ("read-wrong-service", "deny:WrongScope", full),
+            ("read-revision-token", "deny:WrongScope", inspect),
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)
 

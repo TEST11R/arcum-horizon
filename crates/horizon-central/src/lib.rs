@@ -379,6 +379,116 @@ mod tests {
     }
 
     #[test]
+    fn named_read_requires_all_grants_before_io_and_hides_partial_results() {
+        let first = key();
+        let mut second = first.clone();
+        second.service = name("notes");
+        let selected = NamedServices::new(&[&second, &first]).unwrap();
+        let tenant = &first.app.zone.tenant;
+        let reached = Cell::new(0);
+        let load = || -> Result<Vec<Option<i64>>, ReadError> {
+            panic!("no native read until all decisions are granted and unexpired");
+        };
+        assert_eq!(
+            gated_named(
+                &name("foreign"),
+                &selected,
+                |_, _| -> Result<(), ReadError> { panic!("do not authorize across tenants") },
+                |_| true,
+                load
+            ),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(
+            gated_named(
+                tenant,
+                &selected,
+                |i, key| {
+                    reached.set(reached.get() + 1);
+                    assert_eq!(key, selected.keys()[i]);
+                    if i == 0 {
+                        Ok(i)
+                    } else {
+                        Err(ReadError::Denied)
+                    }
+                },
+                |_| true,
+                load
+            ),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(reached.get(), 2);
+        assert_eq!(
+            gated_named(tenant, &selected, |i, _| Ok(i), |i| *i == 0, load),
+            Err(ReadError::Denied)
+        );
+        let fresh = Cell::new(true);
+        assert_eq!(
+            gated_named(
+                tenant,
+                &selected,
+                |i, _| Ok(i),
+                |i| *i == 0 || fresh.get(),
+                || {
+                    fresh.set(false);
+                    Ok(vec![Some(4), None])
+                }
+            ),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(
+            gated_named(
+                tenant,
+                &selected,
+                |_, _| Ok(()),
+                |_| true,
+                || -> Result<Vec<Option<i64>>, ReadError> { Err(ReadError::Unavailable) }
+            ),
+            Err(ReadError::Unavailable)
+        );
+        assert_eq!(
+            gated_named(
+                tenant,
+                &selected,
+                |_, _| Ok(()),
+                |_| true,
+                || Ok(vec![None, Some(4)])
+            ),
+            Ok(vec![None, Some(4)])
+        );
+    }
+
+    #[test]
+    fn named_reads_require_distinct_proofs_including_across_services() {
+        let key = key();
+        let make = |i, a| NamedCatalogueRead {
+            key: &key,
+            proofs: Proofs {
+                introspect: i,
+                authorize: a,
+            },
+        };
+        assert_eq!(
+            check_named_proofs(&[make(Some("i1"), Some("a1")), make(Some("i2"), Some("a2"))]),
+            Ok(())
+        );
+        assert_eq!(
+            check_named_proofs(&[make(Some("i1"), None)]),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(
+            check_named_proofs(&[make(Some("i1"), Some("i1"))]),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(
+            check_named_proofs(&[make(Some("i1"), Some("a1")), make(Some("a1"), Some("a2"))]),
+            Err(ReadError::Denied)
+        );
+        let ids = named_read_ids(8).unwrap();
+        assert_eq!(ids.iter().flatten().collect::<BTreeSet<_>>().len(), 16);
+    }
+
+    #[test]
     fn deployment_revision_gate_checks_scope_and_hides_expired_values_and_absence() {
         let own = name("owner");
         let foreign = name("foreign");
