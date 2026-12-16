@@ -385,3 +385,10 @@ metadata before and after the checked call. Even a new valid private
 descriptor or seed at the same path makes the in-flight result unusable.
 This does not print credentials, detect every possible race, or attest
 the identity of any prior running Auth process.
+
+A live managed SSDB catalogue check requires the selected app socket to
+exist and belong to the engine's service account. Readiness is discarded
+if its observed device/inode differs after the read. Provisioning can
+still validate a private descriptor before its socket is created.
+This metadata check does not attest a live peer or qualify startup on
+its own.

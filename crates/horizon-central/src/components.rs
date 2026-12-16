@@ -257,6 +257,30 @@ fn check_managed_socket(deployment: &Path, socket: &Path) -> io::Result<()> {
     }
 }
 
+// Provisioning allows a missing socket. A live canary does not, and
+// should not report success against a replaced endpoint.
+fn managed_socket_identity(deployment: &Path, socket: &Path) -> Option<(u64, u64)> {
+    check_managed_socket(deployment, socket).ok()?;
+    let info = fs::symlink_metadata(socket).ok()?;
+    if !info.file_type().is_socket() || info.uid() != rustix::process::geteuid().as_raw() {
+        return None;
+    }
+    Some((info.dev(), info.ino()))
+}
+
+fn read_via_current_ssdb_socket<T>(
+    deployment: &Path,
+    socket: &Path,
+    read: impl FnOnce() -> Result<T, horizon_store::Error>,
+) -> Result<T, horizon_store::Error> {
+    let before = managed_socket_identity(deployment, socket).ok_or(horizon_store::Error::Scope)?;
+    let result = read()?;
+    if managed_socket_identity(deployment, socket) != Some(before) {
+        return Err(horizon_store::Error::Scope);
+    }
+    Ok(result)
+}
+
 /// Explicit scope for native collector qualification. Only the engine's own
 /// enrollment file and a separate private collector working directory are
 /// accepted. This is not an attestation of independent OS-user custody.
@@ -372,9 +396,11 @@ impl Ssdb {
         supervisor
             .invalidate_probe(Component::Ssdb, instance)
             .map_err(SsdbProbeError::Supervisor)?;
-        check_managed_socket(&self.state, canary.store.socket_path())
-            .map_err(|_| SsdbProbeError::Native(horizon_store::Error::Scope))?;
-        let evidence = canary.probe().map_err(SsdbProbeError::Native)?;
+        let evidence =
+            read_via_current_ssdb_socket(&self.state, canary.store.socket_path(), || {
+                canary.probe()
+            })
+            .map_err(SsdbProbeError::Native)?;
         supervisor
             .record_probe(
                 Component::Ssdb,
@@ -1007,6 +1033,15 @@ mod tests {
         assert!(auth.check_ssdb_canary(&canary(&sibling)).is_ok());
         assert!(auth.check_ssdb_canary(&canary(&private)).is_err());
         assert!(!sibling.with_file_name("nsoe.sock").exists());
+        let absent = read_via_current_ssdb_socket(
+            ssdb_state,
+            &sibling.with_file_name("nsoe.sock"),
+            || -> Result<(), horizon_store::Error> {
+                panic!("missing socket must block live check")
+            },
+        );
+        assert!(matches!(absent, Err(horizon_store::Error::Scope)));
+
         assert!(!private.with_file_name("nsoe.sock").exists());
 
         let i = Instance {
