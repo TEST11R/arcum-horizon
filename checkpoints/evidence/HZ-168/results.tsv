@@ -1,0 +1,2 @@
+check	exit	observation
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	75 store tests, strict Clippy, native offline schema and restore; no serve

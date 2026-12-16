@@ -55,6 +55,26 @@ struct NativeRow {
     fields: Vec<Scalar>,
 }
 
+fn authorized(allowed: &dyn Fn() -> bool) -> Result<(), Error> {
+    if allowed() {
+        Ok(())
+    } else {
+        Err(Error::Rejected)
+    }
+}
+
+fn submit_while(
+    allowed: &dyn Fn() -> bool,
+    write: impl FnOnce() -> Result<u64, Error>,
+) -> Result<u64, Error> {
+    authorized(allowed)?;
+    let result = write()?;
+    if !allowed() {
+        return Err(Error::MutationUnknown);
+    }
+    Ok(result)
+}
+
 impl Fence {
     /// Scope/profile must be supplied by trusted Central operator configuration.
     pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
@@ -92,8 +112,18 @@ impl Fence {
         read_id: [u8; 16],
         zone: &ZoneKey,
     ) -> Result<Option<Snapshot>, Error> {
+        self.load_while(locate_id, read_id, zone, &|| true)
+    }
+
+    pub fn load_while(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        zone: &ZoneKey,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<Snapshot>, Error> {
         let key = policy_key(&self.tenant, zone)?;
-        let Some(row) = self.read_row(locate_id, read_id, &key)? else {
+        let Some(row) = self.read_row(locate_id, read_id, &key, allowed)? else {
             return Ok(None);
         };
         let policy = decode_policy(&key, &row.fields)?;
@@ -141,6 +171,20 @@ impl Fence {
         stamp_used: PolicyStamp,
         receipt: &Receipt<'_>,
     ) -> Result<u64, Error> {
+        self.record_checked_while(id, row, current, stamp_used, receipt, &|| true)
+    }
+
+    /// Carry the trusted caller's freshness/authority guard to both sides
+    /// of the native nonce commit. An uncertain result must not be replayed.
+    pub fn record_checked_while(
+        &self,
+        id: [u8; 16],
+        row: NonZeroU64,
+        current: &Snapshot,
+        stamp_used: PolicyStamp,
+        receipt: &Receipt<'_>,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<u64, Error> {
         request_id(id)?;
         ensure_origin(&self.origin, &current.origin)?;
         let pk = policy_key(&self.tenant, &current.zone)?;
@@ -149,10 +193,12 @@ impl Fence {
         let policy = policy_fields(&pk, &current.policy)?;
         let receipt = receipt_fields(&rk, &stamp_used, &evidence)?;
         let changes = pair(current, row, &policy, &receipt)?;
-        mutation(
-            self.session
-                .submit(id, &Operation::Commit { changes: &changes }),
-        )
+        submit_while(allowed, || {
+            mutation(
+                self.session
+                    .submit(id, &Operation::Commit { changes: &changes }),
+            )
+        })
     }
 
     /// Equality here is historical storage evidence. NotFound does not prove
@@ -164,9 +210,21 @@ impl Fence {
         stamp_used: PolicyStamp,
         receipt: &Receipt<'_>,
     ) -> Result<ReceiptState, Error> {
+        self.inspect_while(locate_id, read_id, stamp_used, receipt, &|| true)
+    }
+
+    /// An expired authority must not release a nonce outcome or absence.
+    pub fn inspect_while(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        stamp_used: PolicyStamp,
+        receipt: &Receipt<'_>,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<ReceiptState, Error> {
         let (key, evidence) = wrapped_material(&self.tenant, receipt)?;
         let _ = receipt_fields(&key, &stamp_used, &evidence)?;
-        let Some(row) = self.read_row(locate_id, read_id, &key)? else {
+        let Some(row) = self.read_row(locate_id, read_id, &key, allowed)? else {
             return Ok(ReceiptState::NotFound);
         };
         compare_receipt(&key, stamp_used, &evidence, &row.fields)
@@ -177,15 +235,19 @@ impl Fence {
         locate_id: [u8; 16],
         read_id: [u8; 16],
         key: &str,
+        allowed: &dyn Fn() -> bool,
     ) -> Result<Option<NativeRow>, Error> {
         read_ids(locate_id, read_id)?;
+        authorized(allowed)?;
         let Some(row) = self
             .session
             .locate(locate_id, 0, ScalarRef::Text(key))
             .map_err(read_error)?
         else {
+            authorized(allowed)?;
             return Ok(None);
         };
+        authorized(allowed)?;
         let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
         let Outcome::Data { version, bytes } = self
             .session
@@ -195,10 +257,12 @@ impl Fence {
             return Err(Error::UnexpectedReply);
         };
         let version = NonZeroU64::new(version).ok_or(Error::UnexpectedReply)?;
+        let fields = decode_scalars(&bytes).map_err(|_| Error::Schema)?;
+        authorized(allowed)?;
         Ok(Some(NativeRow {
             row,
             version,
-            fields: decode_scalars(&bytes).map_err(|_| Error::Schema)?,
+            fields,
         }))
     }
 }
@@ -355,6 +419,31 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_nonce_update_never_repeats_or_releases_late_success() {
+        use std::cell::Cell;
+        let alive = Cell::new(false);
+        let writes = Cell::new(0);
+        let guard = || alive.get();
+        let write = || {
+            writes.set(writes.get() + 1);
+            alive.set(false);
+            Ok(7)
+        };
+        assert_eq!(submit_while(&guard, write), Err(Error::Rejected));
+        assert_eq!(writes.get(), 0);
+        alive.set(true);
+        assert_eq!(submit_while(&guard, write), Err(Error::MutationUnknown));
+        assert_eq!(writes.get(), 1);
+        alive.set(true);
+        assert_eq!(
+            submit_while(&guard, || Err(Error::MutationUnknown)),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(submit_while(&guard, || Ok(9)), Ok(9));
+    }
+
     use crate::nonce::RecordedDecision;
     use horizon_core::{
         advisory::{IntentBinding, OperationName, OperationScope, WorkerClass},
