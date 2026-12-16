@@ -41,6 +41,10 @@ impl NativeReadWindow {
         self.started_at_ms
     }
 
+    pub(crate) fn started_clock(&self) -> Instant {
+        self.clock
+    }
+
     pub fn current_time(&self) -> Result<u64, Error> {
         let finished = wall_ms()?;
         check_read_window(self.started_at_ms, finished, self.clock.elapsed())?;
@@ -265,7 +269,7 @@ impl GatewayAdmin {
                 .ok_or(Error::Denied)?;
             let finished_at = started.current_time()?;
             let published = approved
-                .at_native_fence(&stored, started.start_time_ms())
+                .at_native_fence(&stored, &started)
                 .map_err(|_| Error::Denied)?;
             published
                 .gateway_snapshot(finished_at)

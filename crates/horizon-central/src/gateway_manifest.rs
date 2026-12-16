@@ -6,8 +6,10 @@ use horizon_core::{
     gateway_fence::MAX_FENCE_PATH,
 };
 use ring::digest::{Context, SHA256};
+use std::time::{Duration, Instant};
 
 const CONFIG_DOMAIN: &[u8; 8] = b"HZGCFG01";
+const MAX_SNAPSHOT_AGE_MS: u64 = 1_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Exposure {
@@ -185,6 +187,7 @@ pub struct PublishedConfig<'a> {
     domain: DomainBinding,
     registry_revision: u64,
     checked_at_ms: u64,
+    checked_clock: Instant,
 }
 
 impl PublishedConfig<'_> {
@@ -201,9 +204,10 @@ impl PublishedConfig<'_> {
     /// Tight readback window for local advisory use only; a packet sent
     /// later still requires separate live authority and revocation fencing.
     pub fn gateway_snapshot(&self, now_ms: u64) -> Result<GatewaySnapshot, Error> {
-        if now_ms
-            .checked_sub(self.checked_at_ms)
-            .is_none_or(|age| age > 1_000)
+        if self.checked_clock.elapsed() > Duration::from_millis(MAX_SNAPSHOT_AGE_MS)
+            || now_ms
+                .checked_sub(self.checked_at_ms)
+                .is_none_or(|age| age > MAX_SNAPSHOT_AGE_MS)
             || now_ms >= self.domain.verified_until_ms
             || now_ms >= self.approved.route.expires_at_ms
         {
@@ -218,18 +222,33 @@ impl PublishedConfig<'_> {
 }
 
 impl<'a> ApprovedManifest<'a> {
-    pub fn at_native_fence(
+    pub(crate) fn at_native_fence(
         &self,
         stored: &horizon_store::gateway_registry::StoredFence,
-        now_ms: u64,
+        window: &crate::gateway_admin::NativeReadWindow,
     ) -> Result<PublishedConfig<'a>, Error> {
-        self.at_fence(stored.state(), now_ms)
+        window.current_time().map_err(|_| Error::NotCurrent)?;
+        self.at_observed_fence(
+            stored.state(),
+            window.start_time_ms(),
+            window.started_clock(),
+        )
     }
 
+    #[cfg(test)]
     fn at_fence(
         &self,
         fence: &horizon_core::gateway_fence::GatewayFence,
         now_ms: u64,
+    ) -> Result<PublishedConfig<'a>, Error> {
+        self.at_observed_fence(fence, now_ms, Instant::now())
+    }
+
+    fn at_observed_fence(
+        &self,
+        fence: &horizon_core::gateway_fence::GatewayFence,
+        now_ms: u64,
+        checked_clock: Instant,
     ) -> Result<PublishedConfig<'a>, Error> {
         let route = &self.manifest.route;
         let claim = fence.claim();
@@ -258,6 +277,7 @@ impl<'a> ApprovedManifest<'a> {
             },
             registry_revision: claim.revision,
             checked_at_ms: now_ms,
+            checked_clock,
         })
     }
 }
@@ -515,6 +535,13 @@ mod tests {
         assert!(observed.gateway_snapshot(299).is_err());
         assert!(observed.gateway_snapshot(1_300).is_ok());
         assert!(observed.gateway_snapshot(1_301).is_err());
+        let expired_monotonic = PublishedConfig {
+            checked_clock: Instant::now()
+                .checked_sub(Duration::from_millis(MAX_SNAPSHOT_AGE_MS + 1))
+                .unwrap(),
+            ..observed
+        };
+        assert!(expired_monotonic.gateway_snapshot(300).is_err());
         let newer = approved.at_fence(&candidate, 1_400).unwrap();
         assert!(newer.gateway_snapshot(1_500).is_err());
     }
