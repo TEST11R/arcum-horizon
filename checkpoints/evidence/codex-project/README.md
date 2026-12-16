@@ -410,3 +410,23 @@ unzip -p arcum-horizon-v37-source.zip arcum-horizon-v37/arcum-workers-v9/public/
 ```
 
 Both commands exited 0. Next builder: complete owner rights and dependency license review, and continue H07/H08 authenticated Mini integration, isolation and live Auth/native verification under existing release gates. Formal acceptance remains 0/11.
+
+## H01 limited archive secret-pattern screening
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`. Archive SHA-256 remains `773ee0d37940567d4d6dd8a70ebc04f5bf77f3de49d6c88c47930d83e88a3a1f`. The following byte scan reads all non-directory members, reports only counts, and does not execute archive contents. Each of four selected patterns matched zero files. This is not comprehensive secret detection, as described in `docs/V37-SOURCE-INVENTORY.md`.
+
+Exact command from repository root, exit 0:
+
+```sh
+python3 - <<'PY'
+import zipfile,re
+rules={'private_key':rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----','aws_access_id':rb'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b','github_token':rb'\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b','credential_assignment':rb'(?im)^\s*(?:password|passwd|secret_key|api_key|access_token)\s*[:=]\s*["\x27][^"\x27\r\n]{8,}["\x27]'}
+with zipfile.ZipFile('arcum-horizon-v37-source.zip') as z:
+ for name,rule in rules.items():
+  regex=re.compile(rule)
+  files=[i.filename for i in z.infolist() if not i.is_dir() and regex.search(z.read(i))]
+  print(name,len(files))
+PY
+```
+
+Next builder: finish broader secret and dependency license review and owner rights clarification. Continue H07/H08 authenticated Mini handoff, worker isolation and live Auth/native verification under the existing sandbox and upstream restrictions. Formal acceptance 0/11.
