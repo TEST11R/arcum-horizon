@@ -246,7 +246,7 @@ pub struct BudgetedAdvice {
 /// No slot is acquired for an ineligible route. Accounting never turns
 /// advisory output into forwarding or an application authorization.
 #[cfg(all(feature = "managed-collector", target_os = "linux"))]
-pub fn advise_budgeted(
+fn advise_budgeted(
     budget: &horizon_central::gateway_budget::GatewayBudget,
     request: &horizon_central::gateway_ingress::PublishedRequest<'_>,
     evidence: &[&GatewayHealth<'_>],
@@ -259,6 +259,41 @@ pub fn advise_budgeted(
     Ok(BudgetedAdvice {
         advice,
         _slot: slot,
+    })
+}
+
+/// Checked local advice holding its slot and the access class. It still does
+/// not authorize an application-side resource or dispatch a network request.
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+pub struct AuthorizedAdvice {
+    budgeted: BudgetedAdvice,
+    class: horizon_central::gateway_access::AccessClass,
+}
+
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+impl AuthorizedAdvice {
+    pub fn advice(&self) -> &GatewayAdvice {
+        &self.budgeted.advice
+    }
+    pub fn access_class(&self) -> horizon_central::gateway_access::AccessClass {
+        self.class
+    }
+}
+
+/// Consume management-independent access for the exact request, check route
+/// and health, reserve the local budget, then recheck access before disclosure.
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+pub fn advise_authorized(
+    budget: &horizon_central::gateway_budget::GatewayBudget,
+    access: horizon_central::gateway_access::RequestAccess<'_>,
+    evidence: &[&GatewayHealth<'_>],
+) -> Result<AuthorizedAdvice, Error> {
+    let now = access.current().map_err(|_| Error::NotEligible)?;
+    let budgeted = advise_budgeted(budget, access.request(), evidence, now)?;
+    access.current().map_err(|_| Error::NotEligible)?;
+    Ok(AuthorizedAdvice {
+        budgeted,
+        class: access.class(),
     })
 }
 
