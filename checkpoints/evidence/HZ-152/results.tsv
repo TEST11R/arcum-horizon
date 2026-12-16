@@ -1,0 +1,7 @@
+check	exit	observation
+sh scripts/test-central-read.sh	0	115 library plus 1 CLI plus 3 pinned offline fixtures; 42 isolated TLS cases; strict Clippy
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	72 store tests; offline native restore and stale/foreign/damaged refusals
+workforce cargo test --locked --offline (exact pinned proof copy)	0	24 workforce tests
+workforce cargo clippy --all-targets --locked --offline (exact pinned proof copy)	0	warnings denied
+GRID four engine-internal tests	CODEX ONLY	exact Codex published evidence; not independently rerun in this sandbox
+formal acceptance	NOT RUN	0/11; no live deployment
