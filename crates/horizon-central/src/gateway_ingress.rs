@@ -5,6 +5,7 @@ use horizon_core::{
     gateway::{PublicHost, PublicMethod, PublicPath, RequestKey},
 };
 use http::{header, request::Parts, Version};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -163,12 +164,15 @@ pub struct BoundedRequest {
     observed_body_bytes: u64,
     received_at_ms: u64,
     expires_at_ms: u64,
+    deadline: Instant,
     manifest_digest: [u8; 32],
 }
 
 impl CheckedHead {
     /// Check the exact manifest resource limits against the local transport's
     /// observed byte count and request timing from the same trusted clock.
+    /// A monotonic deadline also prevents wall-clock changes from reviving
+    /// a request that ran out of its original remaining time at this check.
     /// This structural check alone does not validate publication or a grant.
     pub fn check_manifest(
         self,
@@ -177,6 +181,7 @@ impl CheckedHead {
         now_ms: u64,
         observed_body_bytes: u64,
     ) -> Result<BoundedRequest, Error> {
+        let checked_at = Instant::now();
         let manifest_digest = config.digest().map_err(|_| Error::Policy)?;
         if self.request != config.route.request || self.ingress != config.route.ingress {
             return Err(Error::Policy);
@@ -196,12 +201,16 @@ impl CheckedHead {
         if received_at_ms == 0 || !(received_at_ms..expires_at_ms).contains(&now_ms) {
             return Err(Error::Deadline);
         }
+        let deadline = checked_at
+            .checked_add(Duration::from_millis(expires_at_ms - now_ms))
+            .ok_or(Error::Deadline)?;
         Ok(BoundedRequest {
             key: self.request,
             ingress: self.ingress,
             observed_body_bytes,
             received_at_ms,
             expires_at_ms,
+            deadline,
             manifest_digest,
         })
     }
@@ -228,7 +237,9 @@ impl BoundedRequest {
         &self,
         now_ms: u64,
     ) -> Result<(&RequestKey, horizon_core::gateway::IngressFacts<'_>), Error> {
-        if !(self.received_at_ms..self.expires_at_ms).contains(&now_ms) {
+        if Instant::now() >= self.deadline
+            || !(self.received_at_ms..self.expires_at_ms).contains(&now_ms)
+        {
             return Err(Error::Deadline);
         }
         Ok((
@@ -357,6 +368,19 @@ mod tests {
                 requests_per_minute: 120,
             },
         }
+    }
+
+    #[test]
+    fn frozen_wall_clock_does_not_extend_a_counted_request() {
+        let config = manifest();
+        let head = CheckedHead::parse(&parts("/items", "shop.example.test"), &peer()).unwrap();
+        let mut request = head.check_manifest(&config, 100, 110, 3).unwrap();
+        request.deadline = Instant::now();
+        let published = fixture_publication(&config, 110);
+        assert_eq!(
+            request.bind_publication(&published, 110).err(),
+            Some(Error::Deadline)
+        );
     }
 
     #[test]
