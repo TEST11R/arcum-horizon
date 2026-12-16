@@ -18,10 +18,6 @@ if [ "$mode" != --compile-only ]; then
         *[!0-9a-f]*) echo "invalid SSDB CLI digest" >&2; exit 2;;
     esac
     [ "${#expected}" -eq 64 ] || { echo "invalid SSDB CLI digest length" >&2; exit 2; }
-    test "$(sha256sum < "$SSDB_BIN" | cut -d ' ' -f1)" = "$expected" || {
-        echo "SSDB CLI digest mismatch; no fixture was started" >&2
-        exit 2
-    }
 fi
 dir=$(mktemp -d /tmp/hz-catalogue.XXXXXXXX)
 db="$dir/db"
@@ -42,6 +38,17 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
+if [ "$mode" != --compile-only ]; then
+    # Execute only the exact digest-verified private copy, not a source
+    # pathname which might be atomically replaced after verification.
+    cp -- "$SSDB_BIN" "$dir/ssdb-cli"
+    chmod 700 "$dir/ssdb-cli"
+    SSDB_BIN="$dir/ssdb-cli"
+    test "$(sha256sum < "$SSDB_BIN" | cut -d ' ' -f1)" = "$expected" || {
+        echo "SSDB CLI staging digest mismatch; no fixture started" >&2
+        exit 2
+    }
+fi
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$SSDB_SOURCE" "$dir/verified" with-lock
 mkdir "$dir/src"
 cp -R "$root/crates/horizon-store/src/nonce" "$dir/src/"

@@ -54,3 +54,9 @@ without trying to build the rest of upstream. Use
 `SENTINEL_SOURCE=/path/to/pinned/source sh scripts/test-sentinel-inputs.sh`
 to check the boundary. This pins the upstream source inputs, not a full
 standalone Sentinel release or live native-store run.
+
+Before executing the official SSDB CLI, the catalogue proof runner verifies
+a private copy against the separately supplied SHA-256. A changing source
+pathname cannot substitute a different executable after that check.
+--schema-only remains an offline schema and restore exercise, not live
+catalogue qualification.

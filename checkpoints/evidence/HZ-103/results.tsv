@@ -1,0 +1,4 @@
+check	exit	observed
+sh -n scripts/test-ssdb-catalogue.sh	0	script parses
+scripts/test-ssdb-catalogue.sh --schema-only (wrong pin)	2	refused before running a fixture
+scripts/test-ssdb-catalogue.sh --schema-only (pinned private copy)	0	offline native schema, migration and restore; no engine listener
