@@ -499,3 +499,9 @@ The strict `HZOPLAN1` parser accepts only ordered, non-secret fields for
 the base manifest digest, signer, exact role paths and native scope. It
 rejects extra fields (including credentials), path aliases and overlapping
 roles. Parsing alone performs no I/O and supplies no operating authority.
+
+`horizon-package-check --operator-plan-check PLAN` accepts only a
+root-controlled, canonical plan path. Before checking native scope it
+requires the already authenticated installed manifest to match both the
+planned sequence and the independent full SHA-256. It never substitutes
+a staging copy or issues a start permission.

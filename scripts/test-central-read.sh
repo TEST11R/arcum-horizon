@@ -133,6 +133,16 @@ status=$?
 set -e
 [ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^PACKAGE_REFUSED " "$work/check.err" || exit 1
 echo "PACKAGE-PREFLIGHT-CLI-REFUSALS-PASS"
+# The plan file must be root controlled; a temporary operator file is
+# refused before any path inside it can be used for provisioning.
+printf '%s\n' HZOPLAN1 >"$work/unsafe.plan"
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --operator-plan-check "$work/unsafe.plan" >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^OPERATOR_PLAN_REFUSED$" "$work/check.err" || exit 1
+echo "OPERATOR-PLAN-PATH-REFUSAL-PASS"
+
 cargo build --manifest-path "$work/Cargo.toml" --bin horizon-signing-payload --locked --offline
 python3 - "$CARGO_TARGET_DIR/debug/horizon-signing-payload" <<'CHECK_PAYLOAD'
 import struct

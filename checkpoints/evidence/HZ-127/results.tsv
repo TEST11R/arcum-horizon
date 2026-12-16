@@ -1,0 +1,3 @@
+check	exit	observed
+scripts/test-central-read.sh initial	1	CLI routing omission found by the new refusal fixture
+scripts/test-central-read.sh	0	96 library and 1 CLI; protected plan refusal, strict Clippy, 42 isolated TLS cases

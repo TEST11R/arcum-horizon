@@ -169,8 +169,35 @@ fn installed_native(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn operator_plan(args: &[std::ffi::OsString]) -> ExitCode {
+    let [file] = args else {
+        eprintln!("usage: horizon-package-check --operator-plan-check PLAN");
+        return ExitCode::from(2);
+    };
+    use horizon_central::operator_plan::TrustedOperatorPlan;
+    match TrustedOperatorPlan::open(std::path::Path::new(file)).and_then(|plan| plan.preflight()) {
+        Ok((seq, digest)) => {
+            print!("OPERATOR_PLAN_PREFLIGHT_ONLY sequence={seq} manifest_sha256=");
+            print_digest(digest);
+            println!("; NO STARTUP OR ROW TEST");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("OPERATOR_PLAN_REFUSED");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).take(14).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--operator-plan-check")
+    {
+        return operator_plan(&args[1..]);
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--installed-native-check")

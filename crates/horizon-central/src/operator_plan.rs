@@ -2,13 +2,57 @@
 //! and is not authorization. Trusted file custody is checked separately.
 use crate::deployment::{NativeCatalogueLayout, NativeProvisioning, ReleasePaths};
 use horizon_core::catalogue::Name;
-use std::path::{Component, Path, PathBuf};
+use std::{
+    io::{self, Read},
+    path::{Component, Path, PathBuf},
+};
 
 pub const MAX_PLAN_BYTES: usize = 8192;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlanError {
     Syntax,
+}
+
+#[derive(Debug)]
+pub enum TrustedPlanError {
+    Io(io::Error),
+    Plan(PlanError),
+    Preflight(crate::deployment::OpenError),
+}
+
+/// File custody is distinct from syntactic admission or service readiness.
+pub struct TrustedOperatorPlan(OperatorPlan);
+
+impl TrustedOperatorPlan {
+    pub fn open(path: &Path) -> Result<Self, TrustedPlanError> {
+        let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
+        Ok(Self(read_bounded(file)?))
+    }
+
+    pub fn preflight(&self) -> Result<(u64, [u8; 32]), TrustedPlanError> {
+        let (seq, key, expected) = self.0.release_pins();
+        let digest = crate::deployment::verify_installed_native(
+            self.0.release_paths(),
+            key,
+            seq,
+            self.0.native(),
+            Some(expected),
+        )
+        .map_err(TrustedPlanError::Preflight)?;
+        Ok((seq, digest))
+    }
+}
+
+fn read_bounded(reader: impl Read) -> Result<OperatorPlan, TrustedPlanError> {
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_PLAN_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    let draft =
+        std::str::from_utf8(&bytes).map_err(|_| TrustedPlanError::Plan(PlanError::Syntax))?;
+    OperatorPlan::parse(draft).map_err(TrustedPlanError::Plan)
 }
 
 /// Exact proposed Base release and its two private native enrollments.
@@ -160,6 +204,15 @@ mod tests {
 
     fn draft() -> String {
         format!("HZOPLAN1\nsequence=5\nrelease_key={}\nmanifest_sha256={}\nmanifest=/srv/releases/base\nsignature=/srv/releases/proof\nssdb_binary=/srv/releases/ssdb\nauth_binary=/srv/releases/auth\nssdb_state=/var/lib/central-db\nauth_state=/var/lib/central-auth\nauth_connection=/var/lib/central-db/apps/auth/connection\ncatalogue_connection=/var/lib/central-db/apps/catalogue/connection\ntenant=example\nlayout=classic\n", "12".repeat(32), "34".repeat(32))
+    }
+
+    #[test]
+    fn bounded_reader_never_interprets_partial_or_non_utf8_plans() {
+        let draft = draft();
+        assert!(read_bounded(draft.as_bytes()).is_ok());
+        assert!(read_bounded(&draft.as_bytes()[..draft.len() - 1]).is_err());
+        assert!(read_bounded(&[0xff, 0xfe][..]).is_err());
+        assert!(read_bounded(io::repeat(b'A')).is_err());
     }
 
     #[test]

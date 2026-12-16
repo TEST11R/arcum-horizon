@@ -176,6 +176,7 @@ pub enum OpenError {
     Io(io::Error),
     Release(ReleaseError),
     InvalidPolicy,
+    ManifestMismatch,
     OverlappingState,
 }
 
@@ -643,7 +644,20 @@ pub fn installed_native_preflight(
     sequence: u64,
     provisioning: NativeProvisioning<'_>,
 ) -> Result<[u8; 32], OpenError> {
+    verify_installed_native(paths, release_key, sequence, provisioning, None)
+}
+
+pub(crate) fn verify_installed_native(
+    paths: ReleasePaths<'_>,
+    release_key: &[u8; 32],
+    sequence: u64,
+    provisioning: NativeProvisioning<'_>,
+    expected_digest: Option<&[u8; 32]>,
+) -> Result<[u8; 32], OpenError> {
     let packages = paths.check(release_key, sequence)?;
+    if expected_digest.is_some_and(|digest| digest != &packages.release.manifest_digest()) {
+        return Err(OpenError::ManifestMismatch);
+    }
     provisioning.check()?;
     packages.ssdb.check_unchanged()?;
     packages.auth.check_unchanged()?;
