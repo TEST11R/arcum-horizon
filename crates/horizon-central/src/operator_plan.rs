@@ -588,7 +588,7 @@ fn hex32(raw: &str) -> Result<[u8; 32], PlanError> {
         _ => Err(PlanError::Syntax),
     };
     let mut value = [0; 32];
-    for (out, pair) in value.iter_mut().zip(wire.chunks_exact(2)) {
+    for (out, pair) in value.iter_mut().zip(wire.as_chunks::<2>().0) {
         *out = hex(pair[0])? << 4 | hex(pair[1])?;
     }
     if value == [0; 32] {

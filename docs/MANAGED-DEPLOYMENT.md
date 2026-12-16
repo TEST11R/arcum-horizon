@@ -630,3 +630,9 @@ operator's independent length and SHA-256 pin without printing contents.
 It requires exact private file custody, refuses aliases and observes a
 stable file identity across the read. It does not authenticate the
 engine envelope, authorize restore or certify the data inside.
+
+`NativeProvisioning::catalogue_witness` combines the operator-selected
+tenant and the exact admitted native descriptor schema with the stopped
+scope checks. It holds both temporary cooperative locks until descriptor
+and endpoint checks finish, and obtains schema metadata from that same
+parsed session rather than opening the descriptor a second time.
