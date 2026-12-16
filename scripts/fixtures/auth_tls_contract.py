@@ -47,9 +47,22 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
             action = f"mcp.horizon.gateway.{namespace}.{kind}"
             digest = "08" if namespace == "route" else "07"
             resource = f"horizon.gateway.{namespace}/" + digest * 32
+    regional = mode.startswith("regional-")
+    preflight_action = "mcp.horizon.regional.preflight"
+    receipt_action = "mcp.horizon.regional.receipt.read"
+    if regional:
+        action = receipt_action if mode.startswith("regional-receipt-") else preflight_action
+        resource = action + "/" + "0b" * 32
     echoed_resource = resource + "-foreign" if mode in {"revision-wrong-deployment", "read-wrong-service", "membership-other-deployment", "gateway-publish-wrong-resource", "gateway-app-wrong-policy", "gateway-inspect-wrong-route"} else resource
     scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION, "read-revision-token": REVISION, "membership-revision-token": REVISION, "read-membership-token": MEMBERSHIP, "gateway-renew-wrong-token": "mcp.horizon.gateway.domain.reserve", "gateway-read-publish-token": "mcp.horizon.gateway.route.publish", "gateway-owner-app-token": "mcp.horizon.gateway.app.access", "gateway-app-admin-token": "mcp.horizon.gateway.route.publish", "gateway-inspect-domain-token": "mcp.horizon.gateway.domain.read"}.get(mode, action)
     echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH, "revision-service-echo": ACTION, "membership-revision-echo": REVISION, "gateway-publish-wrong-action": "mcp.horizon.gateway.route.withdraw"}.get(mode, action)
+
+    if mode == "regional-receipt-preflight-token":
+        scope = preflight_action
+    if mode == "regional-preflight-receipt-echo":
+        echo = receipt_action
+    if mode == "regional-receipt-wrong-resource":
+        echoed_resource = receipt_action + "/" + "0c" * 32
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -120,6 +133,11 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 args.append("--membership-reused" if mode == "membership-reused-proof" else "--membership")
             if gateway:
                 args.append("--gateway-revoke-reused" if mode == "gateway-revoke-reused-proof" else f"--gateway-{kind}")
+            if regional:
+                if mode == "regional-preflight-reused-proof":
+                    args.append("--regional-preflight-reused")
+                else:
+                    args.append("--regional-receipt" if action == receipt_action else "--regional-preflight")
             result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)
         finally:
             server.shutdown()
@@ -186,6 +204,12 @@ def main():
             ("gateway-inspect-allow", "allow:gateway", full),
             ("gateway-inspect-domain-token", "deny:WrongScope", inspect),
             ("gateway-inspect-wrong-route", "deny:WrongScope", full),
+            ("regional-preflight-allow", "allow:regional", full),
+            ("regional-receipt-allow", "allow:regional", full),
+            ("regional-receipt-preflight-token", "deny:WrongScope", inspect),
+            ("regional-preflight-receipt-echo", "deny:WrongScope", full),
+            ("regional-receipt-wrong-resource", "deny:WrongScope", full),
+            ("regional-preflight-reused-proof", "deny:InvalidRequest", []),
 
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)

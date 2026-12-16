@@ -1,5 +1,5 @@
 //! Lab fixture, fixed synthetic subject and operation; never takes real credentials.
-use horizon_auth::{Client, GatewayAction, Proofs};
+use horizon_auth::{Client, GatewayAction, Proofs, RegionalAction};
 use horizon_core::catalogue::{AppKey, Name, ServiceKey, ZoneKey};
 use std::{env, fs, net::Ipv4Addr};
 
@@ -30,7 +30,20 @@ fn main() {
             _ => return None,
         })
     });
-    assert!(args.len() == 2 || publish || withdraw || revision || membership || gateway.is_some());
+    let regional = args.get(2).and_then(|mode| match mode.as_str() {
+        "--regional-preflight" | "--regional-preflight-reused" => Some(RegionalAction::Preflight),
+        "--regional-receipt" => Some(RegionalAction::ReceiptRead),
+        _ => None,
+    });
+    assert!(
+        args.len() == 2
+            || publish
+            || withdraw
+            || revision
+            || membership
+            || gateway.is_some()
+            || regional.is_some()
+    );
     let addr: std::net::SocketAddrV4 = args[0].parse().expect("loopback address");
     assert_eq!(*addr.ip(), Ipv4Addr::LOCALHOST);
     let origin = format!("https://{addr}");
@@ -63,7 +76,9 @@ fn main() {
             if args.get(2).is_some_and(|mode| {
                 matches!(
                     mode.as_str(),
-                    "--membership-reused" | "--gateway-revoke-reused"
+                    "--membership-reused"
+                        | "--gateway-revoke-reused"
+                        | "--regional-preflight-reused"
                 )
             }) {
                 "proof-introspect"
@@ -72,7 +87,20 @@ fn main() {
             },
         ),
     };
-    let result = if let Some(action) = gateway {
+    let result = if let Some(action) = regional {
+        client
+            .regional_authorize(
+                "at_fixture",
+                &name("app-1"),
+                &key.app.zone.tenant,
+                (action, [11; 32]),
+                proofs,
+            )
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                "regional".to_owned()
+            })
+    } else if let Some(action) = gateway {
         let digest = if matches!(
             action,
             GatewayAction::AppAccess | GatewayAction::OwnerAccess

@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-173
+# Current checkpoint: HZ-174
 
-See [HZ-173](HZ-173.md) and [evidence](evidence/HZ-173/results.tsv).
+See [HZ-174](HZ-174.md) and [evidence](evidence/HZ-174/results.tsv).
 No deployment; formal acceptance 0/11.
