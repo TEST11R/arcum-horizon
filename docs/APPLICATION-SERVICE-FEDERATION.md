@@ -203,3 +203,21 @@ inspection authenticates the exact same signed action set under fresh
 per-service decisions. Nothing in this workflow interprets omission as
 withdrawal, certifies a full current membership snapshot, or authorizes
 routing or execution.
+
+### Read the current deployment fence
+
+Central can read the latest committed **opt-in fence revision** for one
+exact tenant, zone, app and deployment. It requires distinct Auth proofs
+and a fresh `mcp.horizon.catalogue.revision.read` decision for
+`horizon.catalogue.revision/<tenant>/<zone>/<app>/<deployment>`.
+Service discovery and write grants don't imply this scope. Central checks
+the grant before the native lookup and again before returning either a
+revision or absence.
+
+The same original private table is queried by its exact unique key.
+There is no scan, new database, or public listener. A missing fence means
+no opted-in fenced delta has been recorded for the exact deployment, not
+that it has no services. The result discloses only the positive observed
+revision, not service data, rows, signatures or digests. Unfenced writes
+are not represented. This is not a complete membership read or authority
+to roll back, sign a route, or execute.

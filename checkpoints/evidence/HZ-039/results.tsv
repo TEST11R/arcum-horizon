@@ -1,0 +1,10 @@
+phase	command	exit	result
+source	git write-tree --missing-ok (baseline index)	0	parent tree e2948dddb441913eaf57deea64fb9e8401c96ae2; source hashes checked individually after materialization
+toolchain	sha256sum -c official Rust 1.89.0 component archives; workspace install	0	rustc, std, cargo, rustfmt, clippy
+syntax	rustfmt --check; sh -n on four runners; python3 -m py_compile scripts/fixtures/auth_tls_contract.py	0	format and syntax clean
+runtime-revision	scripts/test-ssdb-catalogue.sh (live)	NOT_RUN	requires approved socket-capable lab, no runtime storage/rollback/restart claim
+deployment	real Arcum Auth policy and SSDB-GRID	NOT_RUN	no deploy; 0/11 formal acceptance
+core	sh scripts/build-local.sh	0	24 Rust tests and contract checks
+central	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	0	37 passed, one live ignored; strict Clippy and 19 loopback Auth TLS cases
+auth	sh scripts/test-auth-boundary.sh --units-only	0	7 Auth tests plus strict Clippy and formatting
+store	SSDB_SOURCE=<pinned checkout> sh scripts/test-ssdb-catalogue.sh --compile-only	0	30 store tests and strict Clippy; optimized runtime fixture compiled

@@ -163,6 +163,7 @@ fn run() -> Result<(), Error> {
                 id
             };
             if action == "mixed-fenced" {
+                assert_eq!(store.read_fenced_revision(id(50), id(51), &key.app)?, None);
                 store.commit_publication(
                     id(1),
                     Target::Create(n(111)),
@@ -204,9 +205,26 @@ fn run() -> Result<(), Error> {
                     store.inspect_batch_revision(id(9), id(10), &fence)?,
                     ReceiptState::NotFound
                 );
+                assert_eq!(store.read_fenced_revision(id(52), id(53), &key.app)?, None);
                 store.commit_fenced_mixed(id(11), &entries(&withdrawn), &write)?;
             }
             let start = if action == "mixed-fenced" { 12 } else { 22 };
+            let rev_id = if action == "mixed-fenced" { 54 } else { 64 };
+            assert_eq!(
+                store.read_fenced_revision(id(rev_id), id(rev_id + 1), &key.app)?,
+                Some(3)
+            );
+            let mut other_app = key.app.clone();
+            other_app.deployment = name("other-deployment");
+            assert_eq!(
+                store.read_fenced_revision(id(rev_id + 2), id(rev_id + 3), &other_app)?,
+                None
+            );
+            other_app.zone.tenant = name("tenant-b");
+            assert_eq!(
+                store.read_fenced_revision(id(rev_id + 4), id(rev_id + 5), &other_app),
+                Err(Error::Scope)
+            );
             assert!(!store
                 .read(id(start), id(start + 1), &old)?
                 .expect("tombstone")

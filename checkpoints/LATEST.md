@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-038
+# Current checkpoint: HZ-039
 
-See [HZ-038](HZ-038.md) and [test evidence](evidence/HZ-038/results.tsv).
-One signed deployment delta can explicitly publish and withdraw services
-together, each under its own action grant. Live rollback and restart
-remain open. Formal acceptance is 0/11.
+See [HZ-039](HZ-039.md) and [test evidence](evidence/HZ-039/results.tsv).
+Central can disclose the latest opt-in deployment revision under an
+exact separate Arcum Auth grant. It does not list current membership.
+Live qualification remains open. Formal acceptance is 0/11.
