@@ -5,7 +5,7 @@ use std::{
     fs::Metadata,
     io::{self, Read},
     os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +21,93 @@ pub enum Error {
     Length,
     Digest,
     Changed,
+}
+
+#[derive(Debug)]
+pub(crate) struct BackupExpectation {
+    pub manifest: [u8; 32],
+    pub tenant: horizon_core::catalogue::Name,
+    pub schema: horizon_store::CatalogueSchemaWitness,
+    pub artifact: PathBuf,
+    pub pin: BackupPin,
+}
+
+impl BackupExpectation {
+    pub(crate) fn read(mut source: impl Read) -> Result<Self, Error> {
+        use crate::operator_plan::{hex32, path};
+        use horizon_core::catalogue::Name;
+        const LIMIT: usize = 4096;
+        let mut bytes = Vec::new();
+        (&mut source)
+            .take((LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(Error::Io)?;
+        if bytes.len() > LIMIT {
+            return Err(Error::InvalidPin);
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|_| Error::InvalidPin)?;
+        let mut lines = text
+            .strip_suffix('\n')
+            .ok_or(Error::InvalidPin)?
+            .split('\n');
+        if lines.next() != Some("HZBACK1") {
+            return Err(Error::InvalidPin);
+        }
+        let mut field = |name| {
+            lines
+                .next()
+                .and_then(|line| line.split_once('='))
+                .filter(|(key, value)| {
+                    *key == name
+                        && !value.is_empty()
+                        && value.bytes().all(|byte| byte.is_ascii_graphic())
+                })
+                .map(|(_, value)| value)
+                .ok_or(Error::InvalidPin)
+        };
+        let number = |text: &str| -> Result<u64, Error> {
+            let n: u64 = text.parse().map_err(|_| Error::InvalidPin)?;
+            if n == 0 || n.to_string() != text {
+                return Err(Error::InvalidPin);
+            }
+            Ok(n)
+        };
+        let manifest = hex32(field("manifest_sha256")?).map_err(|_| Error::InvalidPin)?;
+        let tenant = Name::parse(field("tenant")?).map_err(|_| Error::InvalidPin)?;
+        let (membership_layout, columns) = match field("layout")? {
+            "classic" => (false, horizon_store::SCHEMA.len()),
+            "membership" => (true, horizon_store::MEMBERSHIP_SCHEMA.len()),
+            _ => return Err(Error::InvalidPin),
+        };
+        let schema = horizon_store::CatalogueSchemaWitness {
+            table_id: number(field("table_id")?)?,
+            columns: u8::try_from(columns).map_err(|_| Error::InvalidPin)?,
+            revision: number(field("schema_revision")?)?,
+            membership_layout,
+        };
+        let artifact = path(field("backup")?).map_err(|_| Error::InvalidPin)?;
+        let pin = BackupPin {
+            bytes: number(field("backup_bytes")?)?,
+            sha256: hex32(field("backup_sha256")?).map_err(|_| Error::InvalidPin)?,
+        };
+        if pin.bytes == u64::MAX || lines.next().is_some() {
+            return Err(Error::InvalidPin);
+        }
+        Ok(Self {
+            manifest,
+            tenant,
+            schema,
+            artifact,
+            pin,
+        })
+    }
+
+    pub(crate) fn matches_source(
+        &self,
+        source: &crate::deployment::OfflineCatalogueWitness,
+    ) -> bool {
+        self.tenant == source.tenant && self.schema == source.schema
+    }
 }
 
 /// Result of comparing one observed private artifact with its independent
@@ -69,6 +156,35 @@ pub fn verify_private_backup(path: &Path, expected: BackupPin) -> Result<Verifie
 mod tests {
     use super::*;
     use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
+
+    #[test]
+    fn backup_plan_refuses_aliases_and_binds_exact_tenant_and_table_revision() {
+        use crate::deployment::OfflineCatalogueWitness;
+        use horizon_core::catalogue::Name;
+        let text = format!("HZBACK1\nmanifest_sha256={}\ntenant=lab\nlayout=classic\ntable_id=7\nschema_revision=4\nbackup=/srv/catalogue.native\nbackup_bytes=9\nbackup_sha256={}\n", "01".repeat(32), "02".repeat(32));
+        let exact = BackupExpectation::read(text.as_bytes()).unwrap();
+        let mut observed = OfflineCatalogueWitness {
+            tenant: Name::parse("lab").unwrap(),
+            schema: exact.schema,
+        };
+        assert!(exact.matches_source(&observed));
+        observed.schema.revision += 1;
+        assert!(!exact.matches_source(&observed));
+        observed.schema = exact.schema;
+        observed.tenant = Name::parse("foreign").unwrap();
+        assert!(!exact.matches_source(&observed));
+        for bad in [
+            text.replace("table_id=7", "table_id=0"),
+            text.replace("schema_revision=4", "schema_revision=04"),
+            text.replace("/srv/", "/srv//"),
+            text.clone() + "token=value\n",
+        ] {
+            assert!(matches!(
+                BackupExpectation::read(bad.as_bytes()),
+                Err(Error::InvalidPin)
+            ));
+        }
+    }
 
     #[test]
     fn backup_bytes_are_read_only_and_refuse_replacement_or_wrong_pin() {

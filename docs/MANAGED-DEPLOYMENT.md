@@ -636,3 +636,12 @@ tenant and the exact admitted native descriptor schema with the stopped
 scope checks. It holds both temporary cooperative locks until descriptor
 and endpoint checks finish, and obtains schema metadata from that same
 parsed session rather than opening the descriptor a second time.
+
+A protected `HZBACK1` record supplies exact ordered fields
+`manifest_sha256`, `tenant`, `layout`, `table_id`, `schema_revision`,
+`backup` (canonical private artifact path), `backup_bytes`, and
+`backup_sha256` as LF-ended key-value lines. Its authority is operator
+custody, not data parsed from the archive. `TrustedOperatorPlan::backup_preflight`
+verifies the signed base and compares the stopped source schema before and
+after hashing. These are separate observations, not an atomic snapshot,
+engine-level backup authentication, or permission to restore.
