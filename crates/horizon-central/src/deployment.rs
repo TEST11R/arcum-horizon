@@ -266,6 +266,10 @@ impl SignedDeployment {
         self.scope.witness()
     }
 
+    pub(crate) fn catalogue_binding(&self) -> crate::components::NativeCanaryBinding {
+        self.ssdb_canary.binding()
+    }
+
     pub(crate) fn release_authority(&self) -> [u8; 32] {
         self.release.authority()
     }

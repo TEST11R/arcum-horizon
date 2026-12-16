@@ -604,3 +604,9 @@ directory identities, enrollment and endpoint clearance before returning.
 The operator must independently confirm empty custody; the API neither
 scans nor adopts host processes. It returns a fresh stopped session, not
 a successful restart or proof of recovered native data.
+
+Reopen must also keep the original native catalogue enrollment socket,
+row family, exact scoped canary key, revision and manifest. A new expected
+row or different storage enrollment requires a new commissioning run,
+not a successful continuity observation. This comparison uses the
+independent expectations, not a row returned by either process.

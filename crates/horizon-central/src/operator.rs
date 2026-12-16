@@ -91,6 +91,7 @@ pub struct BaseShutdownEvidence {
 pub struct ClosedBase {
     evidence: BaseShutdownEvidence,
     release_authority: [u8; 32],
+    catalogue: crate::components::NativeCanaryBinding,
     scope: crate::deployment_scope::ScopeWitness,
 }
 
@@ -111,6 +112,11 @@ impl ClosedBase {
     }
 
     pub(crate) fn check_reacquired(&self, next: &OperatorSession) -> std::io::Result<()> {
+        if next.deployment.catalogue_binding() != self.catalogue {
+            return Err(std::io::Error::other(
+                "reopen changed its native catalogue canary",
+            ));
+        }
         next.deployment.check_reopen(&self.scope)
     }
 
@@ -252,6 +258,7 @@ impl OperatorSession {
                 evidence,
                 scope,
                 release_authority: self.deployment.release_authority(),
+                catalogue: self.deployment.catalogue_binding(),
             }),
             Err(_) => Err(Box::new(self)),
         }

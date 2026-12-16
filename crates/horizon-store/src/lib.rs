@@ -128,6 +128,11 @@ impl Store {
     }
 
     /// Only the socket of the parsed, bound session, not key material.
+    /// The row family already admitted by this native store.
+    pub fn uses_membership_layout(&self) -> bool {
+        self.membership_layout
+    }
+
     pub fn socket_path(&self) -> &Path {
         &self.session.endpoint().socket
     }

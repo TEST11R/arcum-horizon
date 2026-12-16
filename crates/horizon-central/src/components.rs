@@ -532,6 +532,15 @@ impl Drop for StopHelper {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct NativeCanaryBinding {
+    socket: PathBuf,
+    membership: bool,
+    key: ServiceKey,
+    revision: i64,
+    manifest: Manifest,
+}
+
 /// Explicitly provisioned private catalogue canary. Exact value checked via
 /// two native requests. Parsing an enrollment or probing a TCP port is not ready.
 pub struct NativeCanary {
@@ -557,6 +566,16 @@ impl NativeCanary {
             expected_revision,
             expected_manifest,
         })
+    }
+
+    pub(crate) fn binding(&self) -> NativeCanaryBinding {
+        NativeCanaryBinding {
+            socket: self.store.socket_path().to_owned(),
+            membership: self.store.uses_membership_layout(),
+            key: self.key.clone(),
+            revision: self.expected_revision,
+            manifest: self.expected_manifest.clone(),
+        }
     }
 
     pub(crate) fn tenant(&self) -> &horizon_core::catalogue::Name {
@@ -904,6 +923,52 @@ pub(crate) fn validate_auth_network(bind: SocketAddrV4, trust_domain: &str) -> i
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn canary_binding_distinguishes_expected_data_and_enrollment() {
+        use horizon_core::{
+            advisory::OperationName,
+            catalogue::{AppKey, Protocol, ZoneKey},
+        };
+        let name = |s| Name::parse(s).unwrap();
+        let old = NativeCanaryBinding {
+            socket: "/lab/state/apps/catalogue/nsoe.sock".into(),
+            membership: false,
+            key: ServiceKey {
+                app: AppKey {
+                    zone: ZoneKey {
+                        tenant: name("t"),
+                        zone: name("z"),
+                    },
+                    app: name("catalogue"),
+                    deployment: name("first"),
+                },
+                service: name("canary"),
+            },
+            revision: 4,
+            manifest: Manifest {
+                protocol: Protocol::Http,
+                operations: [OperationName::parse("GET /probe").unwrap()].into(),
+                max_payload_bytes: 64,
+            },
+        };
+        assert_eq!(old, old.clone());
+        let mut next = old.clone();
+        next.revision += 1;
+        assert_ne!(old, next);
+        let mut next = old.clone();
+        next.socket.set_file_name("other.sock");
+        assert_ne!(old, next);
+        let mut next = old.clone();
+        next.membership = true;
+        assert_ne!(old, next);
+        let mut next = old.clone();
+        next.manifest.max_payload_bytes *= 2;
+        assert_ne!(old, next);
+        let mut next = old.clone();
+        next.key.service = name("other");
+        assert_ne!(old, next);
+    }
+
     use super::*;
     use std::num::NonZeroU128;
     fn system_fixture() -> (PathBuf, [u8; 32]) {
