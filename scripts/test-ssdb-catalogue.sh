@@ -9,10 +9,19 @@ SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB worksp
 case "$SSDB_SOURCE$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
 if [ "$mode" != --compile-only ]; then
     SSDB_BIN=$(realpath "${SSDB_BIN:?set SSDB_BIN to a separately built canonical engine}")
-    test -x "$SSDB_BIN"
-fi
-if [ "$mode" = --nonce-ids-only ]; then
-    test "$(sha256sum < "$SSDB_BIN" | cut -d ' ' -f1)" = "${SSDB_PACKAGE_SHA256:?supply the verified SSDB CLI digest}"
+    test -f "$SSDB_BIN" && test -x "$SSDB_BIN" || {
+        echo "SSDB_BIN must be an executable file" >&2
+        exit 2
+    }
+    expected=${SSDB_PACKAGE_SHA256:?supply the verified SSDB CLI digest}
+    case "$expected" in
+        *[!0-9a-f]*) echo "invalid SSDB CLI digest" >&2; exit 2;;
+    esac
+    [ "${#expected}" -eq 64 ] || { echo "invalid SSDB CLI digest length" >&2; exit 2; }
+    test "$(sha256sum < "$SSDB_BIN" | cut -d ' ' -f1)" = "$expected" || {
+        echo "SSDB CLI digest mismatch; no fixture was started" >&2
+        exit 2
+    }
 fi
 # Verify the actual client inputs; do not silently substitute an installed client.
 check_client() {
