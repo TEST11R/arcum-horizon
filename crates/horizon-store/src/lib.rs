@@ -94,12 +94,32 @@ pub struct Store {
 
 impl Store {
     pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
-        let session = open_private_table(endpoint, TABLE, SCHEMA.len())?;
+        Self::open_layout(tenant, endpoint, false)
+    }
+
+    /// Opt into the seven-column layout on a newly provisioned catalogue.
+    /// The private Rack must provide complete row visibility for its owning
+    /// tenant. This does not migrate or read a six-column catalogue.
+    pub fn open_membership(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::open_layout(tenant, endpoint, true)
+    }
+
+    fn open_layout(
+        tenant: Name,
+        endpoint: impl AsRef<Path>,
+        membership_layout: bool,
+    ) -> Result<Self, Error> {
+        let columns = if membership_layout {
+            MEMBERSHIP_SCHEMA.len()
+        } else {
+            SCHEMA.len()
+        };
+        let session = open_private_table(endpoint, TABLE, columns)?;
         Ok(Self {
             origin: Arc::new(()),
             tenant,
             session,
-            membership_layout: false,
+            membership_layout,
         })
     }
 

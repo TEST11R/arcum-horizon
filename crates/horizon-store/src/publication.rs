@@ -1,8 +1,8 @@
 //! Same-table mutation and durable receipt for metadata publication.
 //! Callers authenticate the signed object before passing its digest here.
 use super::{
-    encode_operations, ensure_origin, mutation, nonce::ReceiptState, read_error, scoped_key,
-    successor, values, Error, Manifest, Store, Stored, COLUMNS,
+    encode_operations, ensure_origin, membership_key, mutation, nonce::ReceiptState, read_error,
+    row_fields, scoped_key, successor, values, Error, Manifest, Store, Stored, COLUMNS,
 };
 use horizon_core::catalogue::{AppKey, Name, ServiceKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef};
@@ -214,19 +214,29 @@ impl Store {
         effect: impl Fn(usize) -> BatchEffect,
     ) -> Result<u64, Error> {
         let prepared = prepare_batch(&self.tenant, &self.origin, entries)?;
+        let scope = membership_key(&self.tenant, &entries[0].publication.service.app)?;
         let pairs: Vec<_> = prepared
             .iter()
             .enumerate()
             .map(|(index, entry)| {
+                let active = effect(index).active();
                 (
-                    values(
-                        &entry.service,
-                        entry.entry.publication.revision,
-                        entry.entry.manifest,
-                        &entry.encoded,
-                        effect(index).active(),
+                    row_fields(
+                        self.membership_layout,
+                        values(
+                            &entry.service,
+                            entry.entry.publication.revision,
+                            entry.entry.manifest,
+                            &entry.encoded,
+                            active,
+                        ),
+                        active.then_some(scope.as_str()),
                     ),
-                    receipt_values(&entry.receipt, entry.entry.publication),
+                    row_fields(
+                        self.membership_layout,
+                        receipt_values(&entry.receipt, entry.entry.publication),
+                        None,
+                    ),
                 )
             })
             .collect();
@@ -246,8 +256,16 @@ impl Store {
             let (row, version) = prepare_revision(&self.tenant, &self.origin, &prepared, fence)?;
             fence_keys = revision_keys(&self.tenant, fence.revision)?;
             fence_values = (
-                revision_values(&fence_keys.0, fence.revision),
-                revision_values(&fence_keys.1, fence.revision),
+                row_fields(
+                    self.membership_layout,
+                    revision_values(&fence_keys.0, fence.revision),
+                    None,
+                ),
+                row_fields(
+                    self.membership_layout,
+                    revision_values(&fence_keys.1, fence.revision),
+                    None,
+                ),
             );
             changes.extend(ordered_changes(
                 row,
