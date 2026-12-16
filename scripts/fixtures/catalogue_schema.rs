@@ -3,14 +3,19 @@
 use super::*;
 
 fn inspect(dir: &Path, name: &str, expected: &[Column]) -> (u64, u64, Scope) {
+    inspect_table(dir, name, "horizon-services", expected)
+}
+
+fn inspect_table(
+    dir: &Path,
+    name: &str,
+    table_name: &str,
+    expected: &[Column],
+) -> (u64, u64, Scope) {
     let app = load_app(dir, name).unwrap();
     let scope = app.data_scope(&load_engine(dir).unwrap()).unwrap();
     let key = secret_key(&app.dir(dir).join("flat.key")).unwrap();
-    let table = app
-        .tables
-        .iter()
-        .find(|t| t.name == "horizon-services")
-        .unwrap();
+    let table = app.tables.iter().find(|t| t.name == table_name).unwrap();
     let opened = TableTransaction::open(&app.flat_dir(dir), scope, &key).unwrap();
     let (revision, columns) = opened.schema(nonzero(table.id).unwrap()).unwrap();
     assert_eq!(revision, table.revision);
@@ -33,6 +38,12 @@ fn horizon_catalogue_physical_schema() {
             unique: i == 0,
         })
         .collect::<Vec<_>>();
+    let approval = [Text, Integer, Bytes, Boolean].map(|kind| Column {
+        kind,
+        nullable: false,
+        unique: kind == Text,
+    });
+    inspect_table(dir, "approvals", "horizon-worker-approvals", &approval);
     inspect(dir, "auditcatalogue", &expected);
     let before = inspect(dir, "legacycopy", &expected);
     expected.push(Column {
@@ -323,4 +334,72 @@ fn horizon_catalogue_process_exit() {
         }
         tx.verify_indexes(table).unwrap();
     }
+}
+
+#[test]
+fn horizon_worker_approval_recovery() {
+    use ssdb_storage::{TableError, Value};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = &temp.path().join("db");
+    init(dir).unwrap();
+    enroll(dir, "approvals", Profile::Private).unwrap();
+    let table = nonzero(
+        create_table(
+            dir,
+            "approvals",
+            "horizon-worker-approvals",
+            &["!text", "integer", "bytes", "boolean"].map(String::from),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let app = load_app(dir, "approvals").unwrap();
+    let scope = app.data_scope(&load_engine(dir).unwrap()).unwrap();
+    let key = secret_key(&app.dir(dir).join("flat.key")).unwrap();
+    let open = || TableTransaction::open(app.flat_dir(dir), scope, &key).unwrap();
+    let row = NonZeroU64::MIN;
+    let identity = Value::Text("a|eu|shop|one|w|Request / response|items");
+    let active = [
+        identity,
+        Value::Integer(1),
+        Value::Bytes(&[1; 32]),
+        Value::Boolean(false),
+    ];
+    let mut tx = open();
+    tx.put(table, row, None, &active).unwrap();
+    let first = tx.commit().unwrap();
+    let mut duplicate = open();
+    assert!(matches!(
+        duplicate.put(table, nonzero(2).unwrap(), None, &active),
+        Err(TableError::Unique)
+    ));
+    drop(duplicate);
+    let mut revoked = active;
+    revoked[3] = Value::Boolean(true);
+    let mut tx = open();
+    tx.put(table, row, Some(first), &revoked).unwrap();
+    let second = tx.commit().unwrap();
+    let mut stale = open();
+    assert!(matches!(
+        stale.put(table, row, Some(first), &active),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale);
+    let mut tx = open();
+    let observed = tx.get(table, row).unwrap().unwrap();
+    assert_eq!(observed.version, second);
+    assert_eq!(observed.values, revoked);
+    let next = [
+        identity,
+        Value::Integer(2),
+        Value::Bytes(&[2; 32]),
+        Value::Boolean(false),
+    ];
+    tx.put(table, row, Some(second), &next).unwrap();
+    let third = tx.commit().unwrap();
+    let tx = open();
+    let observed = tx.get(table, row).unwrap().unwrap();
+    assert_eq!(observed.version, third);
+    assert_eq!(observed.values, next);
+    tx.verify_indexes(table).unwrap();
 }

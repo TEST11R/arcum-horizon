@@ -1,0 +1,425 @@
+use super::*;
+use horizon_core::catalogue::{AppKey, Rank, WorkerTypeKey, ZoneKey};
+use horizon_core::workforce::Workload;
+use mh_release::ReleaseSigner;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use std::collections::BTreeSet;
+
+fn name(s: &str) -> Name {
+    Name::parse(s).unwrap()
+}
+const LIMIT: Budget = Budget {
+    concurrent: 4,
+    wall_ms: 5000,
+    memory_bytes: 8192,
+    output_bytes: 4096,
+};
+const JOB: Budget = Budget {
+    concurrent: 1,
+    wall_ms: 2000,
+    memory_bytes: 2048,
+    output_bytes: 512,
+};
+
+fn fixture(check: impl FnOnce(Authority<'_>, Evidence<'_>, Request<'_>)) {
+    let artifact = b"offline synthetic worker";
+    let publisher = ReleaseSigner::generate().unwrap();
+    let der = publisher.public_der().unwrap();
+    let release = publisher.sign("v2", artifact).unwrap();
+    let owner = Ed25519KeyPair::from_seed_unchecked(&[19; 32]).unwrap();
+    let key = owner.public_key().as_ref().try_into().unwrap();
+    let authority = Authority {
+        release_der: &der,
+        owner_key: &key,
+        current_revision: 3,
+        revoked: false,
+        local_limit: Budget {
+            memory_bytes: 4096,
+            ..LIMIT
+        },
+    };
+    let scope = Scope {
+        app: AppKey {
+            zone: ZoneKey {
+                tenant: name("a"),
+                zone: name("eu"),
+            },
+            app: name("shop"),
+            deployment: name("one"),
+        },
+        worker: name("w1"),
+        workload: Workload::Request,
+        capability: name("items"),
+        package: digest(&SHA256, artifact).as_ref().try_into().unwrap(),
+        external: false,
+    };
+    let definition = WorkerDefinition {
+        key: WorkerTypeKey {
+            family: Family::Arcum,
+            kind: name("catalogue"),
+            version: name("v2"),
+        },
+        rank: Rank::Passenger,
+        capabilities: BTreeSet::from([name("items")]),
+        artifact_digest: scope.package,
+    };
+    let record = OwnerRecord {
+        scope: &scope,
+        revision: 3,
+        valid_from: 100,
+        expires: 200,
+        limit: LIMIT,
+    };
+    let sig = owner.sign(&signing_payload(&record, &definition, &der).unwrap());
+    let evidence = Evidence {
+        release: &release,
+        artifact,
+        owner: &record,
+        signature: sig.as_ref(),
+    };
+    let worker = Worker {
+        id: &scope.worker,
+        zone: &scope.app.zone,
+        definition: &definition,
+        approved: true,
+        declared: &definition.capabilities,
+        workloads: &BTreeSet::from([Workload::Request]),
+        heartbeat: Some(99),
+    };
+    let request = Request {
+        scope: &scope,
+        worker: &worker,
+        leases: &[],
+        existing: None,
+        requested: JOB,
+    };
+    check(authority, evidence, request);
+}
+
+#[test]
+fn checks_real_signatures_and_intersects_limits() {
+    fixture(|authority, evidence, request| {
+        assert_eq!(
+            preview(100, &authority, &evidence, &request),
+            Ok(Preview {
+                observation: Observation::MayRequestLease,
+                ceiling: Budget {
+                    concurrent: 3,
+                    memory_bytes: 4096,
+                    ..LIMIT
+                }
+            })
+        );
+        for budget in [
+            Budget {
+                memory_bytes: 4097,
+                ..JOB
+            },
+            Budget {
+                wall_ms: 5001,
+                ..JOB
+            },
+            Budget {
+                output_bytes: 4097,
+                ..JOB
+            },
+            Budget {
+                concurrent: 2,
+                ..JOB
+            },
+            Budget { wall_ms: 0, ..JOB },
+        ] {
+            assert_eq!(
+                preview(
+                    100,
+                    &authority,
+                    &evidence,
+                    &Request {
+                        requested: budget,
+                        ..request
+                    }
+                ),
+                Err(Error::Budget)
+            );
+        }
+        assert_eq!(
+            preview(199, &authority, &evidence, &request),
+            Err(Error::Budget)
+        );
+    });
+}
+
+#[test]
+fn rejects_package_substitution_and_wrong_signer() {
+    fixture(|authority, evidence, request| {
+        let mut modified = evidence.release.clone();
+        modified.signature[0] ^= 1;
+        assert_eq!(
+            preview(
+                100,
+                &authority,
+                &Evidence {
+                    release: &modified,
+                    ..evidence
+                },
+                &request
+            ),
+            Err(Error::Package)
+        );
+        let alternate = ReleaseSigner::generate().unwrap();
+        for version in ["v2", "v3"] {
+            let release = alternate.sign(version, evidence.artifact).unwrap();
+            assert_eq!(
+                preview(
+                    100,
+                    &authority,
+                    &Evidence {
+                        release: &release,
+                        ..evidence
+                    },
+                    &request
+                ),
+                Err(Error::Package)
+            );
+        }
+        assert_eq!(
+            preview(
+                100,
+                &authority,
+                &Evidence {
+                    artifact: b"changed",
+                    ..evidence
+                },
+                &request
+            ),
+            Err(Error::Package)
+        );
+        let der = alternate.public_der().unwrap();
+        assert_eq!(
+            preview(
+                100,
+                &Authority {
+                    release_der: &der,
+                    ..authority
+                },
+                &evidence,
+                &request
+            ),
+            Err(Error::OwnerSignature)
+        );
+    });
+}
+
+#[test]
+fn approval_is_exact_and_revocable() {
+    fixture(|authority, evidence, request| {
+        for now in [99, 200] {
+            assert_eq!(
+                preview(now, &authority, &evidence, &request),
+                Err(Error::StaleApproval)
+            );
+        }
+        assert_eq!(
+            preview(
+                100,
+                &Authority {
+                    revoked: true,
+                    ..authority
+                },
+                &evidence,
+                &request
+            ),
+            Err(Error::StaleApproval)
+        );
+        assert_eq!(
+            preview(
+                100,
+                &Authority {
+                    current_revision: 4,
+                    ..authority
+                },
+                &evidence,
+                &request
+            ),
+            Err(Error::StaleApproval)
+        );
+        assert_eq!(
+            preview(
+                100,
+                &Authority {
+                    owner_key: &[7; 32],
+                    ..authority
+                },
+                &evidence,
+                &request
+            ),
+            Err(Error::OwnerSignature)
+        );
+        let raised = OwnerRecord {
+            limit: Budget {
+                wall_ms: 6000,
+                ..LIMIT
+            },
+            ..*evidence.owner
+        };
+        assert_eq!(
+            preview(
+                100,
+                &authority,
+                &Evidence {
+                    owner: &raised,
+                    ..evidence
+                },
+                &request
+            ),
+            Err(Error::OwnerSignature)
+        );
+        let mut other = request.scope.clone();
+        other.app.deployment = name("two");
+        let retargeted = OwnerRecord {
+            scope: &other,
+            ..*evidence.owner
+        };
+        assert_eq!(
+            preview(
+                100,
+                &authority,
+                &Evidence {
+                    owner: &retargeted,
+                    ..evidence
+                },
+                &request
+            ),
+            Err(Error::OwnerSignature)
+        );
+        assert_eq!(
+            preview(
+                100,
+                &authority,
+                &evidence,
+                &Request {
+                    scope: &other,
+                    ..request
+                }
+            ),
+            Err(Error::Ineligible(Denial::Scope))
+        );
+    });
+}
+
+#[test]
+fn existing_lease_must_cover_requested_duration() {
+    fixture(|authority, evidence, request| {
+        let id = name("lease");
+        let leases = [Lease {
+            id: &id,
+            scope: request.scope,
+            starts: 100,
+            expires: 102,
+            revoked: false,
+        }];
+        let existing = Request {
+            existing: Some(&id),
+            leases: &leases,
+            ..request
+        };
+        assert_eq!(
+            preview(100, &authority, &evidence, &existing)
+                .unwrap()
+                .observation,
+            Observation::ExistingLeaseMatches
+        );
+        assert_eq!(
+            preview(101, &authority, &evidence, &existing),
+            Err(Error::Budget)
+        );
+        assert_eq!(
+            preview(102, &authority, &evidence, &existing),
+            Err(Error::Ineligible(Denial::Lease))
+        );
+    });
+}
+
+#[test]
+fn native_fence_is_required_and_late_observations_are_discarded() {
+    use std::cell::Cell;
+    fixture(|authority, evidence, request| {
+        let check = |times: [u64; 3], answer: Result<bool, Error>| {
+            let i = Cell::new(0);
+            checked_read(
+                &authority,
+                &evidence,
+                &request,
+                || {
+                    let index = i.get();
+                    i.set(index + 1);
+                    Ok(Duration::from_secs(times[index]))
+                },
+                |observed| {
+                    let expected = commitment(
+                        evidence.owner,
+                        request.worker.definition,
+                        &authority,
+                        evidence.signature,
+                    )
+                    .unwrap();
+                    assert_eq!(observed, expected);
+                    answer
+                },
+            )
+        };
+        assert_eq!(check([100, 100, 100], Ok(false)), Err(Error::StaleApproval));
+        assert_eq!(
+            check([100, 100, 100], Err(Error::Storage)),
+            Err(Error::Storage)
+        );
+        assert_eq!(check([100, 101, 100], Ok(true)), Err(Error::Clock));
+        assert_eq!(check([100, 101, 200], Ok(true)), Err(Error::StaleApproval));
+        assert_eq!(check([100, 101, 199], Ok(true)), Err(Error::Budget));
+        let bad = Evidence {
+            signature: &[0; 64],
+            ..evidence
+        };
+        assert_eq!(
+            checked_read(
+                &authority,
+                &bad,
+                &request,
+                || Ok(Duration::from_secs(100)),
+                |_| panic!("unexpected native read")
+            ),
+            Err(Error::OwnerSignature)
+        );
+    });
+}
+
+#[test]
+fn subsecond_time_cannot_extend_approval_or_lease() {
+    fixture(|authority, evidence, request| {
+        let expires = Duration::from_secs(198);
+        assert_eq!(
+            evaluate(expires, &authority, &evidence, &request)
+                .unwrap()
+                .ceiling
+                .wall_ms,
+            2000
+        );
+        assert_eq!(
+            evaluate(
+                expires + Duration::from_nanos(1),
+                &authority,
+                &evidence,
+                &request
+            ),
+            Err(Error::Budget)
+        );
+        let invalid = OwnerRecord {
+            revision: u64::MAX,
+            ..*evidence.owner
+        };
+        assert_eq!(
+            signing_payload(&invalid, request.worker.definition, authority.release_der),
+            Err(Error::InvalidRecord)
+        );
+    });
+}

@@ -122,3 +122,45 @@ calculation cannot establish their provenance or reserve a slot. Its
 result is advisory. H07 still requires signed package verification, live
 Auth and owner authority, atomic idempotent assignment and revocation
 under SSDB-GRID, resource enforcement, worker isolation and receipts.
+
+### Signed worker preview and native approval revision
+
+The isolated Central library `crates/horizon-workforce` checks the pinned
+Mini Horizon `mh-release` ML-DSA-65 signature, version and actual package
+bytes. The fixture signs synthetic bytes and never installs or runs them.
+An independently provisioned Ed25519 owner key signs `signing_payload`.
+Its HZWORK01 input binds the release-key digest, artifact digest, type,
+version, tenant, zone, app, deployment, worker, capability, rank, workload,
+sorted definition capabilities, revision, validity and budgets. Only
+internal Arcum scopes are representable. Names and labels have one-byte
+lengths. Capability count is big-endian u16. Revision, Unix seconds and
+limits are big-endian u64. Signature generation stays outside Central.
+
+Provision a distinct private operator enrollment for
+`horizon-worker-approvals` with ordered columns `!text integer bytes boolean`.
+These hold the unique scope key, positive owner revision, 32-byte commitment
+and revoked flag. The commitment is SHA-256 over HZWFNC01, the owner public
+key and verified signing payload. Package rotation keeps the same scope
+key. Register starts at revision one. Revocation preserves the digest and
+revision. Replacement requires a new commitment at exactly the next revision.
+Updates consume an observation from that registry with the exact row
+version. Never retry an uncertain write. Re-read the original key with
+fresh request IDs and investigate any mismatch or intervening change.
+
+The low-level registry trusts its operator. Use separate read and write
+custody. A caller of `preview_current` must independently establish the
+owner key, current revision, local ceilings, Auth, complete live worker
+and lease evidence. The preview checks the owner record, Mini signature,
+capability intersection and lease conditions before consulting SSDB. It
+rejects a missing or revoked fence, a changed commitment, clock rewind,
+expiry or insufficient remaining time. A single job must fit concurrency,
+wall time, memory and output limits. It issues no token and reserves no
+capacity. A later assignment requires fresh authority and atomic capacity
+enforcement. Zonal isolation and destination approval remain mandatory.
+
+The separate locked build uses `mh-release` and `mh-contracts` at
+`2366bee760597e47dd683b11d387522b5d18d7a5`, aws-lc-rs 1.19.0,
+aws-lc-sys 0.47.0 and ring 0.17.14. These include native dependencies.
+Cargo resolved zeroize 1.8.2 after adding the pinned official client via
+horizon-store. It matches both upstream lockfiles. No dependency override
+or Central lockfile change was used. This does not resolve ANP compatibility.

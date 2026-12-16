@@ -55,7 +55,7 @@ cp -R "$root/crates/horizon-store/src/nonce" "$dir/src/"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
 cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
-   "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
+   "$root/crates/horizon-store/src/worker_approval.rs" "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
    "$root/crates/horizon-store/src/membership.rs" "$root/crates/horizon-store/src/migration_audit.rs" \
    "$root/crates/horizon-store/src/migration_evidence.rs" "$root/crates/horizon-store/src/gateway_registry.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
@@ -173,6 +173,10 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 "$probe" preflight-enrollment "$preflight"
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
 if [ "$mode" = --schema-only ] || [ "$mode" = --offline-recovery ]; then
+    approvals=$("$SSDB_BIN" enroll "$db" approvals private)
+    "$SSDB_BIN" table "$db" approvals create horizon-worker-approvals "!text" integer bytes boolean
+    "$probe" approval-boundary "$approvals"
+    "$probe" approval-wrong-table "$zones"
     source_shape=$("$probe" schema-legacy-shape "$backfill_catalogue")
     "$SSDB_BIN" backup "$db" backfillcatalogue "$dir/legacy.backup"
     "$SSDB_BIN" restore "$db" backfillcatalogue "$dir/legacy.backup" legacycopy >/dev/null
@@ -272,6 +276,7 @@ if [ "$mode" = --schema-only ] || [ "$mode" = --offline-recovery ]; then
     if [ "$mode" = --offline-recovery ]; then
         run_grid_test horizon_catalogue_interrupted_backfill
         run_grid_test horizon_catalogue_process_exit
+        run_grid_test horizon_worker_approval_recovery
         echo "HZ-CATALOGUE-OFFLINE-RECOVERY-PASS (engine test rows only, no serving)"
         exit 0
     fi
