@@ -15,3 +15,10 @@ test "$plan" = 'placement HYBRID
 edge_ram_budget 33554432
 offer_bytes 20'
 printf '%s\n' 'sentinel-native-offer-and-bounded-edge-budget-verified'
+sample=$("$sentinel" sample)
+printf '%s\n' "$sample" | awk '
+    NF == 4 && $1 == "mem_total_kib" && $3 == "mem_available_kib" &&
+    $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $2 > 0 && $4 <= $2 { valid = 1 }
+    END { if (NR != 1 || !valid) exit 1 }
+'
+printf '%s\n' 'sentinel-real-local-kernel-sample-verified'
