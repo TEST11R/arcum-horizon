@@ -1,0 +1,11 @@
+stage	command	exit	result
+sync	GitHub recursive tree + local git write-tree --missing-ok	0	parent 8e5a757ae3b2223f20262caadf5a6b56cc104380, tree 44d92abb64121380be1647444217b56b693933f2
+initial-intermediate-harness	isolated runner copy without root workspace manifest	1	workspace-inherited edition unavailable; copied exact workspace manifest and lockfile, reran
+central-stage-1	scripts/test-central-read.sh temporary wrapper through its cargo test step	0	44 passed; 1 native descriptor ignored; SHA256 99d6a569e840682742ed72d436b53bcfc7c477d856faedffa6ac07e790ae0845
+central-stage-2	scripts/test-central-read.sh temporary wrapper through its cargo test step	0	44 passed; 1 native descriptor ignored; SHA256 4543c4bab1746c2917c0f0d9bfb7a76eba352fdfefecf0a3326a3a5e45e2abc6
+central-stage-3	scripts/test-central-read.sh temporary wrapper through its cargo test step	0	45 passed; 1 native descriptor ignored; SHA256 a988687174300404c220bdbf65a75119483502499123a12cefd7e3dbf1de6e4d
+central-stage-4	scripts/test-central-read.sh temporary wrapper through its cargo test step	0	46 passed; 1 native descriptor ignored; SHA256 b46a76ac7cb71f48340996e0c3bcef00b9787f926152a8a0e4fed5cbd9942a71
+central-final	env -u SSDB_BIN sh scripts/test-central-read.sh	0	47 Rust passed, 1 native descriptor ignored, strict Clippy and 21 loopback Auth TLS cases; SHA256 9e173c54f67a92a5994b9b4d33950f6692f550ed51ba47bdd2826cba91c914b1
+core-final	sh scripts/build-local.sh	0	18 core and 7 advisory tests passed; offline workspace build; SHA256 6bc862d0f8cb6ae83415952294621854cb6d537a00e549afec3d55787cc5890b
+rustfmt	rustfmt --edition 2021 --config skip_children=true --check (four touched Rust modules)	0	formatted
+live-qualification	not run	n/a	no approved Unix-socket-capable Central environment; no live changes; H01–H11 open

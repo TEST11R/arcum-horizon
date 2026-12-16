@@ -84,3 +84,25 @@ An adapter response is not completion, and an ambiguous stop is not
 automatically resent. Auth termination is not a verified graceful drain.
 The latch is in-memory, not a durable shutdown journal or a crash-recovery
 claim. A new supervisor requires independently confirmed empty scope.
+
+## Exclusive local state and ambiguous stop
+
+A signed supervisor keeps nonblocking advisory locks on both private state
+directories for its entire lifetime. Another cooperating supervisor cannot
+claim either directory while those locks are held. This is local filesystem
+coordination, not a distributed lease, process adoption, or a guarantee that
+children exited after an owner crash. Independently verify empty scope before
+opening again. Do not rename or replace state beneath a running deployment.
+
+Before planning launches or reporting readiness, Central checks that both
+configured paths still name their held directories. A detected mismatch latches
+shutdown and revokes readiness. It will not send a pathname-based SSDB stop
+to a replacement directory. Auth termination still uses its tracked child
+handle; restoring a pathname does not undo the shutdown latch. These checks
+do not protect against a hostile local owner mutating paths concurrently.
+
+The supervisor keeps a monotonic clock high-water mark for readiness so
+delayed probes and backward polls cannot resurrect expired readiness. If a
+stop adapter returns an error, polling reports the unconfirmed request for that
+exact invocation while it survives. That state never permits a second stop
+request; only observed exit advances the dependency shutdown.

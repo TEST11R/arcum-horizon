@@ -115,6 +115,57 @@ mod tests {
     }
 
     #[test]
+    fn lock_is_exclusive_across_processes() {
+        use std::process::Command;
+
+        const SSDB: &str = "HZ_TEST_LOCK_SSDB";
+        const AUTH: &str = "HZ_TEST_LOCK_AUTH";
+        const EXPECT_BUSY: &str = "HZ_TEST_LOCK_EXPECT_BUSY";
+        if let Some(ssdb) = std::env::var_os(SSDB) {
+            let auth = std::env::var_os(AUTH).unwrap();
+            let result = Scope::acquire(Path::new(&ssdb), Path::new(&auth));
+            if std::env::var_os(EXPECT_BUSY).is_some() {
+                let err = result
+                    .err()
+                    .expect("child unexpectedly acquired busy scope");
+                assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+            } else {
+                assert!(result.is_ok(), "child could not acquire released scope");
+            }
+            return;
+        }
+        let fixture = Fixture::new();
+        let ssdb = fixture.0.join("ssdb");
+        let auth = fixture.0.join("auth");
+        let child = |expect_busy| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "deployment_scope::tests::lock_is_exclusive_across_processes",
+                ])
+                .env_clear()
+                .env(SSDB, &ssdb)
+                .env(AUTH, &auth);
+            if expect_busy {
+                command.env(EXPECT_BUSY, "1");
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        };
+        let owner = Scope::acquire(&ssdb, &auth).unwrap();
+        child(true);
+        drop(owner);
+        child(false);
+    }
+
+    #[test]
     fn rejects_replaced_and_nonprivate_directories() {
         let f = Fixture::new();
         let a = f.0.join("ssdb");

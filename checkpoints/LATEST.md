@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-041
+# Current checkpoint: HZ-042
 
-See [HZ-041](HZ-041.md) and [test evidence](evidence/HZ-041/results.tsv).
-The local signed deployment has a one-way owned shutdown latch and ordered
-adapter progression. Live Auth/SSDB lifecycle and native runtime remain
-unqualified. Formal acceptance is 0/11.
+See [HZ-042](HZ-042.md) and [test evidence](evidence/HZ-042/results.tsv).
+Signed Central state now has exclusive cooperative ownership and fail-closed
+lifecycle checks. Native runtime qualification and complete catalogue
+membership remain open. Formal acceptance is 0/11.
