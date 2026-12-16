@@ -1,0 +1,10 @@
+check	exit	observed
+central	0	70 Rust checks, strict Clippy and 42 loopback TLS cases; optional artifact tests not selected
+signed-baseline	0	test migration_checkpoint::tests::a_valid_signature_cannot_admit_an_empty_logical_baseline ... ok
+schema-only	0	52 Rust checks and strict Clippy; actual pinned offline SSDB CLI
+native-offline	0	catalogue-offline-text-and-integer-migrations-both-pass-descriptor-shape
+native-offline	0	catalogue-offline-restored-schema-exact-and-still-not-active
+native-offline	0	HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving or application-row operations)
+central-log-sha256	0	91da52878602bbfc84eecbca21a77f663fd50be65a7783c2bfc5f762bede1f04
+schema-log-sha256	0	1249c56d4a44a25339ca68e9cb2750524981fcd36f71adcace8729c052744158
+live	not-run	No live rows, listener, cutover, or deployment
