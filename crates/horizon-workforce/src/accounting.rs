@@ -90,16 +90,27 @@ fn outcome(result: Result<Receipt, horizon_store::Error>, valid: bool) -> Result
     }
 }
 
+/// One native assignment attempt plus its independent placement observations.
+pub struct AssignmentAttempt<'a> {
+    pub operation: Attempt,
+    pub placement: &'a placement::PlacementChecks<'a>,
+}
+
 pub fn assign(
     registry: &Registry,
-    attempt: Attempt,
+    checked: AssignmentAttempt<'_>,
     reference: &Reference<'_>,
     credentials: Credentials<'_>,
     authority: &Authority<'_>,
     evidence: &Evidence<'_>,
     request: &Request<'_>,
 ) -> Result<Receipt, Error> {
+    let AssignmentAttempt {
+        operation: attempt,
+        placement,
+    } = checked;
     attempt.validate().map_err(|_| Error::InvalidRecord)?;
+    placement.validate(&attempt.ids)?;
     let expected_worker = heartbeat::expected(authority, request.worker)?;
     let expected = self::reference(
         authority,
@@ -134,6 +145,8 @@ pub fn assign(
         decision.is_unexpired()
             && wall().is_ok_and(|current| current >= last.replace(current) && valid_at(current))
     };
+    let expected_zone = authority.enrollment.zone;
+    let before_placement = placement.before(expected_zone)?;
     let operation = OperationKind::Assign {
         expected_worker,
         revision: evidence.owner.revision,
@@ -153,7 +166,9 @@ pub fn assign(
         operation,
         &allowed,
     );
-    outcome(result, allowed())
+    let receipt = outcome(result, allowed())?;
+    let unchanged = placement.unchanged(expected_zone, &before_placement);
+    placement::finish(receipt, unchanged && allowed(), true)
 }
 
 /// Revocation is separately authorized and must work after owner withdrawal.

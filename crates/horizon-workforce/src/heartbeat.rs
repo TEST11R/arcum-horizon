@@ -129,12 +129,11 @@ pub fn record(
     credentials: Credentials<'_>,
     enrollment: &Enrollment<'_>,
     worker: &Worker<'_>,
-    pulse: Pulse,
-    signature: &[u8],
+    signed: (Pulse, &[u8]),
+    placement: &placement::PlacementChecks<'_>,
 ) -> Result<u64, Error> {
-    if ids.contains(&[0; 16]) || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
-        return Err(Error::InvalidRecord);
-    }
+    placement.validate(&ids)?;
+    let (pulse, signature) = signed;
     let before = wall()?;
     let (id, report) = verify(
         enrollment,
@@ -159,12 +158,16 @@ pub fn record(
         decision.is_unexpired()
             && wall().is_ok_and(|now| now >= last.replace(now) && fresh(now, pulse))
     };
+    let before_placement = placement.before(enrollment.zone)?;
     let entry = registry
         .worker_while([ids[0], ids[1]], worker.zone, worker.id, &allowed)
         .map_err(|_| Error::Storage)?
         .ok_or(Error::WorkerIdentity)?;
     match registry.record_heartbeat(ids[2], entry, id, report, &allowed) {
-        Ok(version) if allowed() => Ok(version),
+        Ok(version) if allowed() => {
+            let unchanged = placement.unchanged(enrollment.zone, &before_placement);
+            placement::finish(version, unchanged && allowed(), true)
+        }
         Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
         Err(_) => Err(Error::Storage),
     }

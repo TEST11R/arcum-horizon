@@ -3,6 +3,7 @@
 //! transport, destination permit or worker execution path is present.
 pub mod accounting;
 pub mod heartbeat;
+pub mod placement;
 use horizon_core::{
     catalogue::{Family, Name, WorkerDefinition},
     workforce::{assess, Approval, Denial, Lease, Observation, Scope, Worker},
@@ -20,6 +21,7 @@ pub enum Error {
     Package,
     OwnerSignature,
     WorkerIdentity,
+    Placement,
     Storage,
     MutationUnknown,
     Authorization,
@@ -224,16 +226,13 @@ fn wall() -> Result<Duration, Error> {
 pub fn preview_current(
     registry: &horizon_store::worker_approval::Registry,
     ids: [[u8; 16]; 4],
+    placement: &placement::PlacementChecks<'_>,
     authority: &Authority<'_>,
     evidence: &Evidence<'_>,
     request: &Request<'_>,
     credentials: Credentials<'_>,
 ) -> Result<Preview, Error> {
-    if ids.contains(&[0; 16])
-        || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
-    {
-        return Err(Error::InvalidRecord);
-    }
+    placement.validate(&ids)?;
     let expected_worker = heartbeat::expected(authority, request.worker)?;
     let mut decision = None;
     let result = checked_read(authority, evidence, request, wall, |digest| {
@@ -252,6 +251,8 @@ pub fn preview_current(
             permission.is_unexpired()
                 && wall().is_ok_and(|now| evaluate(now, authority, evidence, request).is_ok())
         };
+        let expected_zone = authority.enrollment.zone;
+        let before = placement.before(expected_zone)?;
         let fence = registry
             .read_while([ids[0], ids[1]], request.scope, &allowed)
             .map_err(|_| Error::Storage)?;
@@ -267,6 +268,7 @@ pub fn preview_current(
         if !worker.matches(expected_worker) {
             return Err(Error::WorkerIdentity);
         }
+        placement::finish((), placement.unchanged(expected_zone, &before), false)?;
         decision = Some(permission);
         Ok(fence.is_some_and(|row| row.matches_active(evidence.owner.revision, &digest)))
     })?;
