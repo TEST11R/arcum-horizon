@@ -458,6 +458,33 @@ fn horizon_worker_approval_recovery() {
         assert_eq!(stored.version, assigned);
         assert_eq!(stored.values, values);
     }
+    // An approval withdrawal wins over a candidate assignment that observed
+    // the older row version. Its staged capacity and receipt must not persist.
+    let mut withdrawn = next;
+    withdrawn[3] = Value::Boolean(true);
+    tx.put(table, row, Some(assigned), &withdrawn).unwrap();
+    let withdrawal = tx.commit().unwrap();
+    let extra_before_revoke = nonzero(6).unwrap();
+    let mut other_before_revoke = recorded;
+    other_before_revoke[0] = Value::Text("|lease|a|eu|w|before-revoke");
+    let mut losing = open();
+    losing
+        .put(table, capacity, Some(assigned), &occupied)
+        .unwrap();
+    losing
+        .put(table, extra_before_revoke, None, &other_before_revoke)
+        .unwrap();
+    assert!(matches!(
+        losing.put(table, row, Some(assigned), &next),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(losing);
+    let mut tx = open();
+    let observed = tx.get(table, row).unwrap().unwrap();
+    assert_eq!(observed.version, withdrawal);
+    assert_eq!(observed.values, withdrawn);
+    assert_eq!(tx.get(table, capacity).unwrap().unwrap().version, assigned);
+    assert!(tx.get(table, extra_before_revoke).unwrap().is_none());
     let mut empty = occupied;
     empty[1] = Value::Integer(2);
     empty[2] = Value::Bytes(&[]);
