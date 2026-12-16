@@ -169,6 +169,55 @@ pub fn record(
     }
 }
 
+fn retirement_matches(expected: [u8; 32], actual: [u8; 32], retired: bool) -> bool {
+    expected == actual && !retired
+}
+
+/// Permanently retire the exact enrolled identity under a separate Auth
+/// decision. This remains possible after zone retirement and does not revoke
+/// existing leases or grant execution authority. Never retry an uncertain write.
+pub fn retire(
+    registry: &Registry,
+    ids: [[u8; 16]; 3],
+    credentials: Credentials<'_>,
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+) -> Result<u64, Error> {
+    if ids.contains(&[0; 16])
+        || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+    {
+        return Err(Error::InvalidRecord);
+    }
+    let identity = identity(enrollment, worker)?;
+    let decision = credentials
+        .client
+        .workforce_authorize(
+            credentials.token,
+            credentials.principal,
+            &worker.zone.tenant,
+            (horizon_auth::WorkforceAction::WorkerRetire, identity),
+            credentials.proofs,
+        )
+        .map_err(|_| Error::Authorization)?;
+    let guard = LiveGuard::new(wall()?);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
+    let entry = registry
+        .worker_while([ids[0], ids[1]], worker.zone, worker.id, &allowed)
+        .map_err(|_| Error::Storage)?
+        .ok_or(Error::WorkerIdentity)?;
+    if !allowed() {
+        return Err(Error::Authorization);
+    }
+    if !retirement_matches(identity, entry.identity(), entry.retired()) {
+        return Err(Error::WorkerIdentity);
+    }
+    match registry.retire_worker(ids[2], entry) {
+        Ok(version) if allowed() => Ok(version),
+        Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
+        Err(_) => Err(Error::Storage),
+    }
+}
+
 /// The latest native report can establish only an exact observed heartbeat.
 /// A later report has overwritten the old one and leaves its outcome unknown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -279,6 +328,12 @@ pub(crate) fn expected(
 #[cfg(test)]
 mod readback_tests {
     use super::*;
+    #[test]
+    fn retirement_rejects_foreign_or_already_retired_worker() {
+        assert!(retirement_matches([1; 32], [1; 32], false));
+        assert!(!retirement_matches([1; 32], [2; 32], false));
+        assert!(!retirement_matches([1; 32], [1; 32], true));
+    }
     #[test]
     fn readback_requires_exact_identity_and_full_report() {
         let id = [1; 32];

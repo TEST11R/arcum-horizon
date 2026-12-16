@@ -87,6 +87,7 @@ impl GatewayAction {
 pub enum WorkforceAction {
     Heartbeat,
     HeartbeatRead,
+    WorkerRetire,
     Preview,
     Assign,
     Revoke,
@@ -98,6 +99,7 @@ impl WorkforceAction {
         match self {
             Self::Heartbeat => "mcp.horizon.workforce.heartbeat",
             Self::HeartbeatRead => "mcp.horizon.workforce.heartbeat.read",
+            Self::WorkerRetire => "mcp.horizon.workforce.worker.retire",
             Self::Preview => "mcp.horizon.workforce.preview",
             Self::Assign => "mcp.horizon.workforce.assign",
             Self::Revoke => "mcp.horizon.workforce.revoke",
@@ -868,7 +870,15 @@ mod tests {
         let owner = n("owner");
         let subject = n("app-1");
         let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
-        for action in [Heartbeat, HeartbeatRead, Preview, Assign, Revoke, Receipt] {
+        for action in [
+            Heartbeat,
+            HeartbeatRead,
+            WorkerRetire,
+            Preview,
+            Assign,
+            Revoke,
+            Receipt,
+        ] {
             let kind = CatalogueAction::Workforce(action);
             assert_eq!(action.resource([0; 32]), Err(Denial::InvalidRequest));
             let resource = action.resource([1; 32]).unwrap();
@@ -898,7 +908,15 @@ mod tests {
                 check_introspection_for(input, &owner, &subject, AUD, 100, kind),
                 Ok(102)
             );
-            for other in [Heartbeat, HeartbeatRead, Preview, Assign, Revoke, Receipt] {
+            for other in [
+                Heartbeat,
+                HeartbeatRead,
+                WorkerRetire,
+                Preview,
+                Assign,
+                Revoke,
+                Receipt,
+            ] {
                 let mut wire = decision();
                 wire.action = other.as_str().into();
                 wire.resource = resource.clone();
