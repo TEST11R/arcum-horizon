@@ -1,0 +1,8 @@
+check	exit	observed
+core-build-test-and-clippy	0	26 unit and 10 integration tests; offline locked Rust build and strict Clippy
+regional-outcome	0	test known_not_ready_is_not_admission_or_missing_authority ... ok
+official-native-client-compile-only	0	51 store checks and strict Clippy; no SSDB data I/O
+core-log-sha256	0	41b49fc022490cecbb6d2588bcf9f565e08cebd2806d3ee57e3d2f370f108b30
+store-log-sha256	0	57881b0d421c83c58efe6f9b2695c478dac84d060711fadf9cb2d5d16e1717a4
+format-and-patch	0	Changed Rust files and Git whitespace check passed
+runtime-qualification	not-run	No Auth session, real policy snapshot publication, nonce commit or route enabled
