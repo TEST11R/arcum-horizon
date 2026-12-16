@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+     Running unittests src/lib.rs (/workspace/target/debug/build/horizon-workforce/0411cda4e928b939/out/horizon_workforce-0411cda4e928b939)
+
+running 20 tests
+test accounting::tests::missing_and_revoked_receipts_never_appear_recorded ... ok
+test accounting::tests::lost_or_expired_reply_needs_readback ... ok
+test accounting::tests::native_accounting_time_rejects_overflow ... ok
+test accounting::tests::reconciliation_uses_the_original_operation ... ok
+test accounting::tests::revoked_reply_is_unknown_after_a_clock_or_authority_failure ... ok
+test heartbeat::readback_tests::readback_requires_exact_identity_and_full_report ... ok
+test placement::tests::a_replaced_mini_or_retired_zone_cannot_match_an_enrollment ... ok
+test placement::tests::observation_ids_cannot_reuse_a_mutation_or_another_read_id ... ok
+test placement::tests::unresolved_placement_hides_write_receipts_without_authorizing_retry ... ok
+test tests::auth_target_separates_principal_approval_budget_and_lease ... ok
+test tests::approval_is_exact_and_revocable ... ok
+test tests::existing_lease_must_cover_requested_duration ... ok
+test tests::checks_real_signatures_and_intersects_limits ... ok
+test tests::operation_freshness_denial_cannot_be_revived ... ok
+test tests::native_fence_is_required_and_late_observations_are_discarded ... ok
+test tests::receipt_reference_is_stable_and_exact_even_after_revocation ... ok
+test tests::subsecond_time_cannot_extend_approval_or_lease ... ok
+test tests::rejects_package_substitution_and_wrong_signer ... ok
+test tests::worker_identity_is_bound_to_package_and_declared_capabilities ... ok
+test tests::worker_pulse_binds_exact_enrollment_time_sequence_and_load ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+   Doc-tests horizon_workforce
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

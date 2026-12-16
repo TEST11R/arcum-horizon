@@ -1,0 +1,192 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling libssdb v0.1.0 (/tmp/hz-central.OcTyM1GW/verified/libssdb)
+   Compiling horizon-auth v0.1.0 (/workspace/arcum-horizon/crates/horizon-auth)
+   Compiling horizon-store v0.1.0 (/tmp/hz-central.OcTyM1GW/store)
+   Compiling horizon-central v0.1.0 (/tmp/hz-central.OcTyM1GW)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.47s
+     Running unittests src/lib.rs (/workspace/target/debug/build/horizon-central/4d362812e5c3cf16/out/horizon_central-4d362812e5c3cf16)
+
+running 114 tests
+test announcement::batch_envelope::tests::envelope_binds_revision_and_exact_member_set_independent_of_order ... ok
+test announcement::tests::acknowledgement_alone_never_reports_a_confirmed_publication ... ok
+test announcement::tests::batch_requires_distinct_proofs_receipts_and_signed_service_entries ... ok
+test announcement::tests::revision_fence_and_unknown_result_do_not_invite_retries ... ok
+test announcement::tests::signature_binds_exact_scope_version_window_and_metadata ... ok
+test announcement::mixed_delta::tests::signed_mixed_delta_binds_both_actions_and_refuses_cross_kind_collisions ... ok
+test announcement::withdrawal::tests::withdrawal_cannot_be_created_retargeted_or_signed_as_publication ... ok
+test backup_preflight::tests::backup_bytes_are_read_only_and_refuse_replacement_or_wrong_pin ... ok
+test backup_preflight::tests::backup_plan_refuses_aliases_and_binds_exact_tenant_and_table_revision ... ok
+test collector_package::tests::requires_private_state_owned_by_the_service_uid ... ok
+test announcement::withdrawal_batch::tests::withdrawals_require_distinct_proofs_and_cannot_be_signed_as_a_publication ... ok
+test collector_process_tests::deadline_stops_owned_child_and_requires_reap_before_relaunch ... ok
+test collector_process_tests::requires_exact_correlated_bytes_and_successful_child_exit ... ok
+test collector_process_tests::standalone_sentinel_is_not_a_collector_companion ... ignored, requires the exact pinned standalone Sentinel CLI
+test collector_release::tests::binds_exact_base_bytes_independent_authority_and_collector_role ... ok
+test collector_release::tests::prepares_only_for_independent_signer_and_distinct_bytes ... ok
+test components::tests::auth_network_prevents_public_or_ambiguous_bindings ... ok
+test components::tests::canary_binding_distinguishes_expected_data_and_enrollment ... ok
+test components::tests::held_elf_refuses_in_place_edits_but_keeps_its_inode_after_rename ... ok
+test components::tests::native_descriptor_auth_launch_environment ... ignored, requires disposable connection files created by the pinned SSDB engine
+test components::tests::native_descriptor_signed_package_pair ... ignored, requires exact independently built Auth and SSDB packages in a disposable lab
+test components::tests::native_lab_rejects_foreign_enrollments_and_state_overlap ... ok
+test components::tests::private_auth_descriptor_stays_inside_the_owned_deployment_on_launch ... ok
+test components::tests::protected_binary_runs_by_verified_handle_and_rejects_wrong_digest ... ok
+test components::tests::ssdb_verbs_are_fixed_and_auth_absent_or_insecure_enrollment_is_denied ... ok
+test components::tests::timed_out_control_helper_stays_owned_until_observed ... ok
+test deployment::tests::base_report_never_accepts_custody_loss_or_an_unknown_process ... ok
+test deployment::tests::even_valid_signed_records_do_not_waive_protected_path_custody ... ok
+test deployment::tests::exact_operator_pinned_release_drives_one_scoped_supervisor ... ok
+test deployment::tests::independently_selected_auth_client_must_match_managed_trust_domain ... ok
+test deployment::tests::launch_consent_does_not_transfer_to_another_offer ... ok
+test deployment::tests::loader_rejects_partial_records_trailing_bytes_and_stale_sequence ... ok
+test deployment::tests::preflight_reports_decisions_without_touching_ineligible_paths ... ok
+test deployment::tests::probe_result_cannot_escape_a_replaced_locked_scope ... ok
+test deployment::tests::readiness_challenge_cannot_use_another_enrolled_tenant ... ok
+test deployment::tests::shutdown_completion_requires_scope_and_unoccupied_endpoints ... ok
+test deployment::tests::signed_shutdown_dispatch_distinguishes_request_from_observed_exit ... ok
+test deployment::tests::stop_consent_does_not_transfer_to_provider_or_replacement ... ok
+test deployment_scope::tests::an_existing_lock_does_not_admit_a_different_service_account ... ok
+test deployment_scope::tests::closed_witness_pins_directories_without_reserving_the_lock ... ok
+test deployment_scope::tests::lock_is_exclusive_across_processes ... ok
+test deployment_scope::tests::rejects_either_shared_role_without_leaking_partial_locks ... ok
+test deployment_scope::tests::rejects_replaced_and_nonprivate_directories ... ok
+test deployment_scope::tests::releasing_scope_releases_locks_even_if_descriptors_are_still_duplicated ... ok
+test deployment_scope::tests::reopen_witness_requires_the_exact_newly_acquired_role_pair ... ok
+test domain_control::tests::a_fresh_domain_proof_does_not_admit_foreign_or_duplicate_routes ... ok
+test domain_control::tests::signed_record_binds_exact_authority_owner_revision_nonce_and_freshness ... ok
+test gateway_access::tests::exact_app_access_scope_changes_with_manifest_owner_and_policy ... ok
+test gateway_access::tests::only_declared_anonymous_reads_can_skip_app_session_and_never_fallback ... ok
+test gateway_admin::tests::expired_management_read_does_not_release_a_row_or_absence ... ok
+test gateway_admin::tests::readback_never_looks_fresh_after_clock_rewind_or_native_delay ... ok
+test gateway_budget::tests::busy_new_revision_fences_rewound_clock_without_charging_rate ... ok
+test gateway_budget::tests::clock_rewind_and_same_revision_digest_replacement_fail_closed ... ok
+test gateway_budget::tests::slot_release_does_not_refund_rate_and_rollout_does_not_reset_usage ... ok
+test gateway_ingress::tests::counted_request_cannot_move_to_another_published_config_or_outlive_its_deadline ... ok
+test gateway_ingress::tests::exact_approved_read_requires_current_request_access_before_local_accounting ... ok
+test gateway_ingress::tests::frozen_wall_clock_does_not_extend_a_counted_request ... ok
+test gateway_ingress::tests::parser_accepts_only_exact_peer_authority_and_safe_request_framing ... ok
+test gateway_manifest::tests::exact_native_pointer_controls_readback_and_the_local_publish_gate ... ok
+test gateway_manifest::tests::readback_snapshot_never_outlives_domain_or_recency_window ... ok
+test gateway_manifest::tests::signed_manifest_binds_behavior_not_just_route_name ... ok
+test gateway_scope::tests::domain_and_route_resources_do_not_alias_owner_host_method_or_path ... ok
+test migration_checkpoint::tests::a_valid_signature_cannot_admit_an_empty_logical_baseline ... ok
+test migration_checkpoint::tests::candidate_result_is_not_disclosed_when_maintenance_window_expired ... ok
+test migration_checkpoint::tests::read_guard_refusal_is_sticky_even_if_wall_clock_recovers ... ok
+test migration_checkpoint::tests::rejects_wall_rewind_and_elapsed_window_even_with_in_range_wall_samples ... ok
+test migration_checkpoint::tests::signed_baseline_pins_attempt_release_and_independent_maintenance_key ... ok
+test migration_checkpoint::tests::signed_preview_refuses_expired_attempt_before_descriptor_access ... ok
+test operator::tests::commissioning_follows_the_exact_owned_pair_in_dependency_order ... ok
+test operator::tests::dropping_a_snapshot_cannot_stand_in_for_observed_close ... ok
+test operator::tests::elapsed_time_rounds_down_and_saturates_without_wrapping ... ok
+test operator::tests::one_use_offer_rejects_replacements_and_expiry ... ok
+test operator::tests::recovery_only_observes_distinct_fresh_instances_after_a_ready_base ... ok
+test operator::tests::shutdown_evidence_rejects_old_exits_and_preserves_observed_status ... ok
+test operator::tests::stop_offer_names_the_invocation_not_just_the_component ... ok
+test operator_plan::tests::auth_origin_pin_cannot_move_to_another_signed_base ... ok
+test operator_plan::tests::bounded_reader_never_interprets_partial_or_non_utf8_plans ... ok
+test operator_plan::tests::ca_reader_requires_exact_bytes_and_has_a_hard_cap ... ok
+test operator_plan::tests::catalogue_expectation_requires_independent_exact_base_and_typed_record ... ok
+test operator_plan::tests::protected_auth_profile_has_exact_base_local_bind_and_bounded_fields ... ok
+test operator_plan::tests::strict_plan_has_no_room_for_extra_fields_or_aliased_paths ... ok
+test operator_plan::tests::wrong_tenant_cannot_be_used_to_open_the_planned_catalogue ... ok
+test release::tests::corrupted_signature_manifest_roles_and_wrong_trust_root_are_denied ... ok
+test release::tests::malformed_and_ambiguous_manifests_are_denied_even_if_signed ... ok
+test release::tests::pinned_signature_admits_exact_sequence_and_role_digests ... ok
+test supervisor::tests::a_slow_probe_cannot_publish_fresh_readiness_after_its_budget ... ok
+test supervisor::tests::ambiguous_launch_does_not_retry_or_assume_the_slot_empty ... ok
+test supervisor::tests::ambiguous_shutdown_is_not_resent_and_immediately_revokes_ready_status ... ok
+test supervisor::tests::auth_refresh_will_not_use_credentials_when_provider_is_stale ... ok
+test supervisor::tests::authorization_deadline_uses_the_earlier_clock ... ok
+test supervisor::tests::backward_poll_and_delayed_probe_cannot_restore_expired_readiness ... ok
+test supervisor::tests::dependency_refresh_cannot_resurrect_an_old_dependent_probe ... ok
+test supervisor::tests::independent_deadline_latches_readiness_expiry ... ok
+test supervisor::tests::invalidating_health_does_not_reopen_the_timestamp_fence ... ok
+test supervisor::tests::obsolete_refresh_cannot_erase_newer_probe ... ok
+test supervisor::tests::pidfd_terminates_owned_auth_and_observation_fences_database_stop ... ok
+test supervisor::tests::pipe_child ... ok
+test supervisor::tests::provider_exit_requires_dependent_reap_before_replacement ... ok
+test supervisor::tests::real_owned_children_start_and_stop_in_dependency_order ... ok
+test supervisor::tests::shutdown_does_not_treat_an_ambiguous_launch_as_no_process ... ok
+test supervisor::tests::shutdown_latch_waits_for_real_exits_and_refuses_relaunch ... ok
+test supervisor::tests::unconfirmed_stop_is_not_reoffered_while_dependents_remain ... ok
+test supervisor::tests::unconfirmed_stop_is_observable_until_actual_exit ... ok
+test supervisor::tests::unknown_relaunch_preserves_prior_observed_exit_without_adopting_a_child ... ok
+test tests::auth_failure_stops_before_storage ... ok
+test tests::deployment_revision_gate_checks_scope_and_hides_expired_values_and_absence ... ok
+test tests::directory_requires_exact_version_protocol_operation_and_size ... ok
+test tests::expired_decision_cannot_release_an_entry_or_an_absence ... ok
+test tests::fresh_auth_precedes_storage_and_storage_failure_stays_closed ... ok
+test tests::named_read_requires_all_grants_before_io_and_hides_partial_results ... ok
+test tests::named_reads_require_distinct_proofs_including_across_services ... ok
+test tests::resolved_metadata_is_discarded_if_authorization_expires_during_load ... ok
+test tests::wrong_tenant_stops_before_auth_and_storage ... ok
+test collector_package::tests::staged_companion_checks_exact_bytes_without_running_an_elf ... ok
+
+test result: ok. 111 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 2.92s
+
+     Running unittests src/bin/horizon-package-check.rs (/workspace/target/debug/build/horizon-central/b4088fdefe5bf840/out/horizon_package_check-b4088fdefe5bf840)
+
+running 1 test
+test tests::operator_pin_is_exact_and_rejects_extra_arguments ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/horizon-signing-payload.rs (/workspace/target/debug/build/horizon-central/59f5a0cd7448e132/out/horizon_signing_payload-59f5a0cd7448e132)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests horizon_central
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Blocking waiting for file lock on build directory
+   Compiling horizon-central v0.1.0 (/tmp/hz-central.OcTyM1GW)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.14s
+2
+2
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running unittests src/lib.rs (/workspace/target/debug/build/horizon-central/4d362812e5c3cf16/out/horizon_central-4d362812e5c3cf16)
+
+running 1 test
+test components::tests::native_descriptor_auth_launch_environment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.19s
+
+     Running unittests src/bin/horizon-package-check.rs (/workspace/target/debug/build/horizon-central/b4088fdefe5bf840/out/horizon_package_check-b4088fdefe5bf840)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running unittests src/bin/horizon-signing-payload.rs (/workspace/target/debug/build/horizon-central/59f5a0cd7448e132/out/horizon_signing_payload-59f5a0cd7448e132)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests horizon_central
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+OFFLINE-NATIVE-SCOPE-CLI-PASS
+PACKAGE-PREFLIGHT-CLI-REFUSALS-PASS
+OPERATOR-PLAN-PATH-REFUSAL-PASS
+COMMISSIONING-CONFIG-REFUSALS-PASS
+CATALOGUE-BACKUP-CLI-REFUSALS-PASS
+   Compiling horizon-central v0.1.0 (/tmp/hz-central.OcTyM1GW)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.49s
+UNSIGNED-SIGNING-PAYLOAD-WIRE-AND-REFUSALS-PASS
+    Checking libssdb v0.1.0 (/tmp/hz-central.OcTyM1GW/verified/libssdb)
+    Checking horizon-auth v0.1.0 (/workspace/arcum-horizon/crates/horizon-auth)
+    Checking horizon-store v0.1.0 (/tmp/hz-central.OcTyM1GW/store)
+    Checking horizon-central v0.1.0 (/tmp/hz-central.OcTyM1GW)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.30s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+HZ-CENTRAL-OFFLINE-PASS (no TLS listener or live data path)
