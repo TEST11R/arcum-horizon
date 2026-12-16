@@ -572,6 +572,31 @@ fn worker_pulse_binds_exact_enrollment_time_sequence_and_load() {
             resource,
             heartbeat::readback_resource(&enrollment, worker, Pulse { load: 74, ..pulse }).unwrap()
         );
+        for change in [0, 1] {
+            let mut changed_zone = enrollment.zone.clone();
+            if change == 0 {
+                changed_zone.zero_id = name("other-zero");
+            } else {
+                changed_zone.mini_id = name("other-mini");
+            }
+            let changed = heartbeat::Enrollment {
+                zone: &changed_zone,
+                ..enrollment
+            };
+            assert_ne!(
+                resource,
+                heartbeat::readback_resource(&changed, worker, pulse).unwrap()
+            );
+        }
+        let other_principal = name("other-principal");
+        let changed = heartbeat::Enrollment {
+            principal: &other_principal,
+            ..enrollment
+        };
+        assert_ne!(
+            resource,
+            heartbeat::readback_resource(&changed, worker, pulse).unwrap()
+        );
         let signature = signer.sign(&payload);
         let check = |e: &heartbeat::Enrollment<'_>, subject: &Name, p: Pulse, now: Duration| {
             verify(e, worker, subject, p, signature.as_ref(), now)
