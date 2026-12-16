@@ -141,3 +141,54 @@ address independent workforce identity, current heartbeat evidence and
 isolation requirements with the pinned Mini contracts. Keep execution
 disabled and preserve the unknown-write rule. No deployment or acceptance
 change (0/11).
+
+## H03 H07 H08 worker enrollment and heartbeat
+
+Parent `2a07050358812a9c4095290e55a1b78e8c6414bc`. Implementation
+`ce98c948c1b6fbd0261d63aa63fe000c4052947d`. Same environment and
+SSDB pin as above. Added Mini `mh-workload` from the existing immutable
+`2366bee760597e47dd683b11d387522b5d18d7a5` checkout. Reviewed the original
+archive's runtime.py signed worker action, freshness, nonce and load
+checks without running archived code. See [implementation contract](../../../docs/ARCHITECTURE.md#worker-enrollment-heartbeat-and-retirement).
+
+Commands from the repository root in Bash. All exited 0.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+git -C ../mini rev-parse HEAD
+sh scripts/test-ssdb-catalogue.sh --compile-only >../heartbeat-store.log 2>&1
+cargo tree --offline --manifest-path crates/horizon-workforce/Cargo.toml >../heartbeat-tree.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../heartbeat-first.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../heartbeat-lint.log 2>&1)
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../heartbeat-grid.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../heartbeat-tests.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../heartbeat-clippy.log 2>&1)
+cargo test --locked --offline --manifest-path crates/horizon-auth/Cargo.toml --lib >../heartbeat-auth.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../heartbeat-central.log 2>&1
+sh scripts/build-local.sh >../heartbeat-core.log 2>&1
+cargo clippy --workspace --locked --offline --all-targets -- -D warnings >../heartbeat-corelint.log 2>&1
+cargo test --locked --offline --manifest-path crates/horizon-workforce/Cargo.toml >../heartbeat-final.log 2>&1
+cargo clippy --locked --offline --manifest-path crates/horizon-workforce/Cargo.toml --all-targets -- -D warnings >../heartbeat-finallint.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../heartbeat-grid-final.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../heartbeat-central-final.log 2>&1
+rustfmt --edition 2021 --check crates/horizon-core/src/workforce.rs crates/horizon-auth/src/lib.rs crates/horizon-store/src/worker_approval.rs scripts/fixtures/ssdb_catalogue.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml --check
+git diff --cached --check
+```
+
+Core passed 30 + 10, Auth 8, workforce 11, catalogue 68, GRID 4.
+Central passed 86 library tests, one CLI and one separate descriptor
+case. Signed package pair and standalone Sentinel package were not run.
+GRID verified enrollment, a four-row assignment, revocation and a stale
+transaction after worker retirement. The conflict was discarded, then
+reopen showed terminal retirement, unchanged free capacity and no extra
+receipt. Signature tests used a synthetic signer. No client row exchange,
+live credential verification or actual worker execution took place.
+
+### Continuation prompt
+
+Continue H01 through H11 on the Codex branch. Check both remote heads.
+Address the H08 active-zone source and Mini binding, isolation and current
+placement checks without starting services or allowing execution. The
+operator still supplies current zone and key custody. Preserve the no-retry
+rule, test the missing live paths only in a permitted lab, and keep all
+formal gates open pending evidence. No deployment. Formal score 0/11.

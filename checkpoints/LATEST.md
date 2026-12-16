@@ -16,3 +16,5 @@ Codex project continuation — [H01 archive and H07 workforce evidence](evidence
 Codex H07 — [signed worker preview and native approval evidence](evidence/codex-project/README.md#h07-signed-worker-evidence-and-private-approval-registry). No formal gate change.
 
 Codex H03/H07 — [authenticated workforce accounting](evidence/codex-project/README.md#h03-and-h07-authenticated-accounting). Formal acceptance remains 0/11.
+
+Codex H03/H07/H08 — [worker enrollment and heartbeat](evidence/codex-project/README.md#h03-h07-h08-worker-enrollment-and-heartbeat). Formal acceptance remains 0/11.
