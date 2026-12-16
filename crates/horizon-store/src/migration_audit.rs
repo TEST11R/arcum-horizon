@@ -8,6 +8,7 @@ use libssdb::client::{
 };
 use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 
+const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
 const PAGE_ROWS: u8 = 8;
 const MAX_ROWS: u16 = 128;
 pub const AUDIT_REQUESTS: usize = (MAX_ROWS as usize / PAGE_ROWS as usize) + 3;
@@ -97,6 +98,13 @@ pub struct MigrationComparison {
     pub counts: AuditCounts,
 }
 
+/// Read-only description of remaining work, with no row IDs or values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BackfillPreview {
+    pub candidate_generation: u64,
+    pub pending_rows: usize,
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct AuditBinding {
     rack: ([u8; 16], [u8; 16], [u8; 16], u64, u64),
@@ -112,7 +120,29 @@ impl LegacySnapshot {
         candidate_endpoint: impl AsRef<Path>,
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<MigrationComparison, Error> {
-        const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
+        let (_, candidate) = self.read_candidate(candidate_endpoint, ids)?;
+        compare_backfill(&self.tenant, &self.source, &candidate)
+    }
+
+    /// Inspect a migrated table without writing or enabling serving.
+    pub fn preview_backfill(
+        &self,
+        candidate_endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<BackfillPreview, Error> {
+        let (_, candidate) = self.read_candidate(candidate_endpoint, ids)?;
+        let pending = pending_backfill(&self.tenant, &self.source, &candidate)?;
+        Ok(BackfillPreview {
+            candidate_generation: candidate.generation,
+            pending_rows: pending.len(),
+        })
+    }
+
+    fn read_candidate(
+        &self,
+        candidate_endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<(Session, Captured), Error> {
         let session = open_private_table(candidate_endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
         let binding = audit_binding(&session)?;
         if binding.rack != self.binding.rack
@@ -124,7 +154,7 @@ impl LegacySnapshot {
         if binding.schema_revision > candidate.generation {
             return Err(Error::Schema);
         }
-        compare_backfill(&self.tenant, &self.source, &candidate)
+        Ok((session, candidate))
     }
 }
 
