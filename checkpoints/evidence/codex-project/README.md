@@ -567,3 +567,15 @@ Commands from repository root after `source /workspace/env`, all exit 0:
 - `git diff --cached --check` — passed.
 
 Next builder: continue H07/H08 authenticated Mini handoff, worker isolation and live Auth/native reconciliation in an authorized lab. Preserve no replay, fresh IDs, read-only audits and upstream release gates. The staged copy is not an installed or qualified release. Formal acceptance 0/11.
+
+## Earlier audit IDs cannot identify a later commit
+
+Canonical head `c82c76539220ea1fad0114d80f0551c4ddb5adb0`, test/refactor commit `ed68d084fbbf1739b0ad68f23c62a44b442b71bc`. The backfill commit ID predicate now directly includes the snapshot's earlier candidate audit IDs. The unit test rejects zero, source, current candidate and earlier candidate audit IDs and accepts a fresh ID. The in-memory history is not durable across process restarts. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/migration_audit.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0, 72 store tests, strict Clippy and offline descriptor/restore checks. No listener.
+- `git diff --check` — 0.
+
+Next builder: continue native recovery and H07/H08 authenticated Mini handoff, worker isolation, revocation and independently authorized receipt readback. Verify live native behavior in an authorized lab and preserve unknown outcomes. Formal acceptance remains 0/11.

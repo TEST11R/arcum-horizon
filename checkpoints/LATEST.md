@@ -52,3 +52,5 @@ Codex rejected-backfill request ID evidence is in [the project evidence](evidenc
 Codex candidate audit ID history evidence is in [the project evidence](evidence/codex-project/README.md#candidate-audit-request-history). Canonical checkpoint remains HZ-147.
 
 Codex HZ-147 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-147-combined-offline-integration). Canonical checkpoint remains HZ-147.
+
+Codex audit-to-commit ID isolation evidence is in [the project evidence](evidence/codex-project/README.md#earlier-audit-ids-cannot-identify-a-later-commit). Canonical checkpoint remains HZ-147.
