@@ -169,6 +169,112 @@ pub fn record(
     }
 }
 
+/// Trusted operator reservation and independent placement observations.
+pub struct EnrollmentAttempt<'a> {
+    pub id: [u8; 16],
+    pub row: std::num::NonZeroU64,
+    pub placement: &'a placement::PlacementChecks<'a>,
+}
+
+/// Enroll one exact worker identity under an independent Auth decision.
+/// The row is operator-reserved, enrollment is an insert, and an uncertain
+/// result must be reconciled through a fresh read rather than replayed. Package
+/// approval and execution authority are separate checks.
+pub fn enroll(
+    registry: &Registry,
+    attempt: EnrollmentAttempt<'_>,
+    credentials: Credentials<'_>,
+    authority: &Authority<'_>,
+    worker: &Worker<'_>,
+) -> Result<u64, Error> {
+    let EnrollmentAttempt { id, row, placement } = attempt;
+    placement.validate(&[id])?;
+    if authority.owner_key == authority.enrollment.public_key {
+        return Err(Error::WorkerIdentity);
+    }
+    let identity = identity(&authority.enrollment, worker)?;
+    let decision = credentials
+        .client
+        .workforce_authorize(
+            credentials.token,
+            credentials.principal,
+            &worker.zone.tenant,
+            (horizon_auth::WorkforceAction::WorkerEnroll, identity),
+            credentials.proofs,
+        )
+        .map_err(|_| Error::Authorization)?;
+    let guard = LiveGuard::new(wall()?);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
+    let before = placement.before(authority.enrollment.zone, &allowed)?;
+    match registry.enroll_worker(id, row, worker.zone, worker.id, identity) {
+        Ok(version) if allowed() => {
+            let unchanged = placement.unchanged(authority.enrollment.zone, &before, &allowed);
+            placement::finish(version, unchanged && allowed(), true)
+        }
+        Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
+        Err(_) => Err(Error::Storage),
+    }
+}
+
+/// A readback is historical enrollment evidence only, including a tombstone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EnrollmentReadback {
+    Unresolved,
+    Enrolled,
+    EnrolledAndRetired,
+}
+
+fn classify_enrollment(
+    identity: [u8; 32],
+    row: Option<([u8; 32], bool)>,
+) -> Result<EnrollmentReadback, Error> {
+    match row {
+        None => Ok(EnrollmentReadback::Unresolved),
+        Some((actual, _)) if actual != identity => Err(Error::WorkerIdentity),
+        Some((_, true)) => Ok(EnrollmentReadback::EnrolledAndRetired),
+        Some((_, false)) => Ok(EnrollmentReadback::Enrolled),
+    }
+}
+
+/// Independently authorize a fresh worker read to reconcile an uncertain
+/// enrollment. No write is submitted and no execution permission is issued.
+pub fn reconcile_enrollment(
+    registry: &Registry,
+    ids: [[u8; 16]; 2],
+    credentials: Credentials<'_>,
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+) -> Result<EnrollmentReadback, Error> {
+    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
+        return Err(Error::InvalidRecord);
+    }
+    let identity = identity(enrollment, worker)?;
+    let decision = credentials
+        .client
+        .workforce_authorize(
+            credentials.token,
+            credentials.principal,
+            &worker.zone.tenant,
+            (horizon_auth::WorkforceAction::WorkerRead, identity),
+            credentials.proofs,
+        )
+        .map_err(|_| Error::Authorization)?;
+    let guard = LiveGuard::new(wall()?);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
+    let entry = registry
+        .worker_while(ids, worker.zone, worker.id, &allowed)
+        .map_err(|_| Error::Storage)?;
+    if !allowed() {
+        return Err(Error::Authorization);
+    }
+    classify_enrollment(
+        identity,
+        entry
+            .as_ref()
+            .map(|entry| (entry.identity(), entry.retired())),
+    )
+}
+
 fn retirement_matches(expected: [u8; 32], actual: [u8; 32], retired: bool) -> bool {
     expected == actual && !retired
 }
@@ -386,6 +492,26 @@ pub(crate) fn expected(
 #[cfg(test)]
 mod readback_tests {
     use super::*;
+    #[test]
+    fn enrollment_readback_requires_matching_identity() {
+        let id = [1; 32];
+        assert_eq!(
+            classify_enrollment(id, None),
+            Ok(EnrollmentReadback::Unresolved)
+        );
+        assert_eq!(
+            classify_enrollment(id, Some((id, false))),
+            Ok(EnrollmentReadback::Enrolled)
+        );
+        assert_eq!(
+            classify_enrollment(id, Some((id, true))),
+            Ok(EnrollmentReadback::EnrolledAndRetired)
+        );
+        assert_eq!(
+            classify_enrollment(id, Some(([2; 32], false))),
+            Err(Error::WorkerIdentity)
+        );
+    }
     #[test]
     fn retirement_readback_only_confirms_matching_tombstone() {
         let identity = [1; 32];
