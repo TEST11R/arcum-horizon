@@ -869,6 +869,52 @@ mod tests {
         assert!(signed_binary(&auth_path, PackageRole::Auth).is_ok());
         assert!(signed_binary(&ssdb_path, PackageRole::Auth).is_err());
         assert!(signed_binary(&auth_path, PackageRole::Ssdb).is_err());
+
+        let state = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_STATE").unwrap());
+        let connection = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_CONNECTION").unwrap());
+        let deployment = connection.ancestors().nth(3).unwrap();
+        let ssdb = Ssdb::new(
+            signed_binary(&ssdb_path, PackageRole::Ssdb).unwrap(),
+            deployment,
+        )
+        .unwrap();
+        let ssdb_cmd = ssdb
+            .command(
+                Instance {
+                    digest: ssdb_digest,
+                    run_id: NonZeroU128::MIN,
+                },
+                "serve",
+            )
+            .unwrap();
+        assert_eq!(ssdb_cmd.get_current_dir(), Some(deployment));
+        assert_eq!(ssdb_cmd.get_args().count(), 2);
+
+        let auth = Auth::new(
+            signed_binary(&auth_path, PackageRole::Auth).unwrap(),
+            &state,
+            &connection,
+            deployment,
+            "127.0.0.1:18080".parse().unwrap(),
+            "arcum.local",
+        )
+        .unwrap();
+        let instance = Instance {
+            digest: auth_digest,
+            run_id: NonZeroU128::MIN,
+        };
+        let auth_cmd = auth.command(instance).unwrap();
+        assert_eq!(auth_cmd.get_current_dir(), Some(state.as_path()));
+        assert_eq!(auth_cmd.get_args().count(), 0);
+        assert!(auth_cmd.get_envs().any(|(key, value)| {
+            key == "ARCUM_SSDB_CONNECTION" && value == Some(connection.as_os_str())
+        }));
+        assert!(auth
+            .command(Instance {
+                digest: ssdb_digest,
+                ..instance
+            })
+            .is_err());
     }
 
     #[test]
