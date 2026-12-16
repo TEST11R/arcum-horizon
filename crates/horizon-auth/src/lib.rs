@@ -27,6 +27,7 @@ pub enum GatewayAction {
     ReserveDomain,
     RenewDomain,
     RevokeDomain,
+    ReadRoute,
     PublishRoute,
     WithdrawRoute,
     AppAccess,
@@ -40,6 +41,7 @@ impl GatewayAction {
             Self::ReserveDomain => "mcp.horizon.gateway.domain.reserve",
             Self::RenewDomain => "mcp.horizon.gateway.domain.renew",
             Self::RevokeDomain => "mcp.horizon.gateway.domain.revoke",
+            Self::ReadRoute => "mcp.horizon.gateway.route.read",
             Self::PublishRoute => "mcp.horizon.gateway.route.publish",
             Self::WithdrawRoute => "mcp.horizon.gateway.route.withdraw",
             Self::AppAccess => "mcp.horizon.gateway.app.access",
@@ -50,7 +52,11 @@ impl GatewayAction {
     pub fn route_scope(self) -> bool {
         matches!(
             self,
-            Self::PublishRoute | Self::WithdrawRoute | Self::AppAccess | Self::OwnerAccess
+            Self::ReadRoute
+                | Self::PublishRoute
+                | Self::WithdrawRoute
+                | Self::AppAccess
+                | Self::OwnerAccess
         )
     }
 
