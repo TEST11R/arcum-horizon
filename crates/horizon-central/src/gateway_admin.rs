@@ -1,0 +1,276 @@
+//! Private gateway administration. Control evidence alone is never enough;
+//! metadata commits do not enable public serving or application execution.
+use crate::{
+    domain_control::VerifiedDomainControl,
+    gateway_scope::{domain_scope, route_scope},
+};
+use horizon_auth::{Client, Denial, GatewayAction, GatewayDecision, Proofs};
+use horizon_core::{
+    catalogue::Name,
+    gateway::PublicHost,
+    gateway_fence::{GatewayFence, RouteKey},
+};
+use horizon_store::gateway_registry::{GatewayRegistry, Reservation, Transition};
+use std::{
+    collections::BTreeSet,
+    num::NonZeroU64,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Error {
+    Denied,
+    Unavailable,
+    Native(horizon_store::Error),
+}
+
+/// The trusted local operator obtains the principal from an independently
+/// bound session. Do not populate it from request claims or forwarded headers.
+pub struct Caller<'a> {
+    pub principal: &'a Name,
+    pub token: &'a str,
+    pub proofs: Proofs<'a>,
+}
+
+pub enum RouteChange {
+    Publish {
+        revision: u64,
+        config_digest: [u8; 32],
+    },
+    Withdraw {
+        revision: u64,
+    },
+}
+
+pub struct GatewayAdmin {
+    tenant: Name,
+    auth: Client,
+    registry: GatewayRegistry,
+}
+
+impl GatewayAdmin {
+    /// All three settings come from trusted local configuration.
+    pub fn open(tenant: Name, auth: Client, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+        let registry = GatewayRegistry::open(endpoint).map_err(native_error)?;
+        Ok(Self {
+            tenant,
+            auth,
+            registry,
+        })
+    }
+
+    pub fn reserve(
+        &self,
+        caller: Caller<'_>,
+        proof: &VerifiedDomainControl,
+        row: NonZeroU64,
+    ) -> Result<u64, Error> {
+        let binding = self.domain_binding(proof)?;
+        let decision = self.authorize(
+            caller,
+            GatewayAction::ReserveDomain,
+            domain_scope(&self.tenant, &binding.host),
+        )?;
+        let [lookup, submit] = ids()?;
+        self.registry
+            .reserve_with_guard(
+                lookup,
+                submit,
+                row,
+                Reservation {
+                    host: binding.host,
+                    owner: &self.tenant,
+                    proof_revision: binding.revision,
+                    verified_until_ms: binding.verified_until_ms,
+                },
+                wall_ms()?,
+                || current(&decision, Some(proof)),
+            )
+            .map_err(native_error)
+    }
+
+    pub fn renew(&self, caller: Caller<'_>, proof: &VerifiedDomainControl) -> Result<u64, Error> {
+        let binding = self.domain_binding(proof)?;
+        let decision = self.authorize(
+            caller,
+            GatewayAction::RenewDomain,
+            domain_scope(&self.tenant, &binding.host),
+        )?;
+        self.update(
+            &binding.host,
+            decision,
+            Transition::Renew {
+                proof_revision: binding.revision,
+                verified_until_ms: binding.verified_until_ms,
+            },
+            Some(proof),
+        )
+    }
+
+    /// A distinct exact domain revocation grant is required.
+    pub fn revoke(&self, caller: Caller<'_>, host: &PublicHost) -> Result<u64, Error> {
+        let decision = self.authorize(
+            caller,
+            GatewayAction::RevokeDomain,
+            domain_scope(&self.tenant, host),
+        )?;
+        self.update(host, decision, Transition::Revoke, None)
+    }
+
+    /// Store an exact configuration pointer, not permission to serve it.
+    /// A later runtime binder must validate the approved configuration and
+    /// fresh route evidence against this commitment.
+    pub fn change_route(
+        &self,
+        caller: Caller<'_>,
+        host: &PublicHost,
+        route: RouteKey,
+        change: RouteChange,
+    ) -> Result<u64, Error> {
+        let digest = route_scope(&self.tenant, host, &route);
+        let (action, transition) = match change {
+            RouteChange::Publish {
+                revision,
+                config_digest,
+            } => (
+                GatewayAction::PublishRoute,
+                Transition::Publish {
+                    route,
+                    revision,
+                    digest: config_digest,
+                },
+            ),
+            RouteChange::Withdraw { revision } => (
+                GatewayAction::WithdrawRoute,
+                Transition::Withdraw { route, revision },
+            ),
+        };
+        let decision = self.authorize(caller, action, digest)?;
+        self.update(host, decision, transition, None)
+    }
+
+    pub fn read_domain(
+        &self,
+        caller: Caller<'_>,
+        host: &PublicHost,
+    ) -> Result<Option<GatewayFence>, Error> {
+        let decision = self.authorize(
+            caller,
+            GatewayAction::ReadDomain,
+            domain_scope(&self.tenant, host),
+        )?;
+        disclose(&decision, || {
+            let [locate, read] = ids()?;
+            self.registry
+                .read(locate, read, host, &self.tenant)
+                .map(|record| record.map(|record| record.state().clone()))
+                .map_err(native_error)
+        })
+    }
+
+    fn domain_binding(
+        &self,
+        proof: &VerifiedDomainControl,
+    ) -> Result<horizon_core::gateway::DomainBinding, Error> {
+        let binding = proof.binding(wall_ms()?).map_err(|_| Error::Denied)?;
+        if binding.owner != self.tenant {
+            return Err(Error::Denied);
+        }
+        Ok(binding)
+    }
+
+    fn authorize(
+        &self,
+        caller: Caller<'_>,
+        action: GatewayAction,
+        digest: [u8; 32],
+    ) -> Result<GatewayDecision, Error> {
+        self.auth
+            .gateway_authorize(
+                caller.token,
+                caller.principal,
+                &self.tenant,
+                (action, digest),
+                caller.proofs,
+            )
+            .map_err(|error| match error {
+                Denial::Unavailable
+                | Denial::InvalidReply
+                | Denial::NotReady
+                | Denial::InvalidConfiguration => Error::Unavailable,
+                _ => Error::Denied,
+            })
+    }
+
+    fn update(
+        &self,
+        host: &PublicHost,
+        decision: GatewayDecision,
+        action: Transition,
+        proof: Option<&VerifiedDomainControl>,
+    ) -> Result<u64, Error> {
+        if !current(&decision, proof) {
+            return Err(Error::Denied);
+        }
+        let [locate, read, submit] = ids()?;
+        let row = self
+            .registry
+            .read(locate, read, host, &self.tenant)
+            .map_err(native_error)?
+            .ok_or(Error::Denied)?;
+        let revocation = matches!(action, Transition::Revoke);
+        let until = row.state().claim().verified_until_ms;
+        self.registry
+            .apply_with_guard(submit, &row, action, wall_ms()?, || {
+                current(&decision, proof) && (revocation || wall_ms().is_ok_and(|now| now < until))
+            })
+            .map_err(native_error)
+    }
+}
+
+fn disclose<T>(
+    decision: &GatewayDecision,
+    read: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if !current(decision, None) {
+        return Err(Error::Denied);
+    }
+    let result = read();
+    if !current(decision, None) {
+        return Err(Error::Denied);
+    }
+    result
+}
+
+fn current(decision: &GatewayDecision, proof: Option<&VerifiedDomainControl>) -> bool {
+    decision.is_unexpired()
+        && proof.is_none_or(|proof| wall_ms().is_ok_and(|time| proof.check_current(time).is_ok()))
+}
+
+fn native_error(error: horizon_store::Error) -> Error {
+    match error {
+        horizon_store::Error::Scope => Error::Denied,
+        horizon_store::Error::Unavailable => Error::Unavailable,
+        _ => Error::Native(error),
+    }
+}
+
+fn wall_ms() -> Result<u64, Error> {
+    let delta = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Unavailable)?;
+    u64::try_from(delta.as_millis()).map_err(|_| Error::Unavailable)
+}
+
+fn ids<const N: usize>() -> Result<[[u8; 16]; N], Error> {
+    let mut result = [[0; 16]; N];
+    let mut distinct = BTreeSet::new();
+    for id in &mut result {
+        getrandom::fill(id).map_err(|_| Error::Unavailable)?;
+        if *id == [0; 16] || !distinct.insert(*id) {
+            return Err(Error::Unavailable);
+        }
+    }
+    Ok(result)
+}
