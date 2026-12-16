@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-050
+# Current checkpoint: HZ-051
 
-See [HZ-050](HZ-050.md) and [test evidence](evidence/HZ-050/results.tsv).
-Private gateway management uses scoped Arcum Auth decisions alongside
-exact signed domain evidence and version-checked native registry updates.
-No live service was changed; formal acceptance is 0/11.
+See [HZ-051](HZ-051.md) and [test evidence](evidence/HZ-051/results.tsv).
+Private route publication requires exact authorization and signed full
+configuration; readback must match the current native commitment.
+Live transport, native runtime verification and formal acceptance remain open (0/11).

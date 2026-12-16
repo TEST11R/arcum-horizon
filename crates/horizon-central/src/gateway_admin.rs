@@ -2,6 +2,7 @@
 //! metadata commits do not enable public serving or application execution.
 use crate::{
     domain_control::VerifiedDomainControl,
+    gateway_manifest::ApprovedManifest,
     gateway_scope::{domain_scope, route_scope},
 };
 use horizon_auth::{Client, Denial, GatewayAction, GatewayDecision, Proofs};
@@ -33,30 +34,35 @@ pub struct Caller<'a> {
     pub proofs: Proofs<'a>,
 }
 
-pub enum RouteChange {
-    Publish {
-        revision: u64,
-        config_digest: [u8; 32],
-    },
-    Withdraw {
-        revision: u64,
-    },
+pub enum RouteChange<'a> {
+    Publish(ApprovedManifest<'a>),
+    Withdraw { revision: u64 },
 }
 
 pub struct GatewayAdmin {
     tenant: Name,
     auth: Client,
     registry: GatewayRegistry,
+    route_approval_key: [u8; 32],
 }
 
 impl GatewayAdmin {
-    /// All three settings come from trusted local configuration.
-    pub fn open(tenant: Name, auth: Client, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+    /// All settings, including the route signer, come from trusted local configuration.
+    pub fn open(
+        tenant: Name,
+        auth: Client,
+        endpoint: impl AsRef<Path>,
+        route_approval_key: [u8; 32],
+    ) -> Result<Self, Error> {
+        if route_approval_key == [0; 32] {
+            return Err(Error::Denied);
+        }
         let registry = GatewayRegistry::open(endpoint).map_err(native_error)?;
         Ok(Self {
             tenant,
             auth,
             registry,
+            route_approval_key,
         })
     }
 
@@ -105,6 +111,7 @@ impl GatewayAdmin {
                 verified_until_ms: binding.verified_until_ms,
             },
             Some(proof),
+            None,
         )
     }
 
@@ -115,7 +122,7 @@ impl GatewayAdmin {
             GatewayAction::RevokeDomain,
             domain_scope(&self.tenant, host),
         )?;
-        self.update(host, decision, Transition::Revoke, None)
+        self.update(host, decision, Transition::Revoke, None, None)
     }
 
     /// Store an exact configuration pointer, not permission to serve it.
@@ -126,28 +133,37 @@ impl GatewayAdmin {
         caller: Caller<'_>,
         host: &PublicHost,
         route: RouteKey,
-        change: RouteChange,
+        change: RouteChange<'_>,
     ) -> Result<u64, Error> {
         let digest = route_scope(&self.tenant, host, &route);
-        let (action, transition) = match change {
-            RouteChange::Publish {
-                revision,
-                config_digest,
-            } => (
-                GatewayAction::PublishRoute,
-                Transition::Publish {
-                    route,
-                    revision,
-                    digest: config_digest,
-                },
-            ),
+        let (action, transition, deadline) = match change {
+            RouteChange::Publish(approved) => {
+                let (revision, config_digest, deadline) = approved_pointer(
+                    &self.route_approval_key,
+                    &self.tenant,
+                    host,
+                    &route,
+                    &approved,
+                    wall_ms()?,
+                )?;
+                (
+                    GatewayAction::PublishRoute,
+                    Transition::Publish {
+                        route,
+                        revision,
+                        digest: config_digest,
+                    },
+                    Some(deadline),
+                )
+            }
             RouteChange::Withdraw { revision } => (
                 GatewayAction::WithdrawRoute,
                 Transition::Withdraw { route, revision },
+                None,
             ),
         };
         let decision = self.authorize(caller, action, digest)?;
-        self.update(host, decision, transition, None)
+        self.update(host, decision, transition, None, deadline)
     }
 
     pub fn read_domain(
@@ -209,6 +225,7 @@ impl GatewayAdmin {
         decision: GatewayDecision,
         action: Transition,
         proof: Option<&VerifiedDomainControl>,
+        route_deadline: Option<u64>,
     ) -> Result<u64, Error> {
         if !current(&decision, proof) {
             return Err(Error::Denied);
@@ -223,10 +240,39 @@ impl GatewayAdmin {
         let until = row.state().claim().verified_until_ms;
         self.registry
             .apply_with_guard(submit, &row, action, wall_ms()?, || {
-                current(&decision, proof) && (revocation || wall_ms().is_ok_and(|now| now < until))
+                current(&decision, proof)
+                    && wall_ms().is_ok_and(|now| {
+                        (revocation || now < until)
+                            && route_deadline.is_none_or(|deadline| now < deadline)
+                    })
             })
             .map_err(native_error)
     }
+}
+
+pub(super) fn approved_pointer(
+    key: &[u8; 32],
+    tenant: &Name,
+    host: &PublicHost,
+    route: &RouteKey,
+    approved: &ApprovedManifest<'_>,
+    now_ms: u64,
+) -> Result<(u64, [u8; 32], u64), Error> {
+    let approved_route = &approved.manifest().route;
+    if &approved.authority != key
+        || &approved_route.owner != tenant
+        || &approved_route.request.host != host
+        || approved_route.request.method != route.method
+        || approved_route.request.path != route.path
+        || now_ms >= approved_route.expires_at_ms
+    {
+        return Err(Error::Denied);
+    }
+    Ok((
+        approved_route.revision,
+        approved.digest(),
+        approved_route.expires_at_ms,
+    ))
 }
 
 fn disclose<T>(

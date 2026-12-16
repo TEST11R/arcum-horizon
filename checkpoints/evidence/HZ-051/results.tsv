@@ -1,0 +1,11 @@
+stage	command	exit	result
+sync	authenticated branch verification and local Git tree	0	parent ce9ef8c96c3f06f9ffaf0c405bea13c5e6260c69; tree 1c5229f7e2c41b43788e51f367cd6d3939859b32
+initial-compile	strict Central lane before signature-input correction	101	ring verify requires a byte slice, not the fixed array value; borrowed exact record and reran
+intermediate-1	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 a50548c0ee609d34aa812c2e56888ebe7e0f24c1a2819ba789d08cfadf34e447
+intermediate-2	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 a368882207417f497109080b51d59fc8e53d3a52f8ea465d387502e97d9aa3f2
+intermediate-3	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 5c5af9ca78864a94712f134ad1b1243d8ef6a5eeb0fb9b74844b486b185225b9
+intermediate-4	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 c4a923a822b8886ec0941b87de041b1981093df030e2fe7156afb4885ba3dc6d
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	55 tests, 1 live descriptor ignored, strict Clippy, 34 synthetic Auth TLS cases; SHA256 cbeadd03d9488fd3e218663ece7442b3331700998fa9bdae7917fea755d207cd
+core	sh scripts/build-local.sh	0	33 tests and offline workspace build; SHA256 02a522ff18c83f03df82a1e7cc9db64a86033e23efc143ef907c4c094fb5bc9b
+syntax	rustfmt --check; git diff --check	0	modified Rust, docs and patches validated
+live	not run	n/a	sandbox only; no native publication, backend serving, DNS, provider or production changes; 0/11

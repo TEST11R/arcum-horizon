@@ -146,6 +146,7 @@ impl RouteManifest {
 pub struct ApprovedManifest<'a> {
     manifest: &'a RouteManifest,
     digest: [u8; 32],
+    pub(crate) authority: [u8; 32],
 }
 
 impl<'a> ApprovedManifest<'a> {
@@ -161,6 +162,7 @@ impl<'a> ApprovedManifest<'a> {
         Ok(Self {
             manifest,
             digest: record[8..].try_into().unwrap(),
+            authority: *pinned_approval_key,
         })
     }
 
@@ -217,5 +219,198 @@ impl<'a> ApprovedManifest<'a> {
             registry_revision: claim.revision,
             checked_at_ms: now_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::{
+        catalogue::{AppKey, Protocol, ZoneKey},
+        gateway::{PublicHost, PublicMethod, PublicPath, RequestKey},
+        gateway_fence::{GatewayFence, RouteKey},
+    };
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    fn name(input: &str) -> Name {
+        Name::parse(input).unwrap()
+    }
+
+    fn manifest() -> RouteManifest {
+        let owner = name("a");
+        RouteManifest {
+            route: RouteSpec {
+                request: RequestKey {
+                    host: PublicHost::parse("shop.example.test").unwrap(),
+                    path: PublicPath::parse("/items").unwrap(),
+                    method: PublicMethod::Get,
+                },
+                owner: owner.clone(),
+                revision: 1,
+                state: RouteState::Published,
+                expires_at_ms: 80,
+                ingress: name("edge-one"),
+                protocol: Protocol::Http,
+                service_revision: 3,
+                primary: ServiceKey {
+                    app: AppKey {
+                        zone: ZoneKey {
+                            tenant: owner,
+                            zone: name("eu"),
+                        },
+                        app: name("shop"),
+                        deployment: name("one"),
+                    },
+                    service: name("items"),
+                },
+                read_replicas: vec![],
+                max_body_bytes: 128,
+            },
+            exposure: Exposure::AppAuthenticated {
+                policy: name("customers"),
+            },
+            limits: Limits {
+                header_bytes: 512,
+                timeout_ms: 1_000,
+                in_flight: 8,
+                requests_per_minute: 120,
+            },
+        }
+    }
+
+    fn signer() -> Ed25519KeyPair {
+        Ed25519KeyPair::from_seed_unchecked(&[202; 32]).unwrap()
+    }
+
+    #[test]
+    fn signed_manifest_binds_behavior_not_just_route_name() {
+        let valid = manifest();
+        let key = signer();
+        let pk = key.public_key().as_ref().try_into().unwrap();
+        let signature = key.sign(&valid.approval_record().unwrap());
+        let approved = ApprovedManifest::verify(&valid, &pk, signature.as_ref()).unwrap();
+        assert_eq!(approved.digest(), valid.digest().unwrap());
+        let mut other = [
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+            valid.clone(),
+        ];
+        other[0].route.ingress = name("edge-two");
+        other[1].route.service_revision = 4;
+        other[2].route.primary.app.zone.zone = name("us");
+        other[3].limits.header_bytes += 1;
+        other[4].limits.requests_per_minute += 1;
+        other[5].route.max_body_bytes += 1;
+        other[6].route.expires_at_ms += 1;
+        other[7].exposure = Exposure::OwnerRestricted {
+            policy: name("customers"),
+        };
+        let mut replica = valid.route.primary.clone();
+        replica.app.deployment = name("separate");
+        other[8].route.read_replicas.push(replica);
+        for altered in other {
+            assert_ne!(altered.digest().unwrap(), valid.digest().unwrap());
+            assert!(matches!(
+                ApprovedManifest::verify(&altered, &pk, signature.as_ref()),
+                Err(Error::BadSignature)
+            ));
+        }
+        let mut unsafe_public = valid;
+        unsafe_public.route.request.method = PublicMethod::Post;
+        unsafe_public.exposure = Exposure::AnonymousReadOnly;
+        assert_eq!(unsafe_public.validate(), Err(Error::InvalidConfig));
+    }
+
+    #[test]
+    fn exact_native_pointer_controls_readback_and_the_local_publish_gate() {
+        let config = manifest();
+        let key = signer();
+        let pk = key.public_key().as_ref().try_into().unwrap();
+        let signature = key.sign(&config.approval_record().unwrap());
+        let approval = ApprovedManifest::verify(&config, &pk, signature.as_ref()).unwrap();
+        let route = &config.route;
+        let identity = RouteKey {
+            method: route.request.method,
+            path: route.request.path.clone(),
+        };
+        let initial =
+            GatewayFence::reserve(route.request.host.clone(), route.owner.clone(), 1, 100, 10)
+                .unwrap();
+        let wrong = initial.publish(identity.clone(), 1, [4; 32], 10).unwrap();
+        assert!(matches!(
+            approval.at_fence(&wrong, 11),
+            Err(Error::WrongCommitment)
+        ));
+        let current = initial
+            .publish(identity.clone(), 1, approval.digest(), 10)
+            .unwrap();
+        assert_eq!(
+            approval.at_fence(&current, 11).unwrap().registry_revision,
+            2
+        );
+        assert!(matches!(
+            approval.at_fence(&current, 80),
+            Err(Error::NotCurrent)
+        ));
+        let revoked = current.revoke().unwrap();
+        assert!(matches!(
+            approval.at_fence(&revoked, 11),
+            Err(Error::NotCurrent)
+        ));
+        use crate::gateway_admin::approved_pointer;
+        assert!(approved_pointer(
+            &pk,
+            &route.owner,
+            &route.request.host,
+            &identity,
+            &approval,
+            11
+        )
+        .is_ok());
+        assert!(approved_pointer(
+            &[77; 32],
+            &route.owner,
+            &route.request.host,
+            &identity,
+            &approval,
+            11
+        )
+        .is_err());
+        assert!(approved_pointer(
+            &pk,
+            &name("other"),
+            &route.request.host,
+            &identity,
+            &approval,
+            11
+        )
+        .is_err());
+        assert!(approved_pointer(
+            &pk,
+            &route.owner,
+            &route.request.host,
+            &RouteKey {
+                method: PublicMethod::Head,
+                ..identity.clone()
+            },
+            &approval,
+            11
+        )
+        .is_err());
+        assert!(approved_pointer(
+            &pk,
+            &route.owner,
+            &route.request.host,
+            &identity,
+            &approval,
+            80
+        )
+        .is_err());
     }
 }

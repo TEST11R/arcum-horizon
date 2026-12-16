@@ -147,3 +147,21 @@ cannot publish arbitrary routes, and no public endpoint was opened. The
 independent Auth client protocol is tested with loopback TLS; actual policy
 installation, running Auth/SSDB, and provider and application qualification
 remain outstanding.
+
+### Exact signed route configuration (HZ-051)
+
+A complete route manifest binds the canonical HTTP key, owner, revision and
+expiry, ingress identity, service revision, ordered exact primary/replicas,
+body limit, header/time/concurrency/rate limits, and exposure/authentication
+policy. Anonymous manifests cannot approve write methods. The serving
+adapter would still have to enforce those limits and application policy;
+the Rust type alone does not do so.
+
+The private publication call now requires an approved manifest from the
+configured route-signing key in addition to its exact Arcum Auth grant.
+Before a persisted route configuration may be considered for local readback,
+its exact method/path, revision, owner/host, and digest must match the active
+native fence. Revoked or expired fences and stale configuration commitments
+deny matching. This checked metadata is not an execution grant or a cached
+authorization. Signed Sentinel readiness, actual transport/ingress
+authentication, and real native readback are separate open work.
