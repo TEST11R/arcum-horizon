@@ -242,3 +242,32 @@ fn zeroed_intent_binding_is_not_a_valid_advisory_input() {
         );
     }
 }
+
+#[test]
+fn uninitialized_session_keys_and_timestamps_fail_closed_even_when_equal() {
+    let mut fixture = Fixture::new();
+    let mut snapshot = fixture.snapshot();
+    snapshot.current_region_key = Some([0; 32]);
+    assert_eq!(
+        evaluate(&fixture.intent.binding, [0; 32], snapshot, 100),
+        Err(Denial::RegionalIdentity)
+    );
+    fixture.intent.app_key = [0; 32];
+    let mut snapshot = fixture.snapshot();
+    snapshot.current_app_key = Some([0; 32]);
+    assert_eq!(
+        evaluate(&fixture.intent.binding, [2; 32], snapshot, 100),
+        Err(Denial::ApplicationIdentity)
+    );
+    fixture.intent.app_key = [1; 32];
+    fixture.intent.created_at_seconds = 0;
+    assert_eq!(
+        evaluate(&fixture.intent.binding, [2; 32], fixture.snapshot(), 1),
+        Err(Denial::IntentTime)
+    );
+    fixture.intent.created_at_seconds = 1;
+    assert_eq!(
+        evaluate(&fixture.intent.binding, [2; 32], fixture.snapshot(), 0),
+        Err(Denial::IntentTime)
+    );
+}

@@ -111,6 +111,24 @@ pub struct RecordedIntent {
     pub eligible: bool,
 }
 
+impl RecordedIntent {
+    /// Validate durable values without promoting an ineligible intent.
+    /// Historic invalid values cannot become current session or clock facts.
+    pub fn check_shape(&self) -> Result<(), Denial> {
+        self.binding.check_shape()?;
+        if self.app_key == [0; 32] {
+            return Err(Denial::ApplicationIdentity);
+        }
+        if !(1..=i64::MAX as u64).contains(&self.created_at_seconds) {
+            return Err(Denial::IntentTime);
+        }
+        if self.payload_bytes > MAX_PAYLOAD {
+            return Err(Denial::ServiceChanged);
+        }
+        Ok(())
+    }
+}
+
 pub struct CurrentService<'a> {
     pub key: &'a ServiceKey,
     pub operations: &'a BTreeSet<OperationName>,
@@ -203,12 +221,16 @@ pub fn evaluate(
 ) -> Result<Advisory, Denial> {
     let scope = &request.scope;
     request.check_shape()?;
-    if current.destination != &scope.destination
+    if session_region_key == [0; 32]
+        || current.destination != &scope.destination
         || current.current_region_key != Some(session_region_key)
     {
         return Err(Denial::RegionalIdentity);
     }
-    let app_key = current.current_app_key.ok_or(Denial::ApplicationIdentity)?;
+    let app_key = current
+        .current_app_key
+        .filter(|key| *key != [0; 32])
+        .ok_or(Denial::ApplicationIdentity)?;
     let intent = current
         .intent
         .filter(|i| i.eligible)
@@ -216,11 +238,15 @@ pub fn evaluate(
     if intent.app_key != app_key || &intent.binding != request {
         return Err(Denial::IntentBinding);
     }
+    intent.check_shape()?;
     let end = intent
         .created_at_seconds
         .checked_add(INTENT_TTL)
         .ok_or(Denial::IntentTime)?;
-    if now_seconds < intent.created_at_seconds.saturating_sub(CLOCK_SKEW) || now_seconds >= end {
+    if now_seconds == 0
+        || now_seconds < intent.created_at_seconds.saturating_sub(CLOCK_SKEW)
+        || now_seconds >= end
+    {
         return Err(Denial::IntentTime);
     }
     let service = current.service.ok_or(Denial::ServiceChanged)?;
