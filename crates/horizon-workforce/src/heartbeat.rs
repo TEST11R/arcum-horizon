@@ -199,6 +199,20 @@ fn classify(
     })
 }
 
+/// Compute the exact resource digest needed for a separately scoped Auth
+/// decision. This does not validate a signature or confer authority.
+pub fn readback_resource(
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+    pulse: Pulse,
+) -> Result<[u8; 32], Error> {
+    let payload = signing_payload(identity(enrollment, worker)?, pulse)?;
+    Ok(digest(&SHA256, &payload)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 length"))
+}
+
 /// Independently authorize a read of the latest report for this exact pulse.
 /// The Auth resource includes the digest of the identity-bound signing payload.
 /// This does not require current placement or issue a write, execution grant,
@@ -215,15 +229,12 @@ pub fn reconcile(
         return Err(Error::InvalidRecord);
     }
     let identity = identity(enrollment, worker)?;
-    let payload = signing_payload(identity, pulse)?;
+    let resource = readback_resource(enrollment, worker, pulse)?;
     let expected = Report {
         sequence: pulse.sequence,
         signed_at: pulse.signed_at,
         load: pulse.load,
-        digest: digest(&SHA256, &payload)
-            .as_ref()
-            .try_into()
-            .expect("SHA-256 length"),
+        digest: resource,
     };
     let decision = credentials
         .client

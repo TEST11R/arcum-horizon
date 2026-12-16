@@ -542,6 +542,36 @@ fn worker_pulse_binds_exact_enrollment_time_sequence_and_load() {
             load: 75,
         };
         let payload = heartbeat::signing_payload(id, pulse).unwrap();
+        let resource = heartbeat::readback_resource(&enrollment, worker, pulse).unwrap();
+        assert_eq!(resource.as_slice(), digest(&SHA256, &payload).as_ref());
+        assert_ne!(
+            resource,
+            heartbeat::readback_resource(
+                &enrollment,
+                worker,
+                Pulse {
+                    sequence: 8,
+                    ..pulse
+                }
+            )
+            .unwrap()
+        );
+        assert_ne!(
+            resource,
+            heartbeat::readback_resource(
+                &enrollment,
+                worker,
+                Pulse {
+                    signed_at: 101,
+                    ..pulse
+                }
+            )
+            .unwrap()
+        );
+        assert_ne!(
+            resource,
+            heartbeat::readback_resource(&enrollment, worker, Pulse { load: 74, ..pulse }).unwrap()
+        );
         let signature = signer.sign(&payload);
         let check = |e: &heartbeat::Enrollment<'_>, subject: &Name, p: Pulse, now: Duration| {
             verify(e, worker, subject, p, signature.as_ref(), now)
