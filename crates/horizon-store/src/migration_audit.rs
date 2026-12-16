@@ -104,6 +104,21 @@ pub struct MigrationComparison {
 pub struct BackfillPreview {
     pub candidate_generation: u64,
     pub pending_rows: usize,
+    progress: BackfillProgress,
+}
+
+/// Read-only observation, not schema certification or permission to write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BackfillProgress {
+    EmptySource,
+    NeedsMarkers { rows: usize },
+    MarkersPresent { rows: usize },
+}
+
+impl BackfillPreview {
+    pub fn progress(&self) -> BackfillProgress {
+        self.progress
+    }
 }
 
 /// One native maintenance commit, not reusable or cloneable. No cutover
@@ -225,11 +240,7 @@ impl LegacySnapshot {
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<BackfillPreview, Error> {
         let (_, candidate) = self.read_candidate(candidate_endpoint, ids)?;
-        let pending = pending_backfill(&self.tenant, &self.source, &candidate)?;
-        Ok(BackfillPreview {
-            candidate_generation: candidate.generation,
-            pending_rows: pending.len(),
-        })
+        preview_captured(&self.tenant, &self.source, &candidate)
     }
 
     /// Prepare at most one ordered NSOE Commit using the candidate's exact
@@ -323,6 +334,24 @@ pub(crate) fn capture_native_while(
                 .map_err(read_error)
         },
     )
+}
+
+fn preview_captured(
+    tenant: &Name,
+    source: &Captured,
+    candidate: &Captured,
+) -> Result<BackfillPreview, Error> {
+    let pending_rows = pending_backfill(tenant, source, candidate)?.len();
+    let progress = match (source.rows.len(), pending_rows) {
+        (0, _) => BackfillProgress::EmptySource,
+        (rows, 0) => BackfillProgress::MarkersPresent { rows },
+        (_, rows) => BackfillProgress::NeedsMarkers { rows },
+    };
+    Ok(BackfillPreview {
+        candidate_generation: candidate.generation,
+        pending_rows,
+        progress,
+    })
 }
 
 fn compare_backfill(
@@ -743,6 +772,45 @@ mod tests {
         assert_eq!(
             baseline.verify_backfill("/dev/null/never-open", &ids()),
             Err(Error::Schema)
+        );
+    }
+
+    #[test]
+    fn preview_distinguishes_empty_pending_and_all_markers_present() {
+        let t = tenant();
+        let mut source = Captured {
+            generation: 8,
+            rows: vec![],
+            counts: AuditCounts::default(),
+        };
+        let mut candidate = Captured {
+            generation: 9,
+            rows: vec![],
+            counts: AuditCounts::default(),
+        };
+        let preview = preview_captured(&t, &source, &candidate).unwrap();
+        assert_eq!(preview.pending_rows, 0);
+        assert_eq!(preview.progress(), BackfillProgress::EmptySource);
+
+        source.rows.push(service(true));
+        source.counts.active = 1;
+        candidate.rows = source.rows.clone();
+        candidate.counts = source.counts;
+        candidate.rows[0].values.push(Scalar::Null);
+        let preview = preview_captured(&t, &source, &candidate).unwrap();
+        assert_eq!(preview.pending_rows, 1);
+        assert_eq!(
+            preview.progress(),
+            BackfillProgress::NeedsMarkers { rows: 1 }
+        );
+
+        candidate.rows[0].version += 1;
+        candidate.rows[0].values[6] = Scalar::Text("a|eu|shop|one|".into());
+        let preview = preview_captured(&t, &source, &candidate).unwrap();
+        assert_eq!(preview.pending_rows, 0);
+        assert_eq!(
+            preview.progress(),
+            BackfillProgress::MarkersPresent { rows: 1 }
         );
     }
 
