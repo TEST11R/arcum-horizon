@@ -18,6 +18,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "announcement_withdrawal.rs"]
+mod withdrawal;
+pub use withdrawal::Withdrawal;
+
 const DOMAIN: &[u8; 8] = b"HZPUB001";
 const MAX_AGE: u64 = 45;
 const CLOCK_SKEW: u64 = 5;
