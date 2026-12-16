@@ -545,6 +545,86 @@ mod tests {
     }
 
     #[test]
+    fn batch_requires_distinct_proofs_receipts_and_signed_service_entries() {
+        let n = |s| Name::parse(s).unwrap();
+        let one = ServiceKey {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: n("owner"),
+                    zone: n("EU1"),
+                },
+                app: n("shop"),
+                deployment: n("one"),
+            },
+            service: n("a"),
+        };
+        let two = ServiceKey {
+            service: n("b"),
+            ..one.clone()
+        };
+        let manifest = Manifest {
+            protocol: Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /").unwrap()]),
+            max_payload_bytes: 64,
+        };
+        let sign = Ed25519KeyPair::from_seed_unchecked(&[13; 32]).unwrap();
+        let publisher = PublisherBinding {
+            app: one.app.clone(),
+            principal: n("app-1"),
+            signing_key: sign.public_key().as_ref().try_into().unwrap(),
+        };
+        let signed_one = Announcement {
+            key: &one,
+            manifest: &manifest,
+            revision: 1,
+            issued_at: 100,
+            expires_at: 145,
+            nonce: [1; 16],
+        };
+        let signed_two = Announcement {
+            key: &two,
+            nonce: [2; 16],
+            ..signed_one
+        };
+        let a = sign.sign(&signed_one.signing_bytes(&publisher.principal).unwrap());
+        let b = sign.sign(&signed_two.signing_bytes(&publisher.principal).unwrap());
+        let item = |announcement, signature, i, p, q| BatchItem {
+            announcement,
+            signature,
+            proofs: Proofs {
+                introspect: Some(p),
+                authorize: Some(q),
+            },
+            rows: PublicationRows {
+                create_service: NonZeroU64::new(i),
+                receipt: NonZeroU64::new(i + 1).unwrap(),
+            },
+        };
+        let first = || item(&signed_one, a.as_ref().try_into().unwrap(), 1, "p1", "p2");
+        let second = |row, p| item(&signed_two, b.as_ref().try_into().unwrap(), row, p, "p4");
+        let owner = n("owner");
+        assert!(verify_batch(&owner, &publisher, &[first(), second(3, "p3")], 100).is_ok());
+        assert!(matches!(
+            verify_batch(&owner, &publisher, &[first(), second(2, "p3")], 100),
+            Err(Error::RevisionConflict)
+        ));
+        assert!(matches!(
+            verify_batch(&owner, &publisher, &[first(), second(3, "p2")], 100),
+            Err(Error::Denied)
+        ));
+        assert!(matches!(
+            verify_batch(&owner, &publisher, &[first(), first()], 100),
+            Err(Error::RevisionConflict)
+        ));
+        assert!(matches!(
+            verify_batch(&owner, &publisher, &[first(), second(3, "p3")], 145),
+            Err(Error::Denied)
+        ));
+        assert_eq!(allocate_batch_ids(MAX_PUBLICATIONS).unwrap().len(), 33);
+        assert_eq!(allocate_batch_ids(MAX_PUBLICATIONS + 1), Err(Error::Denied));
+    }
+
+    #[test]
     fn acknowledgement_alone_never_reports_a_confirmed_publication() {
         assert_eq!(
             confirm_receipt(Ok(ReceiptState::Exact), 12, 3),
