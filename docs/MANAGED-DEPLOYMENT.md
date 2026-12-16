@@ -359,3 +359,12 @@ All staging inputs must be private to the local operator. Its output
 begins with `SIGNED_STAGING_ONLY`; the normal command without
 `--staging` still requires root-controlled files, and neither mode
 starts a service.
+
+For the separately signed Sentinel companion, the Rust
+`collector_package::staged_companion_payload` function verifies the
+private staged ELF against the operator's expected digest and binds its
+unsigned record to an already verified Central base. It refuses the
+Central signing key or either base binary digest as a Sentinel input.
+It does not sign, run the candidate, or establish that it implements
+the collector protocol. Keep the independent Sentinel custody and
+existing companion verification step.

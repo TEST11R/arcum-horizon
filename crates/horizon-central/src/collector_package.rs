@@ -34,6 +34,22 @@ impl From<io::Error> for Error {
     }
 }
 
+/// Prepare a signing handoff for an independently built, private staged
+/// companion. The bytes are checked against the approved digest, not
+/// executed and not qualified for the collector protocol.
+pub fn staged_companion_payload(
+    central: &VerifiedRelease,
+    staged_elf: &Path,
+    pinned_sentinel_key: &[u8; 32],
+    collector_digest: [u8; 32],
+) -> Result<[u8; COLLECTOR_MANIFEST_LEN], Error> {
+    let payload =
+        collector_release::unsigned_companion(central, pinned_sentinel_key, collector_digest)
+            .map_err(Error::Release)?;
+    VerifiedElf::check_staged(staged_elf, collector_digest)?;
+    Ok(payload)
+}
+
 pub struct CollectorPackage {
     executable: VerifiedElf,
     exchange: Exchange,
@@ -116,6 +132,41 @@ fn owned_private_directory(metadata: &std::fs::Metadata, uid: u32) -> bool {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::DirBuilderExt};
+
+    #[test]
+    fn staged_companion_checks_exact_bytes_without_running_an_elf() {
+        use crate::release::fixture_release;
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::PermissionsExt;
+
+        let id = crate::fresh_ids().unwrap()[0];
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "hz-companion-staging-{:032x}",
+            u128::from_ne_bytes(id)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let path = root.join("test-elf");
+        fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let digest = Sha256::digest(fs::read(&path).unwrap()).into();
+        let (manifest, signature, key) = fixture_release(7, [1; 32], [2; 32]);
+        let base = VerifiedRelease::verify(&manifest, &signature, &key, 7).unwrap();
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let fixture_signer = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
+        let chosen_key = fixture_signer.public_key().as_ref().try_into().unwrap();
+        assert_eq!(
+            &staged_companion_payload(&base, &path, &chosen_key, digest).unwrap()[40..],
+            &digest
+        );
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(4)
+            .unwrap();
+        assert!(staged_companion_payload(&base, &path, &chosen_key, digest).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn requires_private_state_owned_by_the_service_uid() {
