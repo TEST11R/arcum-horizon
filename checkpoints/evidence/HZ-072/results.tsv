@@ -1,0 +1,4 @@
+check	exit	observed
+store	0	52 Rust checks and strict Clippy
+version	0	test migration_audit::tests::resume_only_plans_nulls_and_rejects_conflicting_non_null_markers ... ok
+live	not-run	Compile-only verified, no row operations
