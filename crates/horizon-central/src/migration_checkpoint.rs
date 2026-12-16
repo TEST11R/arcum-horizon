@@ -1,0 +1,164 @@
+//! Signed, operator-pinned before-image commitment for read-only recovery.
+//! No database write, durable switch, or reopened service is inferred.
+use crate::{components::open_controlled, deployment::record, release::VerifiedRelease};
+use horizon_core::catalogue::Name;
+use horizon_store::{
+    migration_audit::{MigrationComparison, AUDIT_REQUESTS},
+    migration_evidence::{AuditCommitment, AUDIT_COMMITMENT_LEN},
+};
+use ring::signature::{UnparsedPublicKey, ED25519};
+use std::{
+    io,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const DOMAIN: &[u8; 8] = b"HZMIGS01";
+const MAX_WINDOW: u64 = 86_400;
+const SOURCE_OFFSET: usize = 72;
+pub const MANIFEST_LEN: usize = SOURCE_OFFSET + AUDIT_COMMITMENT_LEN;
+
+#[derive(Debug)]
+pub enum Error {
+    InvalidRecord,
+    Signature,
+    Scope,
+    Expired,
+    Clock,
+    Io(io::Error),
+    Candidate(horizon_store::Error),
+}
+
+pub struct OperatorPolicy<'a> {
+    pub key: &'a [u8; 32],
+    pub attempt: [u8; 16],
+    pub release: &'a VerifiedRelease,
+}
+
+pub struct VerifiedMigrationBaseline {
+    audit: AuditCommitment,
+    issued_at: u64,
+    expires_at: u64,
+}
+
+/// Exact record for an independently pinned maintenance key to sign.
+/// Never includes raw catalogue rows or grants permission to write.
+pub fn signing_record(
+    audit: &AuditCommitment,
+    release: &VerifiedRelease,
+    attempt: [u8; 16],
+    issued_at: u64,
+    expires_at: u64,
+) -> Result<[u8; MANIFEST_LEN], Error> {
+    if attempt == [0; 16] || !valid_window(issued_at, expires_at) {
+        return Err(Error::InvalidRecord);
+    }
+    let mut record = [0; MANIFEST_LEN];
+    record[..8].copy_from_slice(DOMAIN);
+    record[8..24].copy_from_slice(&attempt);
+    record[24..32].copy_from_slice(&issued_at.to_be_bytes());
+    record[32..40].copy_from_slice(&expires_at.to_be_bytes());
+    record[40..72].copy_from_slice(&release.manifest_digest());
+    record[SOURCE_OFFSET..].copy_from_slice(&audit.encode());
+    Ok(record)
+}
+
+impl VerifiedMigrationBaseline {
+    /// Read bounded operator files under the existing protected path rule.
+    pub fn open(
+        manifest_path: &Path,
+        signature_path: &Path,
+        policy: OperatorPolicy<'_>,
+    ) -> Result<Self, Error> {
+        let manifest = record::<MANIFEST_LEN>(open_controlled(manifest_path).map_err(Error::Io)?)
+            .map_err(Error::Io)?;
+        let signature =
+            record::<64>(open_controlled(signature_path).map_err(Error::Io)?).map_err(Error::Io)?;
+        Self::verify_at(&manifest, &signature, policy, now()?)
+    }
+
+    fn verify_at(
+        manifest: &[u8],
+        signature: &[u8],
+        policy: OperatorPolicy<'_>,
+        observed: u64,
+    ) -> Result<Self, Error> {
+        let manifest: &[u8; MANIFEST_LEN] =
+            manifest.try_into().map_err(|_| Error::InvalidRecord)?;
+        if &manifest[..8] != DOMAIN || policy.attempt == [0; 16] {
+            return Err(Error::InvalidRecord);
+        }
+        if policy.key == &policy.release.authority() {
+            return Err(Error::Scope);
+        }
+        UnparsedPublicKey::new(&ED25519, policy.key)
+            .verify(manifest, signature)
+            .map_err(|_| Error::Signature)?;
+        if manifest[8..24] != policy.attempt || manifest[40..72] != policy.release.manifest_digest()
+        {
+            return Err(Error::Scope);
+        }
+        let issued_at = u64::from_be_bytes(manifest[24..32].try_into().unwrap());
+        let expires_at = u64::from_be_bytes(manifest[32..40].try_into().unwrap());
+        if !valid_window(issued_at, expires_at) {
+            return Err(Error::InvalidRecord);
+        }
+        let audit = AuditCommitment::decode(&manifest[SOURCE_OFFSET..])
+            .map_err(|_| Error::InvalidRecord)?;
+        let result = Self {
+            audit,
+            issued_at,
+            expires_at,
+        };
+        result.check_time(observed)?;
+        Ok(result)
+    }
+
+    /// Validate one currently reachable private candidate against the signed
+    /// source. Caller manages service lifecycle independently. Read-only and
+    /// without sharing the proof's raw app data or elevating the descriptor.
+    pub fn reconcile(
+        &self,
+        tenant: &Name,
+        endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<MigrationComparison, Error> {
+        self.within_window(now, || {
+            self.audit
+                .verify_candidate(tenant, endpoint, ids)
+                .map_err(Error::Candidate)
+        })
+    }
+
+    fn within_window<T>(
+        &self,
+        clock: impl Fn() -> Result<u64, Error>,
+        read: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.check_time(clock()?)?;
+        let result = read();
+        self.check_time(clock()?)?;
+        result
+    }
+
+    fn check_time(&self, time: u64) -> Result<(), Error> {
+        if !(self.issued_at..self.expires_at).contains(&time) {
+            return Err(Error::Expired);
+        }
+        Ok(())
+    }
+}
+
+fn valid_window(issued: u64, expires: u64) -> bool {
+    issued != 0
+        && expires
+            .checked_sub(issued)
+            .is_some_and(|window| (1..=MAX_WINDOW).contains(&window))
+}
+
+fn now() -> Result<u64, Error> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .map_err(|_| Error::Clock)
+}
