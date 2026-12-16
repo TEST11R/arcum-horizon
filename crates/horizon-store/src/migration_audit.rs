@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 const MAX_COMMIT_ROWS: usize = 16;
 const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
 const PAGE_ROWS: u8 = 8;
-const MAX_ROWS: u16 = 128;
+pub(crate) const MAX_ROWS: u16 = 128;
 pub const AUDIT_REQUESTS: usize = (MAX_ROWS as usize / PAGE_ROWS as usize) + 3;
 
 /// Aggregate counts only, without exposing any private record keys.

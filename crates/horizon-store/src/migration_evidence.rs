@@ -6,6 +6,8 @@ use horizon_core::catalogue::Name;
 use libssdb::client::{ProjectedRow, Scalar};
 use sha2::{Digest, Sha256};
 
+const WIRE_DOMAIN: &[u8; 8] = b"HZMIGC01";
+pub const AUDIT_COMMITMENT_LEN: usize = 90;
 const BINDING_DOMAIN: &[u8; 8] = b"HZMIGB01";
 const ROWS_DOMAIN: &[u8; 8] = b"HZMIGR01";
 
@@ -33,6 +35,48 @@ impl AuditCommitment {
     }
     pub fn row_count(&self) -> u16 {
         self.row_count
+    }
+}
+
+impl AuditCommitment {
+    /// Canonical fixed record; no tenant name, auth token, key, or raw rows.
+    pub fn encode(&self) -> [u8; AUDIT_COMMITMENT_LEN] {
+        let mut record = [0; AUDIT_COMMITMENT_LEN];
+        record[..8].copy_from_slice(WIRE_DOMAIN);
+        record[8..40].copy_from_slice(&self.binding);
+        record[40..72].copy_from_slice(&self.rows);
+        record[72..80].copy_from_slice(&self.schema_revision.to_be_bytes());
+        record[80..88].copy_from_slice(&self.generation.to_be_bytes());
+        record[88..90].copy_from_slice(&self.row_count.to_be_bytes());
+        record
+    }
+
+    /// Decode data, not an authorization or signature check.
+    pub fn decode(record: &[u8]) -> Result<Self, Error> {
+        let record: &[u8; AUDIT_COMMITMENT_LEN] = record.try_into().map_err(|_| Error::Schema)?;
+        if &record[..8] != WIRE_DOMAIN {
+            return Err(Error::Schema);
+        }
+        let binding = record[8..40].try_into().unwrap();
+        let rows = record[40..72].try_into().unwrap();
+        let schema_revision = u64::from_be_bytes(record[72..80].try_into().unwrap());
+        let generation = u64::from_be_bytes(record[80..88].try_into().unwrap());
+        let row_count = u16::from_be_bytes(record[88..90].try_into().unwrap());
+        if binding == [0; 32]
+            || rows == [0; 32]
+            || schema_revision == 0
+            || generation < schema_revision
+            || row_count > crate::migration_audit::MAX_ROWS
+        {
+            return Err(Error::Schema);
+        }
+        Ok(Self {
+            binding,
+            rows,
+            schema_revision,
+            generation,
+            row_count,
+        })
     }
 }
 
@@ -129,6 +173,36 @@ mod tests {
                 Scalar::Integer(64),
                 Scalar::Boolean(true),
             ],
+        }
+    }
+
+    #[test]
+    fn canonical_record_rejects_trailing_bytes_wrong_schema_and_count() {
+        let t = Name::parse("owner").unwrap();
+        let capture = Captured {
+            generation: 10,
+            rows: vec![],
+            counts: Default::default(),
+        };
+        let audit = commit(
+            &t,
+            AuditBinding {
+                rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+                schema_revision: 6,
+            },
+            &capture,
+        )
+        .unwrap();
+        let exact = audit.encode();
+        assert_eq!(AuditCommitment::decode(&exact), Ok(audit));
+        assert_eq!(
+            AuditCommitment::decode(&[exact.as_slice(), &[0]].concat()),
+            Err(Error::Schema)
+        );
+        for (index, value) in [(0, 0), (79, 20), (89, 129)] {
+            let mut bad = exact;
+            bad[index] = value;
+            assert_eq!(AuditCommitment::decode(&bad), Err(Error::Schema));
         }
     }
 
