@@ -5,8 +5,8 @@
 use horizon_core::advisory::{CurrentService, OperationName};
 use horizon_core::catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey};
 use libssdb::client::{
-    decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
-    TableBinding,
+    decode_scalars, Endpoint, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef,
+    Session, TableBinding,
 };
 use std::{
     collections::BTreeSet,
@@ -266,6 +266,17 @@ pub fn private_enrollment_socket(endpoint: impl AsRef<Path>) -> Result<PathBuf, 
         return Err(Error::Scope);
     }
     Ok(session.endpoint().socket.clone())
+}
+
+/// Read the exact native descriptor's filesystem references without opening
+/// its signing seed or a connection. Deployment code must constrain both
+/// paths to the operator-selected application's separate custody boundary.
+pub fn private_enrollment_paths(connection: impl AsRef<Path>) -> Result<(PathBuf, PathBuf), Error> {
+    let endpoint = Endpoint::read(connection.as_ref()).map_err(read_error)?;
+    if endpoint.profile != Profile::Private {
+        return Err(Error::Scope);
+    }
+    Ok((endpoint.socket, endpoint.key))
 }
 
 fn open_private_table(
