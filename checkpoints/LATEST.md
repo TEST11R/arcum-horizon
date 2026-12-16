@@ -20,3 +20,5 @@ Codex workforce freshness evidence is in [the project evidence](evidence/codex-p
 Codex receipt interpretation evidence is in [the project evidence](evidence/codex-project/README.md#receipt-interpretation-for-uncertain-operations). Canonical checkpoint remains HZ-146.
 
 Codex revocation and receipt continuity evidence is in [the project evidence](evidence/codex-project/README.md#revocation-and-receipt-authorization-continuity). Canonical checkpoint remains HZ-146.
+
+Codex heartbeat readback evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-heartbeat-readback). Canonical checkpoint remains HZ-146.

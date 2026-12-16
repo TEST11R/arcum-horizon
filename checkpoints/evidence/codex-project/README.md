@@ -316,3 +316,18 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: continue H07/H08 authenticated Central-to-Mini handoff and worker isolation, and verify actual signed Auth, live revocation and receipt readback in an authorized lab. Preserve unknown outcomes, do not replay writes and respect upstream ANP and ZERO release gates. Formal acceptance remains 0/11.
+
+## Independently authorized heartbeat readback
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation `ba8cb0b0c86b4dbec57a86edfbf6263c363d5b78`. Added the distinct `mcp.horizon.workforce.heartbeat.read` Auth action and a read-only workforce operation with fresh independent proofs. It compares exact worker identity and all native report fields for the retained pulse, reports matching retired records distinctly, and leaves absent or superseded reports unresolved. It never submits a heartbeat, retries an uncertain mutation or grants execution rights. The exact report digest is the stored digest of the admitted signing payload. This does not verify historical reports after a later report overwrites the row. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`; GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-auth/src/lib.rs` — 0.
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 20 tests, including exact and mismatched report fields and retirement.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 0, 8 tests, including distinct action and scope denials.
+- `git diff --check` — 0.
+
+Next builder: wire the new action into actual Arcum Auth policy configuration only through its authorized owner, then verify genuine signed Auth decisions and native readback in an authorized lab. Continue authenticated Central-to-Mini handoff and worker isolation under upstream release gates. No live Auth exchange, native row I/O or policy grant was tested. Formal acceptance remains 0/11.
