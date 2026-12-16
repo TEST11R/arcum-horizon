@@ -1,0 +1,11 @@
+check	exit	observed
+verified-cli-and-native-client	0	Exact HZ-059 executable SHA-256 and client blob checks, Rust 1.89
+store	0	51 Rust checks plus strict Clippy passed offline
+disposable-enrollment	0	nonce-invalid-native-ids-denied-before-io
+disposable-enrollment	0	preflight-invalid-native-ids-denied-before-io
+disposable-enrollment	0	zone-invalid-native-ids-denied-before-io
+disposable-enrollment	0	intent-invalid-native-ids-denied-before-io
+disposable-enrollment	0	HZ-NATIVE-NONCE-ID-PASS (native enrollment descriptors; no engine or data operation)
+patch-checks	0	Changed Rust files format, sh -n and Git whitespace
+log-sha256	0	fc3c1ab6c96af3cdb2e734599e6f3c6deff2b65aa2722dba8421a79026d374aa
+live-qualification	not-run	No workload listener, row operation, route or deployment

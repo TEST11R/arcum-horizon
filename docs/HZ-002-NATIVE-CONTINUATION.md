@@ -41,3 +41,17 @@ its inputs, consumes an admission nonce, persists the decision, or issues
 an executable operation or route. Do not connect it to a live path until a
 trusted producer supplies the complete authoritative snapshot and the native
 same-policy nonce fence verifies the exact decision.
+
+## Regional snapshot sources (HZ-067)
+
+| Policy input | Available source | What it does not establish |
+|---|---|---|
+| App and regional session keys | Arcum Auth owns session, audience and revocation checks. Horizon's catalogue authorization is scoped to catalogue actions. | A successful catalogue read is not a regional admission session; do not substitute the presented key for a current key from trusted context. |
+| Retained intent | `horizon_store::intent::Intents` binds the installed private table, application namespace and exact intent nonce. | The row is historical and cannot vouch for a current grant. |
+| Service and placement | Native catalogue revision and exact operation selection; the zone registry reserves unique Zero and Mini identities and exposes a business revision. | Neither catalogue nor placement confirms request authority, current health or caller identity. |
+| Grant, workflow and worker | The policy kernel checks the exact grant/workflow revisions and bound worker. Evidence verification is separate. | No complete authoritative producer currently supplies these jointly at the policy stamp. Several individually successful reads cannot be treated as an atomic cross-table snapshot. |
+
+Native intent and zone operations now use the same request-ID checks as the
+regional nonce store: no zero IDs and no reuse of a locate ID for its read.
+These checks run before submission and do not change durable record keys,
+schema, eligibility or replay policy.
