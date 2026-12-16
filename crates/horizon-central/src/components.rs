@@ -873,6 +873,11 @@ mod tests {
         let state = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_STATE").unwrap());
         let connection = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_CONNECTION").unwrap());
         let deployment = connection.ancestors().nth(3).unwrap();
+        let staged = state.join("fixture-ssdb");
+        fs::copy(&ssdb_path, &staged).unwrap();
+        // A valid fixture signature never authorizes an unprivileged install.
+        // This path is inside the caller-created disposable state directory.
+        assert!(PackageBinary::open(&staged, &release, PackageRole::Ssdb).is_err());
         let ssdb = Ssdb::new(
             signed_binary(&ssdb_path, PackageRole::Ssdb).unwrap(),
             deployment,
