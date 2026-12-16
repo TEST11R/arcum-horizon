@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
-//! Central advisory worker checks. No signing key, installer, assignment
-//! authority, lease store, transport or worker execution path is present.
+//! Central workforce checks and scoped accounting. No signer, installer,
+//! transport, destination permit or worker execution path is present.
+pub mod accounting;
 use horizon_core::{
     catalogue::{Family, Name, WorkerDefinition},
     workforce::{assess, Approval, Denial, Lease, Observation, Scope, Worker},
@@ -18,6 +19,8 @@ pub enum Error {
     Package,
     OwnerSignature,
     Storage,
+    MutationUnknown,
+    Authorization,
     Clock,
     StaleApproval,
     Budget,
@@ -175,31 +178,100 @@ pub fn commitment(
     Ok(hash.finish().as_ref().try_into().expect("SHA-256 length"))
 }
 
-/// Check a fresh, exact native approval. This function never writes.
-/// Callers must separately enforce Auth and destination policy.
+/// A credential holder supplies distinct proof material for both Auth POSTs.
+/// Never log or persist these fields.
+pub struct Credentials<'a> {
+    pub client: &'a horizon_auth::Client,
+    pub principal: &'a Name,
+    pub token: &'a str,
+    pub proofs: horizon_auth::Proofs<'a>,
+}
+
+fn request_digest(approval: [u8; 32], principal: &Name, request: &Request<'_>) -> [u8; 32] {
+    let mut bytes = b"HZWREQ01".to_vec();
+    bytes.extend_from_slice(&approval);
+    field(&mut bytes, principal.as_str());
+    match request.existing {
+        Some(id) => field(&mut bytes, id.as_str()),
+        None => bytes.push(0),
+    }
+    let b = request.requested;
+    for n in [
+        u64::from(b.concurrent),
+        b.wall_ms,
+        b.memory_bytes,
+        b.output_bytes,
+    ] {
+        bytes.extend_from_slice(&n.to_be_bytes());
+    }
+    digest(&SHA256, &bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 length")
+}
+
+fn wall() -> Result<Duration, Error> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Error::Clock)
+}
+
+/// Require live Arcum Auth before accessing the approval table. This is
+/// a read-only observation, never permission to assign or execute.
 pub fn preview_current(
     registry: &horizon_store::worker_approval::Registry,
     ids: [[u8; 16]; 2],
     authority: &Authority<'_>,
     evidence: &Evidence<'_>,
     request: &Request<'_>,
+    credentials: Credentials<'_>,
 ) -> Result<Preview, Error> {
-    checked_read(
-        authority,
-        evidence,
-        request,
-        || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|_| Error::Clock)
-        },
-        |digest| {
-            let fence = registry
-                .read(ids, request.scope)
-                .map_err(|_| Error::Storage)?;
-            Ok(fence.is_some_and(|row| row.matches_active(evidence.owner.revision, &digest)))
-        },
-    )
+    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
+        return Err(Error::InvalidRecord);
+    }
+    let mut decision = None;
+    let result = checked_read(authority, evidence, request, wall, |digest| {
+        let resource = request_digest(digest, credentials.principal, request);
+        let permission = credentials
+            .client
+            .workforce_authorize(
+                credentials.token,
+                credentials.principal,
+                &request.scope.app.zone.tenant,
+                (horizon_auth::WorkforceAction::Preview, resource),
+                credentials.proofs,
+            )
+            .map_err(|_| Error::Authorization)?;
+        let allowed = || {
+            permission.is_unexpired()
+                && wall().is_ok_and(|now| evaluate(now, authority, evidence, request).is_ok())
+        };
+        let fence = registry
+            .read_while(ids, request.scope, &allowed)
+            .map_err(|_| Error::Storage)?;
+        decision = Some(permission);
+        Ok(fence.is_some_and(|row| row.matches_active(evidence.owner.revision, &digest)))
+    })?;
+    if !decision.is_some_and(|d| d.is_unexpired()) {
+        return Err(Error::Authorization);
+    }
+    Ok(result)
+}
+
+fn verify_package(
+    authority: &Authority<'_>,
+    evidence: &Evidence<'_>,
+    request: &Request<'_>,
+) -> Result<(), Error> {
+    if evidence.artifact.is_empty()
+        || evidence.release.version.as_str() != request.worker.definition.key.version.as_str()
+        || digest(&SHA256, evidence.artifact).as_ref() != request.worker.definition.artifact_digest
+    {
+        return Err(Error::Package);
+    }
+    verify_signed(evidence.release, authority.release_der, evidence.artifact)
+        .map_err(|_| Error::Package)?;
+    Ok(())
 }
 
 fn checked_read(
@@ -216,14 +288,7 @@ fn checked_read(
         authority,
         evidence.signature,
     )?;
-    if evidence.artifact.is_empty()
-        || evidence.release.version.as_str() != request.worker.definition.key.version.as_str()
-        || digest(&SHA256, evidence.artifact).as_ref() != request.worker.definition.artifact_digest
-    {
-        return Err(Error::Package);
-    }
-    verify_signed(evidence.release, authority.release_der, evidence.artifact)
-        .map_err(|_| Error::Package)?;
+    verify_package(authority, evidence, request)?;
     let admitted = clock()?;
     if admitted < before {
         return Err(Error::Clock);

@@ -5,6 +5,8 @@ use horizon_core::{catalogue::Name, workforce::Scope};
 use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
+pub mod assignment;
+
 pub const TABLE: &str = "horizon-worker-approvals";
 pub const SCHEMA: [&str; 4] = ["!text", "integer", "bytes", "boolean"];
 
@@ -109,16 +111,47 @@ impl Registry {
     }
 
     pub fn read(&self, ids: [[u8; 16]; 2], scope: &Scope) -> Result<Option<Fence>, Error> {
-        read_ids(ids[0], ids[1])?;
-        let key = key(&self.tenant, scope)?;
-        let Some(row) = self
-            .session
-            .locate(ids[0], 0, ScalarRef::Text(&key))
-            .map_err(read_error)?
-        else {
+        self.read_while(ids, scope, &|| true)
+    }
+
+    pub fn read_while(
+        &self,
+        ids: [[u8; 16]; 2],
+        scope: &Scope,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<Fence>, Error> {
+        let exact = key(&self.tenant, scope)?;
+        let Some((row, version, values)) = self.lookup(ids, &exact, allowed)? else {
             return Ok(None);
         };
+        decode(self.origin.clone(), exact, row, version, &values).map(Some)
+    }
+
+    fn lookup(
+        &self,
+        ids: [[u8; 16]; 2],
+        key: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<(NonZeroU64, u64, Vec<Scalar>)>, Error> {
+        read_ids(ids[0], ids[1])?;
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        let Some(row) = self
+            .session
+            .locate(ids[0], 0, ScalarRef::Text(key))
+            .map_err(read_error)?
+        else {
+            return if allowed() {
+                Ok(None)
+            } else {
+                Err(Error::Rejected)
+            };
+        };
         let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
         let Outcome::Data { version, bytes } = self
             .session
             .read(ids[1], row.get(), &[0, 1, 2, 3])
@@ -126,14 +159,17 @@ impl Registry {
         else {
             return Err(Error::UnexpectedReply);
         };
-        decode(
-            self.origin.clone(),
-            key,
-            row,
-            version,
-            &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
-        )
-        .map(Some)
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        if version == 0 {
+            return Err(Error::UnexpectedReply);
+        }
+        let values = decode_scalars(&bytes).map_err(|_| Error::Schema)?;
+        if !matches!(values.first(),Some(Scalar::Text(actual)) if actual == key) {
+            return Err(Error::Scope);
+        }
+        Ok(Some((row, version, values)))
     }
 
     /// For trusted writers after independent verification. Never replay an

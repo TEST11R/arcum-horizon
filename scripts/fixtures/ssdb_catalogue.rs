@@ -60,6 +60,36 @@ fn run() -> Result<(), Error> {
             registry.register([0; 16], NonZeroU64::MIN, &scope, [1; 32]),
             Err(Error::Rejected)
         );
+        use horizon_store::worker_approval::assignment::{Assignment, Attempt, OperationKind};
+        let item = Assignment {
+            scope: &scope,
+            lease: &name("first"),
+            commitment: [3; 32],
+            expires: 150,
+        };
+        let attempt = Attempt {
+            ids: std::array::from_fn(|i| [i as u8 + 1; 16]),
+            new_capacity_row: NonZeroU64::MIN,
+            new_receipt_row: NonZeroU64::new(2).unwrap(),
+        };
+        assert_eq!(
+            registry.account_while(
+                attempt,
+                &item,
+                100,
+                OperationKind::Assign {
+                    revision: 1,
+                    approval: [1; 32],
+                    limit: 1
+                },
+                &|| false
+            ),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            registry.receipt_while([[1; 16], [2; 16]], &item, &|| false),
+            Err(Error::Rejected)
+        );
         scope.app.zone.tenant = name("other");
         assert!(matches!(
             registry.read([[1; 16], [2; 16]], &scope),

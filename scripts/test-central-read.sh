@@ -57,6 +57,7 @@ cp "$root/crates/horizon-central/src/"*.rs "$work/src/"
 cp -R "$root/crates/horizon-central/src/bin" "$work/src/"
 cp "$root/crates/horizon-store/src/"*.rs "$work/store/src/"
 cp -R "$root/crates/horizon-store/src/nonce" "$work/store/src/"
+cp -R "$root/crates/horizon-store/src/worker_approval" "$work/store/src/"
 cp "$root/crates/horizon-auth/examples/lab_probe.rs" "$work/examples/"
 python3 - "$root" "$work/verified" "$work" <<'PY'
 import pathlib, sys

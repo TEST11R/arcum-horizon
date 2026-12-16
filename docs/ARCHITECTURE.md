@@ -164,3 +164,49 @@ aws-lc-sys 0.47.0 and ring 0.17.14. These include native dependencies.
 Cargo resolved zeroize 1.8.2 after adding the pinned official client via
 horizon-store. It matches both upstream lockfiles. No dependency override
 or Central lockfile change was used. This does not resolve ANP compatibility.
+
+### Authenticated workforce accounting
+
+The isolated Central workforce library now calls the Arcum Auth client for
+each preview, assignment, revocation and receipt read. The exact actions are
+`mcp.horizon.workforce.preview`, `mcp.horizon.workforce.assign`,
+`mcp.horizon.workforce.revoke` and `mcp.horizon.workforce.receipt`.
+Each resource is its action, a slash and 64 lowercase SHA-256 hex digits.
+Operators must provision exact grants independently. Auth performs its own
+native health check, introspection and authorization with distinct proofs.
+A receipt or a preview confers no grant for another action.
+
+The HZWREQ01 digest binds the verified owner commitment, principal,
+optional existing lease and requested concurrency, milliseconds, memory
+bytes and output bytes. HZWLS001 binds that request digest to the lease
+name and Unix expiry. Keep the original signed inputs, named lease and
+original public pins available for reconstruction before submitting.
+Never save bearer tokens or proof material in receipts. An independently
+authorized revoker or reader can refer to the original assignment even
+after the owner approval expires. The caller must still supply fresh
+authoritative worker state and the complete lease snapshot.
+
+The private approval table now reserves two additional key prefixes.
+`|capacity|` binds tenant, zone and worker. Its positive revision advances
+with occupancy changes. A slot holds the 32-byte assignment digest,
+32-byte application/deployment/workload digest and signed big-endian
+eight-byte Unix expiry. Up to three slots fit in one bytes column.
+`|lease|` adds the permanent lease ID to the worker identity. It retains
+expiry, assignment digest and terminal revocation bit. Neither prefix
+can collide with the original approval keys, which start with a tenant.
+
+One sorted native transaction checks the exact approval row version,
+updates or inserts occupancy, and inserts a unique receipt. A separate
+two-row transaction updates occupancy and marks the receipt revoked.
+Both consume fresh request IDs and use exact observed update versions.
+Use one authoritative enrollment and keep raw operator writes private.
+A repeated matching operation can observe an existing receipt. A changed
+lease digest conflicts, and revocation cannot be reversed. A stale or
+expired receipt is historical only. After an unknown outcome, perform
+only a separately authorized receipt read with new IDs. Absence alone
+does not authorize another write.
+
+This boundary accounts for capacity. It does not install software, run
+a job, enforce OS quotas, deliver a destination permit or issue a result
+receipt. Live Auth and native client concurrency, process isolation and
+end-to-end recovery remain open.

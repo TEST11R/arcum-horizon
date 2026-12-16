@@ -423,3 +423,89 @@ fn subsecond_time_cannot_extend_approval_or_lease() {
         );
     });
 }
+
+#[test]
+fn auth_target_separates_principal_approval_budget_and_lease() {
+    fixture(|_, _, request| {
+        let owner = name("owner");
+        let target = request_digest([1; 32], &owner, &request);
+        assert_ne!(target, request_digest([1; 32], &name("other"), &request));
+        assert_ne!(target, request_digest([2; 32], &owner, &request));
+        for requested in [
+            Budget {
+                concurrent: 2,
+                ..JOB
+            },
+            Budget { wall_ms: 1, ..JOB },
+            Budget {
+                memory_bytes: 1,
+                ..JOB
+            },
+            Budget {
+                output_bytes: 1,
+                ..JOB
+            },
+        ] {
+            assert_ne!(
+                target,
+                request_digest(
+                    [1; 32],
+                    &owner,
+                    &Request {
+                        requested,
+                        ..request
+                    }
+                )
+            );
+        }
+        let id = name("lease");
+        assert_ne!(
+            target,
+            request_digest(
+                [1; 32],
+                &owner,
+                &Request {
+                    existing: Some(&id),
+                    ..request
+                }
+            )
+        );
+    });
+}
+
+#[test]
+fn receipt_reference_is_stable_and_exact_even_after_revocation() {
+    fixture(|mut authority, evidence, request| {
+        let principal = name("issuer");
+        let lease = name("lease");
+        let expected =
+            accounting::reference(&authority, &evidence, &request, &principal, &lease, 150)
+                .unwrap()
+                .digest();
+        authority.revoked = true;
+        assert_eq!(
+            accounting::reference(&authority, &evidence, &request, &principal, &lease, 150)
+                .unwrap()
+                .digest(),
+            expected
+        );
+        for (subject, id, expires) in [
+            (name("other"), lease.clone(), 150),
+            (principal.clone(), name("other"), 150),
+            (principal.clone(), lease.clone(), 151),
+        ] {
+            assert_ne!(
+                accounting::reference(&authority, &evidence, &request, &subject, &id, expires)
+                    .unwrap()
+                    .digest(),
+                expected
+            );
+        }
+        for expires in [-1, 0, 100, 201] {
+            assert!(accounting::reference(
+                &authority, &evidence, &request, &principal, &lease, expires
+            )
+            .is_err());
+        }
+    });
+}

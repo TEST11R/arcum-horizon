@@ -52,6 +52,7 @@ fi
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$SSDB_SOURCE" "$dir/verified" with-lock
 mkdir "$dir/src"
 cp -R "$root/crates/horizon-store/src/nonce" "$dir/src/"
+cp -R "$root/crates/horizon-store/src/worker_approval" "$dir/src/"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
 cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \

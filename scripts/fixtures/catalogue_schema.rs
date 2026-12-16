@@ -401,5 +401,61 @@ fn horizon_worker_approval_recovery() {
     let observed = tx.get(table, row).unwrap().unwrap();
     assert_eq!(observed.version, third);
     assert_eq!(observed.values, next);
+    drop(tx);
+    // Same-table assignment and revocation at native transaction
+    // boundaries. A stale capacity change must leave no extra receipt.
+    let capacity = nonzero(2).unwrap();
+    let receipt = nonzero(3).unwrap();
+    let mut slot = [1; 72];
+    slot[32..64].fill(2);
+    slot[64..].copy_from_slice(&200_i64.to_be_bytes());
+    let occupied = [
+        Value::Text("|capacity|a|eu|w"),
+        Value::Integer(1),
+        Value::Bytes(&slot),
+        Value::Boolean(false),
+    ];
+    let recorded = [
+        Value::Text("|lease|a|eu|w|one"),
+        Value::Integer(200),
+        Value::Bytes(&[1; 32]),
+        Value::Boolean(false),
+    ];
+    let mut tx = open();
+    tx.put(table, row, Some(third), &next).unwrap();
+    tx.put(table, capacity, None, &occupied).unwrap();
+    tx.put(table, receipt, None, &recorded).unwrap();
+    let assigned = tx.commit().unwrap();
+    let mut tx = open();
+    for (id, values) in [(capacity, occupied), (receipt, recorded)] {
+        let stored = tx.get(table, id).unwrap().unwrap();
+        assert_eq!(stored.version, assigned);
+        assert_eq!(stored.values, values);
+    }
+    let mut empty = occupied;
+    empty[1] = Value::Integer(2);
+    empty[2] = Value::Bytes(&[]);
+    let mut cancelled = recorded;
+    cancelled[3] = Value::Boolean(true);
+    tx.put(table, capacity, Some(assigned), &empty).unwrap();
+    tx.put(table, receipt, Some(assigned), &cancelled).unwrap();
+    let freed = tx.commit().unwrap();
+    let mut stale = open();
+    let extra = nonzero(4).unwrap();
+    let mut other = recorded;
+    other[0] = Value::Text("|lease|a|eu|w|two");
+    stale.put(table, extra, None, &other).unwrap();
+    assert!(matches!(
+        stale.put(table, capacity, Some(assigned), &occupied),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale);
+    let tx = open();
+    assert!(tx.get(table, extra).unwrap().is_none());
+    for (id, values) in [(capacity, empty), (receipt, cancelled)] {
+        let stored = tx.get(table, id).unwrap().unwrap();
+        assert_eq!(stored.version, freed);
+        assert_eq!(stored.values, values);
+    }
     tx.verify_indexes(table).unwrap();
 }
