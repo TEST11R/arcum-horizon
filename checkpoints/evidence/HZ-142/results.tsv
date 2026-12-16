@@ -1,0 +1,3 @@
+check	exit	observation
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	69 store tests; exact native offline descriptor/schema and pinned backup restore denials; strict Clippy; no serving
+formal acceptance	NOT RUN	0/11; no deployment

@@ -294,23 +294,69 @@ fn open_private_table(
     bind_private_table(session, table_name, columns)
 }
 
+/// Non-secret schema metadata from the native enrollment descriptor.
+/// This does not establish column types, restored data or service liveness.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CatalogueSchemaWitness {
+    pub table_id: u64,
+    pub columns: u8,
+    pub revision: u64,
+    pub membership_layout: bool,
+}
+
+/// Read the exact descriptor only, with no signing-seed or socket access.
+pub fn catalogue_schema_witness(
+    connection: impl AsRef<Path>,
+    membership_layout: bool,
+) -> Result<CatalogueSchemaWitness, Error> {
+    let endpoint = Endpoint::read(connection.as_ref()).map_err(read_error)?;
+    if endpoint.profile != Profile::Private {
+        return Err(Error::Scope);
+    }
+    let table = select_catalogue_binding(&endpoint.tables, membership_layout)?;
+    Ok(CatalogueSchemaWitness {
+        table_id: table.id,
+        columns: table.columns,
+        revision: table.revision,
+        membership_layout,
+    })
+}
+
 fn catalogue_binding(
     tables: &[TableBinding],
     membership_layout: bool,
 ) -> Result<(&'static str, usize), Error> {
+    let table = select_catalogue_binding(tables, membership_layout)?;
+    let name = if membership_layout {
+        MEMBERSHIP_TABLE
+    } else {
+        TABLE
+    };
+    Ok((name, usize::from(table.columns)))
+}
+
+fn select_catalogue_binding(
+    tables: &[TableBinding],
+    membership_layout: bool,
+) -> Result<&TableBinding, Error> {
     let (table, opposite, columns) = if membership_layout {
         (MEMBERSHIP_TABLE, TABLE, MEMBERSHIP_SCHEMA.len())
     } else {
         (TABLE, MEMBERSHIP_TABLE, SCHEMA.len())
     };
-    if tables.iter().any(|binding| binding.name == opposite)
-        || !tables.iter().any(|binding| {
-            binding.name == table && usize::from(binding.columns) == columns && binding.revision > 0
-        })
+    if tables.iter().any(|binding| binding.name == opposite) {
+        return Err(Error::Schema);
+    }
+    let mut candidates = tables.iter().filter(|binding| binding.name == table);
+    let first = candidates.next().ok_or(Error::Schema)?;
+    if first.id == 0
+        || first.revision == 0
+        || usize::from(first.columns) != columns
+        || candidates.next().is_some()
     {
         return Err(Error::Schema);
     }
-    Ok((table, columns))
+    Ok(first)
 }
 
 fn bind_private_table(
@@ -571,6 +617,36 @@ mod tests {
         let mixed = [binding(TABLE, 6), binding(MEMBERSHIP_TABLE, 7)];
         assert_eq!(catalogue_binding(&mixed, true), Err(Error::Schema));
         assert_eq!(catalogue_binding(&mixed, false), Err(Error::Schema));
+    }
+
+    #[test]
+    fn native_schema_witness_rejects_ambiguous_or_unversioned_bindings() {
+        let binding = |id, revision| TableBinding {
+            name: TABLE.into(),
+            id,
+            read: [1; 16],
+            write: [2; 16],
+            columns: 6,
+            revision,
+        };
+        assert!(matches!(
+            select_catalogue_binding(&[binding(0, 4)], false),
+            Err(Error::Schema)
+        ));
+        assert!(matches!(
+            select_catalogue_binding(&[binding(4, 0)], false),
+            Err(Error::Schema)
+        ));
+        assert!(matches!(
+            select_catalogue_binding(&[binding(4, 2), binding(5, 2)], false),
+            Err(Error::Schema)
+        ));
+        let exact = [binding(4, 2)];
+        let selected = select_catalogue_binding(&exact, false).unwrap();
+        assert_eq!(
+            (selected.id, selected.columns, selected.revision),
+            (4, 6, 2)
+        );
     }
 
     #[test]
