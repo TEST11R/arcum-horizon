@@ -173,6 +173,8 @@ service-readiness observation in the existing canonical signed evidence
 frame. The payload binds tenant, zone, application, deployment, service,
 service revision and full approved configuration digest. Local producer
 configuration also restricts exact enrolled node/key/generation and age.
+A report remains usable only under the shorter of the probe and Sentinel
+verifier freshness windows; the longer one cannot extend a receipt.
 No host-memory report, other service, earlier enrollment, replay, or signed
 negative result becomes a healthy route.
 

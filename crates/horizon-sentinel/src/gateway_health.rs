@@ -103,6 +103,7 @@ pub struct GatewayHealth<'a> {
     ready: bool,
     verified_at_ms: u64,
     lifetime: Duration,
+    max_age_ms: u64,
     verified_clock: Instant,
 }
 
@@ -130,7 +131,10 @@ pub fn verify<'a>(
     let age = now_ms
         .checked_sub(header.observed_unix_ms)
         .ok_or(Error::Stale)?;
-    let remaining_ms = expected.max_age_ms.checked_sub(age).ok_or(Error::Stale)?;
+    // Probe policy can tighten the verifier's limit, but it cannot extend it
+    // once the signed observation has been admitted to local advice.
+    let max_age_ms = expected.max_age_ms.min(verifier.max_age_ms);
+    let remaining_ms = max_age_ms.checked_sub(age).ok_or(Error::Stale)?;
     // Preserve the inclusive wall-clock boundary (the last millisecond).
     let lifetime = Duration::from_millis(remaining_ms + 1);
     let ready = if payload == expected.payload(true) {
@@ -155,6 +159,7 @@ pub fn verify<'a>(
         ready,
         verified_at_ms: now_ms,
         lifetime,
+        max_age_ms,
         verified_clock,
     })
 }
@@ -189,7 +194,7 @@ impl GatewayHealth<'_> {
             || self.verified_clock.elapsed() >= self.lifetime
             || now_ms
                 .checked_sub(observed_at_ms)
-                .is_none_or(|age| age > self.binding.max_age_ms)
+                .is_none_or(|age| age > self.max_age_ms)
         {
             return Err(Error::Stale);
         }
@@ -427,6 +432,26 @@ mod tests {
                 EvidenceError::Replay
             )))
         );
+    }
+
+    #[test]
+    fn readiness_cannot_outlive_the_shorter_health_or_verifier_window() {
+        for (probe_window, verifier_window) in [(1_000, 700), (700, 1_000)] {
+            let Fixture {
+                mut binding,
+                signer,
+                mut verifier,
+                header,
+            } = fixture();
+            binding.max_age_ms = probe_window;
+            verifier.max_age_ms = verifier_window;
+            let payload = binding.payload(true);
+            let signature = signer.sign(&canonical_message(&header, &payload));
+            let report =
+                verify(&mut verifier, &binding, header, &payload, &signature, 120).unwrap();
+            assert!(report.for_manifest([8; 32], 799).is_ok());
+            assert_eq!(report.for_manifest([8; 32], 801).err(), Some(Error::Stale));
+        }
     }
 
     #[test]

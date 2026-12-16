@@ -1,0 +1,4 @@
+check	exit	observed
+Sentinel regression before fix	101	stale signed readiness returned success with longer probe window
+Sentinel regression and managed verifier after fix	0	24 library and 3 lab CLI tests; strict Clippy, formatting, signed kernel sample and denial checks
+v3.7 archive SHA-256	0	exact original archive verified; telemetry snapshot distinguishes signature from freshness

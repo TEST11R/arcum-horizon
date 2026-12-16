@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-078
+# Current checkpoint: HZ-079
 
-See [HZ-078](HZ-078.md) and [evidence](evidence/HZ-078/results.tsv).
-Managed Sentinel proofs now build only the exact verified upstream inputs.
+See [HZ-079](HZ-079.md) and [evidence](evidence/HZ-079/results.tsv).
+Gateway health respects the shorter Sentinel or probe freshness window.
 No native data path or deployment qualification; acceptance 0/11.
