@@ -421,3 +421,25 @@ the same exit status in both cases and reopens each Rack read-only to check
 the six original fields, marker state, row versions and indexes. This covers
 storage lock release and commit boundaries. Service restart and lost replies
 over the signed client transport still need a socket-capable lab.
+
+### Read-only progress after restart
+
+Use `VerifiedMigrationBaseline::preview` with the verified signed baseline,
+tenant, private descriptor and fresh request IDs. Central applies the same
+maintenance deadline and clock checks as `reconcile`. The store checks
+the Rack, epoch, table, ordered row IDs, six original fields, versions and
+each existing marker before returning the candidate generation and pending
+count. The count includes publication receipts, revision fences and
+historical revision receipts. All three require the inactive marker,
+as do tombstones. An unchanged logical digest alone cannot prove this.
+
+A pending count of zero is an observation. Use `reconcile` for the separate
+completion check. Neither call reconstructs a write plan, certifies a
+physical type, retries an operation or enables serving.
+
+For sandbox checks without a listener, run
+`sh scripts/test-central-read.sh --offline-only` with the pinned catalogue
+fixture environment. This runs the Central tests, package checks and
+Clippy, then exits before the loopback TLS contract. With the verified
+SSDB executable it also exercises disposable Auth descriptor isolation.
+The default invocation still includes the TLS contract.

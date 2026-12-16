@@ -41,7 +41,7 @@ fn key_value(key: &std::ffi::OsString) -> Option<[u8; 32]> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         _ => None,
     };
-    for (out, pair) in pubkey.iter_mut().zip(key.chunks_exact(2)) {
+    for (out, pair) in pubkey.iter_mut().zip(key.as_chunks::<2>().0) {
         *out = digit(pair[0])? << 4 | digit(pair[1])?;
     }
     if pubkey == [0; 32] {

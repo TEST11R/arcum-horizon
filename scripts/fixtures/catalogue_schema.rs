@@ -69,15 +69,33 @@ fn horizon_catalogue_interrupted_backfill() {
     let scope = app.data_scope(&load_engine(dir).unwrap()).unwrap();
     let key = secret_key(&app.dir(dir).join("flat.key")).unwrap();
     let open = || TableTransaction::open(app.flat_dir(dir), scope, &key).unwrap();
-    let keys: Vec<_> = (1..=17).map(|i| format!("a|eu|shop|one|svc{i}")).collect();
+    let mut keys: Vec<_> = (1..=14).map(|i| format!("a|eu|shop|one|svc{i}")).collect();
+    keys.extend(
+        [
+            "|publication|a|eu|shop|one|00000000000000000000000000000003",
+            "|batch-revision|a|eu|shop|one",
+            "|batch-revision|a|eu|shop|one|1",
+        ]
+        .map(String::from),
+    );
     let values = |i: usize| {
+        if i >= 14 {
+            return vec![
+                Value::Text(&keys[i]),
+                Value::Integer(1),
+                Value::Integer(0),
+                Value::Bytes(&[1; 32]),
+                Value::Integer(0),
+                Value::Boolean(false),
+            ];
+        }
         vec![
             Value::Text(&keys[i]),
             Value::Integer(1),
             Value::Integer(2),
-            Value::Bytes(b"sample"),
+            Value::Bytes(b"\x0aGET /items"),
             Value::Integer(64),
-            Value::Boolean(i != 16),
+            Value::Boolean(i < 13),
         ]
     };
     let id = |i: usize| nonzero(i as u64 + 1).unwrap();
@@ -104,7 +122,7 @@ fn horizon_catalogue_interrupted_backfill() {
     drop(tx);
     let filled = |i| {
         let mut row = values(i);
-        row.push(Value::Text(if i == 16 { "-" } else { "a|eu|shop|one|" }));
+        row.push(Value::Text(if i >= 13 { "-" } else { "a|eu|shop|one|" }));
         row
     };
     let mut stale = open();

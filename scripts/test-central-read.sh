@@ -1,6 +1,11 @@
 #!/bin/sh
 # Verify combined Rust clients at their pinned revisions, without an engine listener.
 set -eu
+case "$#:${1-}" in
+    0:) offline=no ;;
+    1:--offline-only) offline=yes ;;
+    *) echo "usage: $0 [--offline-only]" >&2; exit 2 ;;
+esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
 case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
@@ -156,5 +161,9 @@ if [ -n "$auth_package" ]; then
 fi
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
+if [ "$offline" = yes ]; then
+    echo "HZ-CENTRAL-OFFLINE-PASS (no TLS listener or live data path)"
+    exit 0
+fi
 python3 "$root/scripts/fixtures/auth_tls_contract.py" "$CARGO_TARGET_DIR/debug/examples/lab_probe"
 echo "HZ-CENTRAL-READ-PASS (isolated clients and TLS contract fixture; no live data path)"

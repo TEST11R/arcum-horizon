@@ -21,7 +21,7 @@ fn digest(arg: &OsString) -> Option<[u8; 32]> {
         _ => None,
     };
     let mut result = [0; 32];
-    for (out, pair) in result.iter_mut().zip(bytes.chunks_exact(2)) {
+    for (out, pair) in result.iter_mut().zip(bytes.as_chunks::<2>().0) {
         *out = digit(pair[0])? << 4 | digit(pair[1])?;
     }
     Some(result)

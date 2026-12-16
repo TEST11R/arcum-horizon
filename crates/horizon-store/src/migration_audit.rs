@@ -429,16 +429,22 @@ fn preview_captured(
     candidate: &Captured,
 ) -> Result<BackfillPreview, Error> {
     let pending_rows = pending_backfill(tenant, source, candidate)?.len();
-    let progress = match (source.rows.len(), pending_rows) {
-        (0, _) => BackfillProgress::EmptySource,
-        (rows, 0) => BackfillProgress::MarkersPresent { rows },
-        (_, rows) => BackfillProgress::NeedsMarkers { rows },
-    };
-    Ok(BackfillPreview {
-        candidate_generation: candidate.generation,
-        pending_rows,
-        progress,
-    })
+    Ok(BackfillPreview::from_capture(candidate, pending_rows))
+}
+
+impl BackfillPreview {
+    pub(crate) fn from_capture(candidate: &Captured, pending_rows: usize) -> Self {
+        let progress = match (candidate.rows.len(), pending_rows) {
+            (0, _) => BackfillProgress::EmptySource,
+            (rows, 0) => BackfillProgress::MarkersPresent { rows },
+            (_, rows) => BackfillProgress::NeedsMarkers { rows },
+        };
+        Self {
+            candidate_generation: candidate.generation,
+            pending_rows,
+            progress,
+        }
+    }
 }
 
 fn compare_backfill(
