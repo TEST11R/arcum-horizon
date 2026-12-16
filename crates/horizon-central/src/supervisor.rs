@@ -246,6 +246,27 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Start a time-ordered refresh without letting an obsolete request
+    /// erase newer readiness or begin another native exchange.
+    pub(crate) fn begin_probe(
+        &mut self,
+        component: Component,
+        instance: Instance,
+        measured_at_ms: u64,
+    ) -> Result<(), Error> {
+        if measured_at_ms < self.clock_floor_ms {
+            return Err(Error::StaleInstance);
+        }
+        if let Slot::Owned(owned) = &self.slots[component as usize] {
+            if owned.last_probe_ms.is_some_and(|old| measured_at_ms <= old) {
+                return Err(Error::StaleInstance);
+            }
+        }
+        self.invalidate_probe(component, instance)?;
+        self.advance_clock(measured_at_ms);
+        Ok(())
+    }
+
     /// Install evidence only for the current invocation. The readiness policy
     /// separately checks its type, age and dependency state at disclosure.
     pub fn record_probe(&mut self, component: Component, probe: Probe) -> Result<(), Error> {
@@ -511,6 +532,43 @@ mod tests {
         assert!(deadline.expired(now, validity));
         assert!(deadline.expired(now + remaining, wall - Duration::from_secs(1)));
         assert!(ProbeDeadline::for_authorization(now, validity, validity).is_none());
+    }
+
+    #[test]
+    fn obsolete_refresh_cannot_erase_newer_probe() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        let ssdb = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        s.record_probe(
+            Component::Ssdb,
+            Probe {
+                instance: ssdb,
+                measured_at_ms: 15,
+                evidence: Evidence::Ssdb {
+                    native_round_trip: true,
+                },
+            },
+        )
+        .unwrap();
+        for time in [13, 15] {
+            assert!(matches!(
+                s.begin_probe(Component::Ssdb, ssdb, time),
+                Err(Error::StaleInstance)
+            ));
+            assert_eq!(s.status(15)[0], Status::Ready);
+        }
+        s.begin_probe(Component::Ssdb, ssdb, 17).unwrap();
+        assert_eq!(s.status(17)[0], Status::AwaitingFreshProbe);
+        assert!(matches!(
+            s.begin_probe(Component::Ssdb, ssdb, 16),
+            Err(Error::StaleInstance)
+        ));
+        let Slot::Owned(owned) = &mut s.slots[0] else {
+            panic!("lost fixture")
+        };
+        close_pipe(&mut owned.child).unwrap();
+        assert!(owned.child.wait().unwrap().success());
     }
 
     #[test]

@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	84 library tests, 1 CLI; local stale refresh test, strict Clippy and 42 isolated TLS cases

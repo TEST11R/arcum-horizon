@@ -394,7 +394,7 @@ impl Ssdb {
             return Err(SsdbProbeError::Supervisor(supervisor::Error::StaleInstance));
         }
         supervisor
-            .invalidate_probe(Component::Ssdb, instance)
+            .begin_probe(Component::Ssdb, instance, measured_at_ms)
             .map_err(SsdbProbeError::Supervisor)?;
         let evidence =
             read_via_current_ssdb_socket(&self.state, canary.store.socket_path(), || {
@@ -644,7 +644,7 @@ impl Auth {
             return Err(AuthProbeError::Supervisor(supervisor::Error::StaleInstance));
         }
         supervisor
-            .invalidate_probe(Component::Auth, instance)
+            .begin_probe(Component::Auth, instance, measured_at_ms)
             .map_err(AuthProbeError::Supervisor)?;
         if self.trust_domain != canary.client.trust_domain().as_str() {
             return Err(AuthProbeError::WrongTrustDomain);
