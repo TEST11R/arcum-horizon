@@ -608,4 +608,17 @@ fn horizon_worker_approval_recovery() {
     let tx = open();
     assert_eq!(tx.get(table, quiet).unwrap().unwrap().values, retired_quiet);
     tx.verify_indexes(table).unwrap();
+    drop(tx);
+    // Retired identities remain reserved even when a different row is offered.
+    let replacement = nonzero(8).unwrap();
+    let mut duplicate = open();
+    assert!(matches!(
+        duplicate.put(table, replacement, None, &quiet_row),
+        Err(TableError::Unique)
+    ));
+    drop(duplicate);
+    let tx = open();
+    assert!(tx.get(table, replacement).unwrap().is_none());
+    assert_eq!(tx.get(table, quiet).unwrap().unwrap().values, retired_quiet);
+    tx.verify_indexes(table).unwrap();
 }
