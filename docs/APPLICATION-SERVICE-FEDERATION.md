@@ -241,13 +241,13 @@ route, or permission to execute an operation.
 
 ## Opt-in native membership query (HZ-043)
 
-Fresh private catalogue deployments may provision the seven-column
-`horizon-services` layout exposed as `horizon_store::MEMBERSHIP_SCHEMA` and
+Fresh private catalogue deployments provision the seven-column
+`horizon-members` layout exposed as `horizon_store::MEMBERSHIP_SCHEMA` and
 explicitly choose `Catalogue::open_membership`. Use one authoritative table;
 the existing six-column layout is unchanged and does not answer membership.
 Do not attach this interface to a partially backfilled or migrated catalogue.
-There is no migration command or dual-write path in this wave. The trusted
-operator must provision the exact schema and the tenant's private Rack with
+No dual-write or auto-cutover path exists. The trusted operator must
+provision the exact schema and the tenant's private Rack with
 complete row coverage; a failure is not an empty catalogue.
 
 Every active service row carries an exact tenant/zone/application/deployment
@@ -302,3 +302,33 @@ six logical values, plus the derived marker on every row. Aggregate counts
 alone are not a comparison. This is diagnostic only: it does not take
 exclusive write custody, mutate data, persist a release marker, or activate
 the membership API. No upgrade is authorized because this check passes.
+
+### Quiesced, one-shot native backfill (HZ-045)
+
+Fresh online membership now binds only the distinct native table name
+`horizon-members` under its private enrollment. Legacy `horizon-services`
+may be six columns or a seven-column migration candidate. A candidate never
+opens as a fresh layout, even when its column count is correct. Online
+catalogue opening rejects enrollments advertising both names; a deployment
+must have only one authoritative catalogue. No online admission or automatic
+switch is provided for backfilled legacy tables.
+
+For a separately authorized maintenance window, quiesce all writers, take
+the complete before-image in memory through `LegacyCatalogueAudit`, and use
+the pinned engine's offline schema migration for the same table with the
+nullable `?text` column. This command is exercised only by the disposable
+test harness; there is no generic command runner. The captured before-image
+contains no exported raw rows, and must remain trusted and available through
+the maintenance window. A process crash does not establish durable adoption
+or rollback.
+
+The operator can preview the candidate, then prepare a one-shot native
+batch with up to 16 existing rows. A batch fills only NULL markers, preserves
+the original six fields exactly, and uses the latest candidate row versions.
+Correct existing markers are skipped; conflicting markers or changed logical
+content fail closed. Use the trusted, separately enrolled write authority and
+a fresh request ID. Any response consumes that prepared batch. On lost or
+rejected results, take fresh full evidence; never replay an old commit. After
+all NULL rows are filled, independently compare full before/after contents and
+observe reopen. These checks do not authorize cutover, and the sandbox run
+did not exercise a real engine.

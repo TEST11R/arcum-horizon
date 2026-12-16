@@ -23,7 +23,12 @@ check_client compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
 dir=$(mktemp -d /tmp/hz-catalogue.XXXXXXXX)
 db="$dir/db"
 pid=
+backfill_pid=
 cleanup() {
+    if [ -n "$backfill_pid" ]; then
+        kill "$backfill_pid" 2>/dev/null || true
+        wait "$backfill_pid" 2>/dev/null || true
+    fi
     if [ -n "$pid" ]; then
         "$SSDB_BIN" stop "$db" >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
@@ -73,6 +78,8 @@ mixed=$("$SSDB_BIN" enroll "$db" mixed private wake_maximum=40)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
 audit_catalogue=$("$SSDB_BIN" enroll "$db" auditcatalogue private wake_maximum=40)
 "$SSDB_BIN" table "$db" auditcatalogue create horizon-services "!text" integer integer bytes integer boolean
+backfill_catalogue=$("$SSDB_BIN" enroll "$db" backfillcatalogue private wake_maximum=40)
+"$SSDB_BIN" table "$db" backfillcatalogue create horizon-services "!text" integer integer bytes integer boolean
 members=$("$SSDB_BIN" enroll "$db" members private wake_maximum=40)
 "$SSDB_BIN" table "$db" members create horizon-members "!text" integer integer bytes integer boolean text
 preflight=$("$SSDB_BIN" enroll "$db" preflight private wake_maximum=40)
@@ -133,7 +140,8 @@ start() {
           [ -S "$db/apps/intentb/nsoe.sock" ] && [ -S "$db/apps/evidence/nsoe.sock" ] &&
           [ -S "$db/apps/preflight/nsoe.sock" ] && [ -S "$db/apps/publisher/nsoe.sock" ] &&
           [ -S "$db/apps/fenced/nsoe.sock" ] && [ -S "$db/apps/mixed/nsoe.sock" ] &&
-          [ -S "$db/apps/members/nsoe.sock" ] && [ -S "$db/apps/auditcatalogue/nsoe.sock" ]; do
+          [ -S "$db/apps/members/nsoe.sock" ] && [ -S "$db/apps/auditcatalogue/nsoe.sock" ] &&
+          [ -S "$db/apps/backfillcatalogue/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -156,6 +164,7 @@ start
 "$probe" mixed-fenced "$mixed"
 "$probe" membership-write "$members"
 "$probe" audit-start "$audit_catalogue"
+"$probe" audit-start "$backfill_catalogue"
 "$probe" withdrawal-atomic "$publisher"
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
@@ -181,5 +190,35 @@ start
 "$probe" preflight-restart "$preflight"
 "$probe" nonce-other-rack "$nonce_other"
 "$probe" cross-rack "$other"
+# Keep the verified source snapshot in one process across the disposable
+# engine restarts. No snapshot contents are exported through this pipe.
+mkfifo "$dir/backfill-commands"
+exec 5<>"$dir/backfill-commands"
+"$probe" backfill-handshake "$backfill_catalogue" <&5 > "$dir/backfill.log" 2>&1 &
+backfill_pid=$!
+await_backfill() {
+    i=0
+    until grep -qx "$1" "$dir/backfill.log"; do
+        if ! kill -0 "$backfill_pid" 2>/dev/null || [ "$i" -ge 240 ]; then
+            cat "$dir/backfill.log" >&2
+            return 1
+        fi
+        i=$((i + 1))
+        sleep 0.05
+    done
+}
+await_backfill backfill-source-observed
+stop
+"$SSDB_BIN" migrate "$db" backfillcatalogue horizon-services "?text"
+start
+printf '%s\n' migrated >&5
+await_backfill backfill-native-commit-observed
+stop
+start
+printf '%s\n' reopened >&5
+await_backfill backfill-reopened-exact-membership-disabled
+wait "$backfill_pid"
+backfill_pid=
+exec 5>&-
 stop
 echo "HZ-CATALOGUE-NATIVE-SLICE-PASS (not registry or deployment qualification)"

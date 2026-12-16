@@ -153,6 +153,24 @@ impl BackfillBatch<'_> {
     }
 }
 
+fn first_chunk(
+    candidate: &Captured,
+    pending: Vec<(usize, String)>,
+) -> Result<Vec<(ProjectedRow, String)>, Error> {
+    pending
+        .into_iter()
+        .take(MAX_COMMIT_ROWS)
+        .map(|(index, marker)| {
+            candidate
+                .rows
+                .get(index)
+                .cloned()
+                .map(|row| (row, marker))
+                .ok_or(Error::UnexpectedReply)
+        })
+        .collect()
+}
+
 fn backfill_fields<'a>(
     row: &'a ProjectedRow,
     marker: &'a str,
@@ -224,18 +242,7 @@ impl LegacySnapshot {
         if pending.is_empty() {
             return Ok(None);
         }
-        let rows = pending
-            .into_iter()
-            .take(MAX_COMMIT_ROWS)
-            .map(|(index, marker)| {
-                candidate
-                    .rows
-                    .get(index)
-                    .cloned()
-                    .map(|row| (row, marker))
-                    .ok_or(Error::UnexpectedReply)
-            })
-            .collect::<Result<_, _>>()?;
+        let rows = first_chunk(&candidate, pending)?;
         Ok(Some(BackfillBatch {
             _exclusive_snapshot: self,
             session,
@@ -747,6 +754,61 @@ mod tests {
         row.version = 2;
         row.values[6] = Scalar::Text("wrong".into());
         assert_eq!(backfill_fields(&row, "-"), Err(Error::Schema));
+    }
+
+    #[test]
+    fn backfill_chunks_at_sixteen_using_current_ordered_row_versions() {
+        let t = tenant();
+        let rows: Vec<_> = (1..=25)
+            .map(|id| {
+                let mut row = service(true);
+                row.row = id;
+                row.values[0] = Scalar::Text(format!("a|eu|shop|one|svc{id}"));
+                row
+            })
+            .collect();
+        let counts = AuditCounts {
+            active: 25,
+            ..AuditCounts::default()
+        };
+        let source = Captured {
+            generation: 30,
+            rows: rows.clone(),
+            counts,
+        };
+        let mut output = rows;
+        for row in &mut output {
+            row.version = 31;
+            row.values.push(Scalar::Null);
+        }
+        let mut candidate = Captured {
+            generation: 31,
+            rows: output,
+            counts,
+        };
+        let chunk = first_chunk(
+            &candidate,
+            pending_backfill(&t, &source, &candidate).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(chunk.len(), 16);
+        assert!(chunk
+            .iter()
+            .enumerate()
+            .all(|(i, (row, _))| row.row == i as u64 + 1 && row.version == 31));
+        for row in &mut candidate.rows[..16] {
+            row.values[6] = Scalar::Text("a|eu|shop|one|".into());
+            row.version = 32;
+        }
+        candidate.generation = 32;
+        let remainder = first_chunk(
+            &candidate,
+            pending_backfill(&t, &source, &candidate).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(remainder.len(), 9);
+        assert_eq!(remainder[0].0.row, 17);
+        assert_eq!(remainder[8].0.row, 25);
     }
 
     #[test]

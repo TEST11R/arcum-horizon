@@ -1,0 +1,12 @@
+stage	command	exit	result
+sync	authenticated recursive GitHub tree and exact local git objects	0	parent 43994623b0476a53731424a0ebd76661af9dea6e, tree bc48663a329ad3c2ba923e1a600613f8c255efce
+source-contract	inspect pinned SSDB migrate_table, CLI, column_from_spec, native client Commit	0	c79369139058319d808599322df94fa7bd1aa439; nullable syntax ?text; offline schema followed by exact row version updates
+intermediate-1	sh scripts/test-ssdb-catalogue.sh --compile-only	0	40 Rust store tests and strict Clippy; SHA256 a42afd22eba6039bd6ada424c09d2bdc18221e1f30f7c03277b21b500fa80a62
+intermediate-2	sh scripts/test-ssdb-catalogue.sh --compile-only	0	40 Rust store tests and strict Clippy; SHA256 9015834ef0aaa18b62e46ff6644de321e47c419e7e302898f47f55f8273c8480
+intermediate-3	sh scripts/test-ssdb-catalogue.sh --compile-only	0	41 Rust store tests and strict Clippy; SHA256 933e1364ef2152fa8cdfa81bf91c2c5af77fc4b80afaf0e1038b61ac4b0c3f53
+intermediate-4	sh scripts/test-ssdb-catalogue.sh --compile-only	0	42 Rust store tests and strict Clippy; SHA256 1745e95c4d58f2eb89e6868f3ee131c09e0075e30298d44348761980091eb3cd
+store	sh scripts/test-ssdb-catalogue.sh --compile-only	0	43 Rust tests; strict Clippy; disposable migration/backfill/reopen fixture compiled only; SHA256 18bbf7352aa51ee29682df2ed9ae648dd6614e6890fb537f7cd038b0d365a088
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	47 Rust tests, 1 descriptor ignored, strict Clippy and 27 loopback Auth TLS cases; SHA256 389f3dc9c79bd5685886d7c8f388efa6c376b1399fb1333d73b931eefaf76707
+core	sh scripts/build-local.sh	0	25 Rust tests and offline build; SHA256 3b2410958fd97a4647879816e85ad5cda39795b3c868b091b4299cae123808a3
+syntax	rustfmt --check; sh -n; git diff --check	0	Rust, shell and patch validation
+live	not run	n/a	sandbox-only; no live native schema/backfill/restart, no deployment; 0/11 formal acceptance

@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-044
+# Current checkpoint: HZ-045
 
-See [HZ-044](HZ-044.md) and [test evidence](evidence/HZ-044/results.tsv).
-Legacy catalogues have a read-only migration audit and before/after comparison.
-Actual backfill, cutover and live runtime qualification remain open.
-Formal acceptance is 0/11.
+See [HZ-045](HZ-045.md) and [test evidence](evidence/HZ-045/results.tsv).
+Native legacy backfill code is implemented in one-shot version-checked
+batches. A legacy table cannot be opened as a fresh membership catalogue.
+Live backfill and cutover were not executed. Formal acceptance is 0/11.

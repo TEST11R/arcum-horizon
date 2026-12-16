@@ -13,7 +13,7 @@ use horizon_store::{
     Error, Manifest, Store, TABLE,
 };
 use libssdb::client::{Outcome, ScalarRef, Session};
-use std::{collections::BTreeSet, env, num::NonZeroU64};
+use std::{collections::BTreeSet, env, io::Write, num::NonZeroU64};
 
 fn run() -> Result<(), Error> {
     let mut args = env::args().skip(1);
@@ -34,6 +34,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action == "backfill-handshake" {
+        return backfill_handshake(&endpoint, key.app.zone.tenant);
+    }
     if action.starts_with("audit-") {
         return audit_run(&action, &endpoint, key);
     }
@@ -699,6 +702,55 @@ fn run() -> Result<(), Error> {
         }
         _ => return Err(Error::InvalidManifest),
     }
+    Ok(())
+}
+
+fn backfill_handshake(endpoint: &str, tenant: Name) -> Result<(), Error> {
+    let ids = |seed: u8| {
+        std::array::from_fn::<_, AUDIT_REQUESTS, _>(|index| {
+            [seed + u8::try_from(index).expect("bounded audit"); 16]
+        })
+    };
+    let phase = |expected: &str, marker: &str| -> Result<(), Error> {
+        println!("{marker}");
+        std::io::stdout().flush().map_err(|_| Error::Unavailable)?;
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|_| Error::Unavailable)?;
+        if line.trim_end() != expected {
+            return Err(Error::Rejected);
+        }
+        Ok(())
+    };
+    let mut baseline = LegacyCatalogueAudit::open(tenant.clone(), endpoint)?.snapshot(&ids(150))?;
+    phase("migrated", "backfill-source-observed")?;
+    assert_eq!(
+        baseline.preview_backfill(endpoint, &ids(50))?.pending_rows,
+        2
+    );
+    assert!(matches!(
+        baseline.verify_backfill(endpoint, &ids(85)),
+        Err(Error::Schema)
+    ));
+    let batch = baseline
+        .prepare_backfill_batch_in_quiesced_scope(endpoint, &ids(110))?
+        .ok_or(Error::UnexpectedReply)?;
+    assert_eq!(batch.row_count(), 2);
+    batch.submit([169; 16])?;
+    assert_eq!(
+        baseline.preview_backfill(endpoint, &ids(175))?.pending_rows,
+        0
+    );
+    phase("reopened", "backfill-native-commit-observed")?;
+    let verified = baseline.verify_backfill(endpoint, &ids(200))?;
+    assert_eq!(verified.counts.active, 1);
+    assert_eq!(verified.counts.tombstones, 1);
+    assert!(matches!(
+        Store::open_membership(tenant, endpoint),
+        Err(Error::Schema)
+    ));
+    println!("backfill-reopened-exact-membership-disabled");
     Ok(())
 }
 
