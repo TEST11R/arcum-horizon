@@ -582,3 +582,10 @@ read the canary row or issue an Auth challenge. When actual exclusive empty
 custody is independently confirmed, the local Rust entry point
 `PreparedCommissioning::open_confirmed_empty_session` repeats the launch
 scope checks and returns a session without starting a process.
+
+`OperatorSession::shutdown_evidence` reports exact observed exit statuses
+for the SSDB/Auth pair owned when shutdown began, only after both matching
+exits and endpoint cleanup have been confirmed in the held scope. An
+already-empty scope or an earlier invocation's exit is not this proof.
+A signal status is preserved, never translated into successful drain or
+durable recovery. The evidence is not authorization to restart.

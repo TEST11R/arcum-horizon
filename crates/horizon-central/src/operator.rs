@@ -76,6 +76,16 @@ pub enum CloseOutcome {
     },
 }
 
+/// In-memory evidence that the pair owned at the start of shutdown was
+/// reaped. Not an empty-host claim, graceful-drain proof, or durable receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BaseShutdownEvidence {
+    pub release_sequence: u64,
+    pub manifest_digest: [u8; 32],
+    pub ssdb_exit: (Instance, std::process::ExitStatus),
+    pub auth_exit: (Instance, std::process::ExitStatus),
+}
+
 /// A recommendation from owned observations, not a credential or approval.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommissioningStep {
@@ -96,6 +106,8 @@ pub struct OperatorSession {
     deployment: SignedDeployment,
     pending_launch: Option<PendingOffer<LaunchTarget>>,
     pending_stop: Option<PendingOffer<(Component, Instance)>>,
+    shutdown_started: bool,
+    shutdown_pair: Option<[Instance; 2]>,
 }
 
 impl OperatorSession {
@@ -124,6 +136,8 @@ impl OperatorSession {
             deployment,
             pending_launch: None,
             pending_stop: None,
+            shutdown_started: false,
+            shutdown_pair: None,
         })
     }
 
@@ -170,6 +184,11 @@ impl OperatorSession {
     /// Close the operator session to further launches and fresh app probes.
     /// This is not permission to signal any child.
     pub fn begin_shutdown(&mut self) {
+        if !self.shutdown_started {
+            let report = self.inspect();
+            self.shutdown_pair = owned_base_pair(&report);
+            self.shutdown_started = true;
+        }
         self.pending_launch = None;
         self.pending_stop = None;
         self.deployment.begin_shutdown();
@@ -177,6 +196,15 @@ impl OperatorSession {
 
     pub fn shutdown_progress(&mut self) -> ShutdownProgress {
         self.deployment.shutdown_progress(self.now_ms())
+    }
+
+    /// Distinguish observed exits of the originally owned pair from an
+    /// already-empty scope, unresolved cleanup, or historical exits.
+    pub fn shutdown_evidence(&mut self) -> Option<BaseShutdownEvidence> {
+        let pair = self.shutdown_pair?;
+        let progress = self.shutdown_progress();
+        let report = self.inspect();
+        shutdown_evidence(pair, &report, progress)
     }
 
     /// Release the cooperative scope only after an explicitly requested
@@ -274,6 +302,41 @@ fn commissioning_step(
     } else {
         Step::Reconcile(Component::Auth)
     }
+}
+
+fn owned_base_pair(report: &BaseInspection) -> Option<[Instance; 2]> {
+    if report.availability == BaseAvailability::ScopeLost {
+        return None;
+    }
+    let owned = |component: Component| {
+        let slot = &report.components[component as usize];
+        match slot.process {
+            Process::Owned(instance) if slot.component == component => Some(instance),
+            _ => None,
+        }
+    };
+    Some([owned(Component::Ssdb)?, owned(Component::Auth)?])
+}
+
+fn shutdown_evidence(
+    [ssdb, auth]: [Instance; 2],
+    report: &BaseInspection,
+    progress: ShutdownProgress,
+) -> Option<BaseShutdownEvidence> {
+    if !can_close(report, progress) {
+        return None;
+    }
+    let matched = |component: Component, expected| {
+        let slot = &report.components[component as usize];
+        slot.last_observed_exit
+            .filter(|(instance, _)| slot.component == component && *instance == expected)
+    };
+    Some(BaseShutdownEvidence {
+        release_sequence: report.release_sequence,
+        manifest_digest: report.manifest_digest,
+        ssdb_exit: matched(Component::Ssdb, ssdb)?,
+        auth_exit: matched(Component::Auth, auth)?,
+    })
 }
 
 fn can_close(report: &BaseInspection, progress: ShutdownProgress) -> bool {
@@ -375,6 +438,52 @@ mod tests {
         report.components[Component::Auth as usize].process = Process::Stopped;
         report.availability = BaseAvailability::ScopeLost;
         assert!(!can_close(&report, ShutdownProgress::Complete));
+    }
+
+    #[test]
+    fn shutdown_evidence_rejects_old_exits_and_preserves_observed_status() {
+        use crate::deployment::ComponentInspection;
+        use std::os::unix::process::ExitStatusExt;
+        let ssdb = Instance {
+            digest: [1; 32],
+            run_id: std::num::NonZeroU128::MIN,
+        };
+        let auth = Instance {
+            digest: [2; 32],
+            run_id: std::num::NonZeroU128::new(2).unwrap(),
+        };
+        let pair = [ssdb, auth];
+        let mut report = BaseInspection {
+            release_sequence: 7,
+            manifest_digest: [9; 32],
+            availability: BaseAvailability::Waiting,
+            components: Component::ALL.map(|component| ComponentInspection {
+                component,
+                status: Status::Stopped,
+                process: Process::Stopped,
+                last_observed_exit: None,
+            }),
+        };
+        assert!(owned_base_pair(&report).is_none());
+        report.components[0].process = Process::Owned(ssdb);
+        report.components[1].process = Process::Owned(auth);
+        assert_eq!(owned_base_pair(&report), Some(pair));
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete).is_none());
+        report.components[0].process = Process::Stopped;
+        report.components[1].process = Process::Stopped;
+        let normal = std::process::ExitStatus::from_raw(0);
+        let term = std::process::ExitStatus::from_raw(15);
+        report.components[0].last_observed_exit = Some((ssdb, normal));
+        report.components[1].last_observed_exit = Some((ssdb, term));
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete).is_none());
+        report.components[1].last_observed_exit = Some((auth, term));
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::WaitingForExit).is_none());
+        let result = shutdown_evidence(pair, &report, ShutdownProgress::Complete).unwrap();
+        assert_eq!(result.ssdb_exit, (ssdb, normal));
+        assert_eq!(result.auth_exit, (auth, term));
+        assert!(!result.auth_exit.1.success());
+        report.availability = BaseAvailability::ScopeLost;
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete).is_none());
     }
 
     #[test]
