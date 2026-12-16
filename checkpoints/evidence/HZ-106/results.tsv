@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	82 Rust library, 1 CLI, with an exact timed observation fixture; strict Clippy and 42 isolated TLS cases

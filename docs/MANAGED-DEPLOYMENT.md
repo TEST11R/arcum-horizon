@@ -392,3 +392,7 @@ if its observed device/inode differs after the read. Provisioning can
 still validate a private descriptor before its socket is created.
 This metadata check does not attest a live peer or qualify startup on
 its own.
+
+A supervisor can also bound a probe by an independent monotonic deadline.
+When observed at or after that deadline, the probe and dependent readiness
+are cleared. Rewinding a passed-in observation time cannot restore them.
