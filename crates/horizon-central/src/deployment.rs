@@ -332,6 +332,7 @@ mod tests {
         for observation in [
             ShutdownProgress::NotRequested,
             ShutdownProgress::WaitingForExit,
+            ShutdownProgress::UnconfirmedStop(Component::Auth, instance),
             ShutdownProgress::UnresolvedProcess(Component::Auth),
             ShutdownProgress::Complete,
         ] {

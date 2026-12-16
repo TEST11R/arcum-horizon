@@ -23,8 +23,16 @@ pub enum ShutdownProgress {
     NotRequested,
     StopEligible(Component, Instance),
     WaitingForExit,
+    UnconfirmedStop(Component, Instance),
     UnresolvedProcess(Component),
     Complete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopState {
+    NotRequested,
+    Applied,
+    Unconfirmed,
 }
 
 struct Owned {
@@ -32,7 +40,7 @@ struct Owned {
     instance: Instance,
     probe: Option<Probe>,
     last_probe_ms: Option<u64>,
-    stopping: bool,
+    stop: StopState,
 }
 
 enum Slot {
@@ -92,11 +100,17 @@ impl Supervisor {
         if found.iter().all(|slot| slot.process == Process::Stopped) {
             return ShutdownProgress::Complete;
         }
-        self.eligible_stops(&found, now_ms)
-            .next()
-            .map_or(ShutdownProgress::WaitingForExit, |(component, instance)| {
-                ShutdownProgress::StopEligible(component, instance)
-            })
+        if let Some((component, instance)) = self.eligible_stops(&found, now_ms).next() {
+            return ShutdownProgress::StopEligible(component, instance);
+        }
+        for component in Component::ALL.into_iter().rev() {
+            if let Slot::Owned(owned) = &self.slots[component as usize] {
+                if owned.stop == StopState::Unconfirmed {
+                    return ShutdownProgress::UnconfirmedStop(component, owned.instance);
+                }
+            }
+        }
+        ShutdownProgress::WaitingForExit
     }
 
     fn eligible_stops(
@@ -106,7 +120,7 @@ impl Supervisor {
     ) -> impl Iterator<Item = (Component, Instance)> + '_ {
         self.managed.plan(Goal::Stop, found, now_ms).into_iter().filter_map(|action| match action {
             Action::Stop(component, instance) if
-                !matches!(&self.slots[component as usize], Slot::Owned(owned) if owned.stopping) => {
+                !matches!(&self.slots[component as usize], Slot::Owned(owned) if owned.stop != StopState::NotRequested) => {
                     Some((component, instance))
                 }
             _ => None,
@@ -172,7 +186,7 @@ impl Supervisor {
             instance,
             probe: None,
             last_probe_ms: None,
-            stopping: false,
+            stop: StopState::NotRequested,
         });
         Ok(instance)
     }
@@ -194,7 +208,7 @@ impl Supervisor {
         let Slot::Owned(owned) = &mut self.slots[component as usize] else {
             return Err(Error::StaleInstance);
         };
-        if owned.stopping {
+        if owned.stop != StopState::NotRequested {
             return Err(Error::StaleInstance);
         }
         owned.probe = None;
@@ -218,7 +232,7 @@ impl Supervisor {
         let Slot::Owned(owned) = &mut self.slots[component as usize] else {
             return Err(Error::StaleInstance);
         };
-        if owned.stopping
+        if owned.stop != StopState::NotRequested
             || owned
                 .last_probe_ms
                 .is_some_and(|old| old >= probe.measured_at_ms)
@@ -260,14 +274,16 @@ impl Supervisor {
         let Slot::Owned(owned) = &mut self.slots[component as usize] else {
             return Err(Error::StaleInstance);
         };
-        if owned.stopping || owned.instance != expected {
+        if owned.stop != StopState::NotRequested || owned.instance != expected {
             return Err(Error::StaleInstance);
         }
         // Suppress readiness immediately. A lost shutdown response does not
         // permit another mutating shutdown request against this invocation.
-        owned.stopping = true;
+        owned.stop = StopState::Unconfirmed;
         owned.probe = None;
-        shutdown(&mut owned.child).map_err(Error::ActionOutcomeUnknown)
+        shutdown(&mut owned.child).map_err(Error::ActionOutcomeUnknown)?;
+        owned.stop = StopState::Applied;
+        Ok(())
     }
 
     /// The last actual reaped exit for this exact invocation, if any.
@@ -329,7 +345,11 @@ impl Supervisor {
                 },
             };
             let probe = match (&self.slots[idx], process) {
-                (Slot::Owned(owned), Process::Owned(_)) if !owned.stopping => owned.probe,
+                (Slot::Owned(owned), Process::Owned(_))
+                    if owned.stop == StopState::NotRequested =>
+                {
+                    owned.probe
+                }
                 _ => None,
             };
             Observation { process, probe }
@@ -509,6 +529,32 @@ mod tests {
         s.request_stop(Component::Ssdb, ssdb, 1000, close_pipe)
             .unwrap();
         until_reaped(&mut s, Component::Ssdb, ssdb);
+    }
+
+    #[test]
+    fn unconfirmed_stop_is_observable_until_actual_exit() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        let ssdb = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        s.begin_shutdown();
+        let mut stdin = None;
+        assert!(matches!(
+            s.request_stop(Component::Ssdb, ssdb, 11, |child| {
+                stdin = child.stdin.take();
+                Err(io::Error::other("fixture lost stop reply"))
+            }),
+            Err(Error::ActionOutcomeUnknown(_))
+        ));
+        assert!(stdin.is_some());
+        assert_eq!(
+            s.shutdown_progress(12),
+            ShutdownProgress::UnconfirmedStop(Component::Ssdb, ssdb)
+        );
+        assert!(s.plan(Goal::Stop, 12).is_empty());
+        drop(stdin);
+        until_reaped(&mut s, Component::Ssdb, ssdb);
+        assert_eq!(s.shutdown_progress(13), ShutdownProgress::Complete);
     }
 
     #[test]
