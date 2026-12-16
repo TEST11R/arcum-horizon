@@ -189,6 +189,12 @@ struct Decision {
 }
 
 impl ReadDecision {
+    /// Absolute validity limit carried by the verified Auth decision.
+    /// It is not a new revocation check or a grant to a different operation.
+    pub fn valid_until(&self) -> Option<SystemTime> {
+        UNIX_EPOCH.checked_add(Duration::from_secs(self.0.expires_at))
+    }
+
     /// A disclosure-time expiry check, not a fresh revocation check.
     pub fn is_unexpired(&self) -> bool {
         now_seconds().is_ok_and(|now| now < self.0.expires_at)

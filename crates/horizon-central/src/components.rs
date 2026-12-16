@@ -394,7 +394,7 @@ impl Ssdb {
             return Err(SsdbProbeError::Supervisor(supervisor::Error::StaleInstance));
         }
         supervisor
-            .invalidate_probe(Component::Ssdb, instance)
+            .begin_probe(Component::Ssdb, instance, measured_at_ms)
             .map_err(SsdbProbeError::Supervisor)?;
         let evidence =
             read_via_current_ssdb_socket(&self.state, canary.store.socket_path(), || {
@@ -644,7 +644,7 @@ impl Auth {
             return Err(AuthProbeError::Supervisor(supervisor::Error::StaleInstance));
         }
         supervisor
-            .invalidate_probe(Component::Auth, instance)
+            .begin_probe(Component::Auth, instance, measured_at_ms)
             .map_err(AuthProbeError::Supervisor)?;
         if self.trust_domain != canary.client.trust_domain().as_str() {
             return Err(AuthProbeError::WrongTrustDomain);
@@ -658,8 +658,11 @@ impl Auth {
         if !decision.is_unexpired() {
             return Err(AuthProbeError::Auth(Denial::Expired));
         }
+        let valid_until = decision
+            .valid_until()
+            .ok_or(AuthProbeError::Auth(Denial::Expired))?;
         supervisor
-            .record_probe(
+            .record_authorized_probe_until(
                 Component::Auth,
                 Probe {
                     instance,
@@ -670,6 +673,7 @@ impl Auth {
                         native_store_round_trip: true,
                     },
                 },
+                valid_until,
             )
             .map_err(AuthProbeError::Supervisor)
     }
