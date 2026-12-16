@@ -421,3 +421,7 @@ The managed SSDB adapter refuses to launch while any enrolled app's socket
 pathname is occupied. It leaves existing files and dangling links in place.
 The check does not prove the absence of outside processes or replace
 the operator's confirmation of exclusive custody.
+
+Likewise, the managed Auth adapter refuses to start while its exact
+private workload socket path is occupied. The check does not touch
+the existing path or assert that an earlier instance stopped.

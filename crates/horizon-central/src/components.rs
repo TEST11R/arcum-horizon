@@ -642,6 +642,8 @@ impl Auth {
         supervisor: &mut Supervisor,
         now_ms: u64,
     ) -> Result<Instance, supervisor::Error> {
+        self.require_workload_endpoint_absent()
+            .map_err(|_| supervisor::Error::NotAllowed)?;
         let instance = supervisor.start_owned(Component::Auth, now_ms, |_, instance| {
             self.command(instance)?.spawn()
         })?;
@@ -769,7 +771,13 @@ impl Auth {
         ])
     }
 
+    fn require_workload_endpoint_absent(&self) -> io::Result<()> {
+        let state = private(&self.state, true)?;
+        require_absent_endpoint(&state.join("workload.sock"))
+    }
+
     fn command(&self, instance: Instance) -> io::Result<Command> {
+        self.require_workload_endpoint_absent()?;
         let state = private(&self.state, true)?;
         let connection = self.checked_connection()?;
         let mut command = self.binary.command(instance, &state)?;
@@ -1102,6 +1110,12 @@ mod tests {
             digest,
             run_id: NonZeroU128::MIN,
         };
+        let workload = state.join("workload.sock");
+        fs::write(&workload, b"original workload owner").unwrap();
+        assert!(auth.require_workload_endpoint_absent().is_err());
+        assert!(auth.command(i).is_err());
+        assert_eq!(fs::read(&workload).unwrap(), b"original workload owner");
+        fs::remove_file(&workload).unwrap();
         let cmd = auth.command(i).unwrap();
         let env: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
         use std::ffi::OsStr;
