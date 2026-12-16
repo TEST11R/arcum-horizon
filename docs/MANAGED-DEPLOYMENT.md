@@ -471,3 +471,8 @@ confirmed empty scope. It owns the signed deployment and supplies one
 steady clock for status, launches and canaries; callers do not supply
 observation times. It is not a daemon or remote interface, and dropping it
 does not imply that children stopped.
+
+The operator session issues a one-use launch offer for an eligible role.
+The offer is local, expires after 30 seconds, and is consumed before
+any launch result can occur. A new offer or a fresh probe invalidates
+the previous offer. The signed deployment still checks eligibility again.
