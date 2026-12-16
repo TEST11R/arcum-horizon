@@ -657,3 +657,10 @@ row continuity or licenses restoring any existing application in place.
 the copy against the independent manifest digest and fsyncs the files and
 directories. All files are non-executable, and nothing is selected or
 started. An incomplete staging directory is not a valid installation.
+
+The offline signed candidate comparison requires a strictly newer release
+from the same pinned signer for ordinary upgrade. An older release needs
+an independent exact rollback pin naming both manifest digests and the
+lowest permissible sequence. Same-sequence replacements, foreign signers,
+and substituted rollback manifests are refused. This does not switch the
+selected release or replace a durable anti-rollback journal.
