@@ -93,3 +93,74 @@ impl ProbeBinding {
         &self.producer
     }
 }
+
+/// Evidence holds the canonical verifier's borrow. It cannot be copied or
+/// accumulated as a durable admission decision.
+pub struct GatewayHealth<'a> {
+    binding: &'a ProbeBinding,
+    observation: crate::AuthenticObservation<'a>,
+    ready: bool,
+}
+
+pub fn verify<'a>(
+    verifier: &'a mut crate::Verifier,
+    expected: &'a ProbeBinding,
+    header: sentinel_verify::EvidenceHeader,
+    payload: &'a [u8],
+    signature: &[u8; 64],
+    now_ms: u64,
+) -> Result<GatewayHealth<'a>, Error> {
+    let role = &expected.producer;
+    // Check deployment-role enrollment before consuming the canonical replay
+    // admission. Merely being enrolled in this zone is not a probe role.
+    if header.node != role.node
+        || !verifier.zones.get(&role.node).is_some_and(|entry| {
+            entry.zone == expected.service.app.zone
+                && entry.verifying_key == role.key
+                && entry.generation == role.generation
+        })
+    {
+        return Err(Error::WrongProducer);
+    }
+    if now_ms
+        .checked_sub(header.observed_unix_ms)
+        .is_none_or(|age| age > expected.max_age_ms)
+    {
+        return Err(Error::Stale);
+    }
+    let ready = if payload == expected.payload(true) {
+        true
+    } else if payload == expected.payload(false) {
+        false
+    } else {
+        return Err(Error::WrongPayload);
+    };
+    let observation = verifier
+        .observe(
+            &expected.service.app.zone,
+            header,
+            payload,
+            signature,
+            now_ms,
+        )
+        .map_err(Error::Verification)?;
+    Ok(GatewayHealth {
+        binding: expected,
+        observation,
+        ready,
+    })
+}
+
+impl GatewayHealth<'_> {
+    pub fn observed_ms(&self) -> u64 {
+        self.observation.header().observed_unix_ms
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    pub fn binding(&self) -> &ProbeBinding {
+        self.binding
+    }
+}
