@@ -690,3 +690,9 @@ The signed inert package can be materialized in a separate disposable
 sandbox directory. The copied manifests remain owner-read-only and the
 ELFs use owner-read-and-execute only; exact package bytes are rechecked and
 synced. This does not choose the release, write service files, or run an ELF.
+
+A prepared sandbox directory can be published to a fixed
+`release-<manifest-sha256>` slot using no-replace rename and parent
+directory sync. The slot may not overwrite an existing directory. A sync
+failure after the rename requires an observation of the slot rather than
+an automatic retry. Publishing a slot does not select or run it.

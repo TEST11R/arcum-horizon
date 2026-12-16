@@ -20,6 +20,7 @@ pub enum Error {
     Io(io::Error),
     Verify(OpenError),
     Manifest,
+    SyncUnknown(io::Error),
 }
 
 pub struct StagedBase {
@@ -199,6 +200,60 @@ pub fn materialize_sandbox_base(
     Ok(SandboxInstalledBase { directory, release })
 }
 
+pub(crate) fn sandbox_slot_name(manifest: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut name = String::from("release-");
+    for byte in manifest {
+        write!(&mut name, "{byte:02x}").expect("String writes succeed");
+    }
+    name
+}
+
+/// Publish the prepared sandbox directory into a single content-addressed
+/// slot. Never overwrite an occupied slot; do not update the selector.
+pub fn place_sandbox_slot(
+    inert: &Path,
+    sandbox_root: &Path,
+    signer: &[u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+) -> Result<SandboxInstalledBase, Error> {
+    use rustix::fs::{open, renameat_with, Mode, OFlags, RenameFlags};
+    let root = components::private(sandbox_root, true).map_err(Error::Io)?;
+    let parent = File::from(
+        open(
+            &root,
+            OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)
+        .map_err(Error::Io)?,
+    );
+    let prepared = materialize_sandbox_base(inert, &root, signer, sequence, manifest)?;
+    let identity = |metadata: fs::Metadata| (metadata.dev(), metadata.ino());
+    if identity(parent.metadata().map_err(Error::Io)?)
+        != identity(fs::symlink_metadata(&root).map_err(Error::Io)?)
+    {
+        return Err(Error::Manifest);
+    }
+    let slot = sandbox_slot_name(&manifest);
+    let temporary = prepared.directory.file_name().ok_or(Error::Manifest)?;
+    renameat_with(
+        &parent,
+        temporary,
+        &parent,
+        slot.as_str(),
+        RenameFlags::NOREPLACE,
+    )
+    .map_err(io::Error::from)
+    .map_err(Error::Io)?;
+    parent.sync_all().map_err(Error::SyncUnknown)?;
+    Ok(SandboxInstalledBase {
+        directory: root.join(slot),
+        release: prepared.release,
+    })
+}
+
 /// Reopen the fixed-layout inert candidate and verify its current bytes.
 /// The result is suitable for comparison, not execution or activation.
 pub fn verify_staged_base(
@@ -304,6 +359,15 @@ mod tests {
                 & 0o777,
             0o400
         );
+        assert!(!root.join("sandbox-selection.record").exists());
+        let placed = place_sandbox_slot(staged.directory(), &root, signer, 3, exact).unwrap();
+        assert_eq!(
+            placed.directory().file_name().unwrap().to_str().unwrap(),
+            sandbox_slot_name(&exact)
+        );
+        let before = fs::metadata(placed.directory()).unwrap().ino();
+        assert!(place_sandbox_slot(staged.directory(), &root, signer, 3, exact).is_err());
+        assert_eq!(fs::metadata(placed.directory()).unwrap().ino(), before);
         assert!(!root.join("sandbox-selection.record").exists());
         let received = verify_staged_base(staged.directory(), signer, 3, exact).unwrap();
         assert_eq!(received.manifest_digest(), exact);
