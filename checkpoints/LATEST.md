@@ -22,3 +22,5 @@ Codex receipt interpretation evidence is in [the project evidence](evidence/code
 Codex revocation and receipt continuity evidence is in [the project evidence](evidence/codex-project/README.md#revocation-and-receipt-authorization-continuity). Canonical checkpoint remains HZ-146.
 
 Codex heartbeat readback evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-heartbeat-readback). Canonical checkpoint remains HZ-146.
+
+Codex native heartbeat interleaving evidence is in [the project evidence](evidence/codex-project/README.md#native-heartbeat-and-assignment-interleaving). Canonical checkpoint remains HZ-146.

@@ -331,3 +331,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: wire the new action into actual Arcum Auth policy configuration only through its authorized owner, then verify genuine signed Auth decisions and native readback in an authorized lab. Continue authenticated Central-to-Mini handoff and worker isolation under upstream release gates. No live Auth exchange, native row I/O or policy grant was tested. Formal acceptance remains 0/11.
+
+## Native heartbeat and assignment interleaving
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, test commit `0a98172db744a1f40aee2821f5aa3bbf94f57aa4`. In the pinned native GRID transaction fixture, a newer heartbeat commits before an assignment using the older worker row version. The stale assignment stages capacity and receipt changes, then receives a native conflict on the worker row. After dropping the transaction, fresh reads find the newer report, unchanged capacity version and no extra receipt. Retirement is then checked against the newer version. This is a deterministic engine-level interleaving, not a signed heartbeat exchange or a live concurrent service. GRID pin `c79369139058319d808599322df94fa7bd1aa439`; Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0, 70 store tests and four individual pinned engine tests passed, including this interleaving. Strict client Clippy passed. No server or listener.
+- `git diff --check` — 0.
+
+Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation and end-to-end Auth, revocation and receipt readback in a permitted lab. Preserve unknown outcomes, do not replay writes and retain upstream ANP and ZERO gates. Formal acceptance 0/11.
