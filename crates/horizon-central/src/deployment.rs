@@ -5,6 +5,7 @@ use crate::{
         open_controlled, Auth, AuthProbeError, AuthReadiness, NativeCanary, PackageBinary, Ssdb,
         SsdbProbeError,
     },
+    deployment_scope::Scope,
     release::{PackageRole, ReleaseError, VerifiedRelease, MANIFEST_LEN},
     supervisor::{self, Supervisor},
 };
@@ -67,11 +68,14 @@ pub struct SignedDeployment {
     supervisor: Supervisor,
     ssdb: Ssdb,
     auth: Auth,
+    _scope: Scope,
 }
 
 impl SignedDeployment {
     /// The operator must independently confirm this exclusive scope is empty.
     /// This does not run anything, adopt processes, or provision credentials.
+    /// Holds cooperative locks for both private state directories. Acquiring
+    /// a lock does not establish that a previously launched process is gone.
     pub fn open_confirmed_empty_scope(
         paths: DeploymentPaths<'_>,
         policy: OperatorPolicy<'_>,
@@ -90,6 +94,7 @@ impl SignedDeployment {
         {
             return Err(OpenError::OverlappingState);
         }
+        let scope = Scope::acquire(paths.ssdb_state, paths.auth_state)?;
         let ssdb = Ssdb::new(ssdb_binary, paths.ssdb_state)?;
         let auth = Auth::new(
             auth_binary,
@@ -99,11 +104,13 @@ impl SignedDeployment {
             policy.auth_bind,
             policy.auth_trust_domain,
         )?;
+        scope.validate()?;
         Ok(Self {
             release,
             supervisor: Supervisor::for_confirmed_empty_scope(managed),
             ssdb,
             auth,
+            _scope: scope,
         })
     }
 
