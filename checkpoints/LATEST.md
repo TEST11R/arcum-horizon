@@ -1,5 +1,6 @@
-# Current checkpoint: HZ-068
+# Current checkpoint: HZ-069
 
-See [HZ-068](HZ-068.md) and [action and test evidence](evidence/HZ-068/results.tsv).
-The native Sentinel evidence ledger rejects invalid request IDs before I/O.
-No native data-path or deployment qualification; formal acceptance 0/11.
+See [HZ-069](HZ-069.md) and [action and test evidence](evidence/HZ-069/results.tsv).
+The migration readback withholds results on a backwards wall clock or an
+exhausted monotonic budget. No live migration or deployment was run.
+Formal acceptance remains 0/11.

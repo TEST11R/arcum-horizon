@@ -1,0 +1,5 @@
+check	exit	observed
+central-read	0	68 Rust tests, 42 loopback TLS cases, strict Clippy; 3 optional artifact tests not requested
+migration-budget	0	test migration_checkpoint::tests::rejects_wall_rewind_and_elapsed_window_even_with_in_range_wall_samples ... ok
+log-sha256	0	42187235dd6a7653febdd3bb7ca9a22af437e01f70d73f8589d515003ca62b30
+native-qualification	not-run	No migration row read/write, cutover or deployment
