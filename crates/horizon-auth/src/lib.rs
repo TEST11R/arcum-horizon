@@ -19,6 +19,54 @@ const REVISION_READ_ACTION: &str = "mcp.horizon.catalogue.revision.read";
 const WITHDRAW_ACTION: &str = "mcp.horizon.catalogue.withdraw";
 const PUBLISH_ACTION: &str = "mcp.horizon.catalogue.publish";
 
+/// Separate management actions: a read or a domain-control proof never
+/// implies a route write, and a route grant never implies domain revoke.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GatewayAction {
+    ReadDomain,
+    ReserveDomain,
+    RenewDomain,
+    RevokeDomain,
+    PublishRoute,
+    WithdrawRoute,
+}
+
+impl GatewayAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadDomain => "mcp.horizon.gateway.domain.read",
+            Self::ReserveDomain => "mcp.horizon.gateway.domain.reserve",
+            Self::RenewDomain => "mcp.horizon.gateway.domain.renew",
+            Self::RevokeDomain => "mcp.horizon.gateway.domain.revoke",
+            Self::PublishRoute => "mcp.horizon.gateway.route.publish",
+            Self::WithdrawRoute => "mcp.horizon.gateway.route.withdraw",
+        }
+    }
+
+    pub fn route_scope(self) -> bool {
+        matches!(self, Self::PublishRoute | Self::WithdrawRoute)
+    }
+
+    /// Render an exact, bounded policy identifier. The local authenticated
+    /// coordinator, not the request, supplies the canonical scope digest.
+    pub fn resource(self, digest: [u8; 32]) -> Result<String, Denial> {
+        use std::fmt::Write;
+        if digest == [0; 32] {
+            return Err(Denial::InvalidRequest);
+        }
+        let mut resource = if self.route_scope() {
+            "horizon.gateway.route/"
+        } else {
+            "horizon.gateway.domain/"
+        }
+        .to_owned();
+        for byte in digest {
+            write!(resource, "{byte:02x}").map_err(|_| Denial::InvalidRequest)?;
+        }
+        Ok(resource)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum CatalogueAction {
     Read,
@@ -26,6 +74,7 @@ enum CatalogueAction {
     Withdraw,
     RevisionRead,
     MembershipRead,
+    Gateway(GatewayAction),
 }
 
 impl CatalogueAction {
@@ -36,6 +85,7 @@ impl CatalogueAction {
             Self::Withdraw => WITHDRAW_ACTION,
             Self::RevisionRead => REVISION_READ_ACTION,
             Self::MembershipRead => MEMBERSHIP_READ_ACTION,
+            Self::Gateway(action) => action.as_str(),
         }
     }
 }
@@ -87,6 +137,16 @@ impl RevisionReadDecision {
 pub struct MembershipReadDecision(Decision);
 
 impl MembershipReadDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
+
+/// Fresh scoped management evidence, not a route configuration signature.
+#[derive(Debug, Eq, PartialEq)]
+pub struct GatewayDecision(Decision);
+
+impl GatewayDecision {
     pub fn is_unexpired(&self) -> bool {
         now_seconds().is_ok_and(|now| now < self.0.expires_at)
     }
@@ -291,6 +351,31 @@ impl Client {
             CatalogueAction::MembershipRead,
         )
         .map(MembershipReadDecision)
+    }
+
+    /// Use canonical introspection and exact authorize on the dedicated
+    /// gateway action. Both separate request-bound proofs are mandatory.
+    pub fn gateway_authorize(
+        &self,
+        token: &str,
+        principal: &Name,
+        tenant: &Name,
+        target: (GatewayAction, [u8; 32]),
+        proofs: Proofs<'_>,
+    ) -> Result<GatewayDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        let (action, digest) = target;
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            tenant,
+            &action.resource(digest)?,
+            proofs,
+            CatalogueAction::Gateway(action),
+        )
+        .map(GatewayDecision)
     }
 
     fn catalogue_authorize(
