@@ -1,0 +1,8 @@
+stage	command	exit	result
+sync	verified preceding HZ-053 commit/tree and exact local inputs	0	parent e27c89c6ae7b152d9f4f6af86245605fdc798b1c; tree 0e4fd83239e150019af45c175f63372bf5e545ed
+policy-baseline	review signed gateway manifest bounds and checked request selection	0	no new transport or Auth path; resource counters only after checked local publication
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	60 Rust tests, 1 live descriptor ignored, strict Clippy, and 34 synthetic Auth TLS cases; SHA256 799a4a8cbb6713783977cfb463c534ca9d6bf1634808bb5b9bfd7b1ecc9b5dfa
+core	sh scripts/build-local.sh	0	33 Rust tests and offline workspace build; SHA256 122df58c1abc2bbe9c385ada402fe83271c0cdd130dc80e9a63ad1c226cbf95f
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	24 Rust tests, strict Clippy and format, signed local collector-pipe proof; SHA256 f6ef56c0ed451c972cd285673f6cbcd1b70b207503c1ba8f9c68fc8744801360
+syntax	rustfmt --check; git diff --check	0	final modified Rust formatting and patches
+live	not run	n/a	sandbox only; no actual forwarded requests, distributed limits, public listener or deployment; 0/11 formal acceptance

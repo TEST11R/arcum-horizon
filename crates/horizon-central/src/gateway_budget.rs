@@ -160,3 +160,90 @@ impl GatewayBudget {
         Ok(BudgetSlot { bucket })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway_manifest::{Exposure, Limits};
+    use horizon_core::{
+        catalogue::{AppKey, Protocol, ServiceKey, ZoneKey},
+        gateway::{PublicHost, PublicMethod, PublicPath, RouteSpec, RouteState},
+    };
+
+    fn fixture() -> RouteManifest {
+        let n = |value| Name::parse(value).unwrap();
+        let owner = n("a");
+        RouteManifest {
+            route: RouteSpec {
+                request: RequestKey {
+                    host: PublicHost::parse("shop.example.test").unwrap(),
+                    path: PublicPath::parse("/items").unwrap(),
+                    method: PublicMethod::Get,
+                },
+                owner: owner.clone(),
+                revision: 1,
+                state: RouteState::Published,
+                expires_at_ms: 100_000,
+                ingress: n("edge"),
+                protocol: Protocol::Http,
+                service_revision: 1,
+                primary: ServiceKey {
+                    app: AppKey {
+                        zone: ZoneKey {
+                            tenant: owner,
+                            zone: n("eu"),
+                        },
+                        app: n("shop"),
+                        deployment: n("one"),
+                    },
+                    service: n("items"),
+                },
+                read_replicas: vec![],
+                max_body_bytes: 0,
+            },
+            exposure: Exposure::AnonymousReadOnly,
+            limits: Limits {
+                header_bytes: 100,
+                timeout_ms: 100,
+                in_flight: 1,
+                requests_per_minute: 2,
+            },
+        }
+    }
+
+    #[test]
+    fn slot_release_does_not_refund_rate_and_rollout_does_not_reset_usage() {
+        let quota = GatewayBudget::default();
+        let initial = fixture();
+        let first = quota.account(&initial, 10).unwrap();
+        assert_eq!(quota.account(&initial, 11).err(), Some(Error::Busy));
+        drop(first);
+        drop(quota.account(&initial, 12).unwrap());
+        let mut revised = initial.clone();
+        revised.route.revision = 2;
+        revised.limits.timeout_ms += 1;
+        assert_eq!(quota.account(&revised, 13).err(), Some(Error::Rate));
+        assert_eq!(
+            quota.account(&initial, 14).err(),
+            Some(Error::WrongRevision)
+        );
+        assert_eq!(quota.account(&revised, 12).err(), Some(Error::Clock));
+        assert_eq!(quota.account(&revised, 60_009).err(), Some(Error::Rate));
+        assert!(quota.account(&revised, 60_010).is_ok());
+    }
+
+    #[test]
+    fn clock_rewind_and_same_revision_digest_replacement_fail_closed() {
+        let quota = GatewayBudget::default();
+        let initial = fixture();
+        drop(quota.account(&initial, 10).unwrap());
+        let mut changed = initial.clone();
+        changed.limits.in_flight = 2;
+        assert_eq!(
+            quota.account(&changed, 12).err(),
+            Some(Error::WrongRevision)
+        );
+        assert_eq!(quota.account(&initial, 9).err(), Some(Error::Clock));
+        assert!(quota.account(&initial, 13).is_ok());
+    }
+}

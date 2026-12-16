@@ -205,3 +205,17 @@ Any future transport must enforce raw head/body limits before allocating or
 buffering input, establish the actual TLS identity, implement the signed
 rate/concurrency limits, and independently authorize application access.
 There is no listener, HTTP forwarding, or provider configuration.
+
+### Local admission budgets (HZ-054)
+
+The private gateway can account for the approved per-route concurrency and
+sliding 60-second request budget after exact checked publication. Slots are
+non-cloneable and released on completion or cancellation; the rate charge
+is not refunded. A newer approved revision retains the existing window and
+active count, and stale revisions, same-revision digest changes, clock
+rewinds, and excess route cardinality fail closed.
+
+The optional Sentinel composition returns local advice with its accounting
+slot only after the route is eligible. These counters are process-local,
+must be shared by the local worker pool, and reset across process restarts.
+They neither apply fleet-wide limits nor authorize any actual HTTP traffic.
