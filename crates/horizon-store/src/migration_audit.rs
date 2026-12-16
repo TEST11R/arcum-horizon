@@ -154,7 +154,8 @@ impl BackfillWrites {
         let committed = match submit() {
             Ok(version) if version > generation => version,
             Err(Error::Rejected) => {
-                self.requests.remove(&request);
+                // A rejected native request can still consume its replay ID.
+                // Keep it reserved for the lifetime of this snapshot.
                 self.uncertain = false;
                 return Err(Error::Rejected);
             }
@@ -986,6 +987,11 @@ mod tests {
             writes.submit_once([1; 16], 9, &batch, || Err(Error::Rejected)),
             Err(Error::Rejected)
         );
+        assert_eq!(
+            writes.submit_once([1; 16], 9, &batch, || panic!("reused rejected request")),
+            Err(Error::Rejected)
+        );
+        assert!(writes.requests.contains(&[1; 16]));
         assert_eq!(writes.submit_once([2; 16], 9, &batch, || Ok(10)), Ok(10));
         assert_eq!(
             writes.submit_once([2; 16], 10, &batch, || panic!("duplicate")),
