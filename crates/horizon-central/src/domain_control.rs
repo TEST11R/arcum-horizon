@@ -153,3 +153,82 @@ pub fn admitted_snapshot(
     horizon_core::gateway::GatewaySnapshot::new(&domains, routes)
         .map_err(|_| Error::InvalidSnapshot)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    fn name(value: &str) -> Name {
+        Name::parse(value).unwrap()
+    }
+
+    fn challenge(host: &str, tenant: &str, revision: u64, nonce: [u8; 32]) -> DomainChallenge {
+        DomainChallenge::new(
+            PublicHost::parse(host).unwrap(),
+            name(tenant),
+            revision,
+            nonce,
+            100,
+            200,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn signed_record_binds_exact_authority_owner_revision_nonce_and_freshness() {
+        let expected = || challenge("shop.example.test", "a", 2, [31; 32]);
+        let key = Ed25519KeyPair::from_seed_unchecked(&[4; 32]).unwrap();
+        let other = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let public = key.public_key().as_ref().try_into().unwrap();
+        let record = expected().signing_record(120).unwrap();
+        let signature = key.sign(&record);
+        let sig = signature.as_ref();
+        assert!(VerifiedDomainControl::verify(expected(), &public, &record, sig, 120).is_ok());
+        for wrong in [
+            challenge("other.example.test", "a", 2, [31; 32]),
+            challenge("shop.example.test", "b", 2, [31; 32]),
+            challenge("shop.example.test", "a", 3, [31; 32]),
+            challenge("shop.example.test", "a", 2, [32; 32]),
+        ] {
+            assert_eq!(
+                VerifiedDomainControl::verify(wrong, &public, &record, sig, 120).err(),
+                Some(Error::WrongClaim)
+            );
+        }
+        for now in [119, 200] {
+            assert_eq!(
+                VerifiedDomainControl::verify(expected(), &public, &record, sig, now).err(),
+                Some(Error::Expired)
+            );
+        }
+        assert_eq!(
+            VerifiedDomainControl::verify(
+                expected(),
+                other.public_key().as_ref().try_into().unwrap(),
+                &record,
+                sig,
+                120
+            )
+            .err(),
+            Some(Error::Signature)
+        );
+        let mut wrong = record;
+        wrong[75] ^= 1;
+        assert_eq!(
+            VerifiedDomainControl::verify(expected(), &public, &wrong, sig, 120).err(),
+            Some(Error::Signature)
+        );
+        assert_eq!(
+            VerifiedDomainControl::verify(
+                expected(),
+                &public,
+                &[record.as_slice(), &[0]].concat(),
+                sig,
+                120
+            )
+            .err(),
+            Some(Error::InvalidRecord)
+        );
+    }
+}
