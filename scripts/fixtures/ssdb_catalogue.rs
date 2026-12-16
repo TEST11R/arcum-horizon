@@ -35,6 +35,9 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action.starts_with("gateway-") {
+        return gateway_run(&action, &endpoint);
+    }
     if action == "backfill-handshake" {
         return backfill_handshake(&endpoint, key.app.zone.tenant);
     }
@@ -703,6 +706,111 @@ fn run() -> Result<(), Error> {
         }
         _ => return Err(Error::InvalidManifest),
     }
+    Ok(())
+}
+
+fn gateway_run(action: &str, endpoint: &str) -> Result<(), Error> {
+    use horizon_core::{
+        gateway::{PublicHost, PublicMethod, PublicPath},
+        gateway_fence::RouteKey,
+    };
+    use horizon_store::gateway_registry::{GatewayRegistry, Reservation, Transition};
+    let store = GatewayRegistry::open(endpoint)?;
+    let owner = Name::parse("tenant-a").unwrap();
+    let other = Name::parse("tenant-b").unwrap();
+    let host = PublicHost::parse("shop.example.test").unwrap();
+    let route = || RouteKey {
+        method: PublicMethod::Get,
+        path: PublicPath::parse("/items").unwrap(),
+    };
+    let reservation = |owner| Reservation {
+        host: host.clone(),
+        owner,
+        proof_revision: 1,
+        verified_until_ms: 100,
+    };
+    if action == "gateway-bad-index" {
+        assert!(store
+            .reserve(
+                [41; 16],
+                [42; 16],
+                NonZeroU64::new(1).unwrap(),
+                reservation(&owner),
+                10
+            )
+            .is_err());
+        let native = Session::open(endpoint)
+            .and_then(|session| session.bind(horizon_store::gateway_registry::TABLE))
+            .map_err(|_| Error::Unavailable)?;
+        assert_eq!(
+            native
+                .read([43; 16], 1, &[0])
+                .map_err(|_| Error::Unavailable)?,
+            Outcome::Missing
+        );
+    } else if action == "gateway-write" {
+        store.reserve(
+            [31; 16],
+            [1; 16],
+            NonZeroU64::new(1).unwrap(),
+            reservation(&owner),
+            10,
+        )?;
+        assert_eq!(
+            store.reserve(
+                [32; 16],
+                [2; 16],
+                NonZeroU64::new(2).unwrap(),
+                reservation(&other),
+                10
+            ),
+            Err(Error::Rejected)
+        );
+        let state = store
+            .read([3; 16], [4; 16], &host, &owner)?
+            .ok_or(Error::UnexpectedReply)?;
+        assert_eq!(
+            store.read([5; 16], [6; 16], &host, &other).err(),
+            Some(Error::Scope)
+        );
+        store.apply(
+            [7; 16],
+            &state,
+            Transition::Publish {
+                route: route(),
+                revision: 1,
+                digest: [1; 32],
+            },
+            12,
+        )?;
+        assert_eq!(
+            store.apply([8; 16], &state, Transition::Revoke, 12),
+            Err(Error::Rejected)
+        );
+    } else if action == "gateway-revoke" {
+        let state = store
+            .read([9; 16], [10; 16], &host, &owner)?
+            .ok_or(Error::UnexpectedReply)?;
+        assert_eq!(
+            state
+                .state()
+                .active_route(&route(), 14)
+                .unwrap()
+                .config_digest,
+            [1; 32]
+        );
+        store.apply([11; 16], &state, Transition::Revoke, 14)?;
+    } else if action == "gateway-reopen-revoked" {
+        let state = store
+            .read([12; 16], [13; 16], &host, &owner)?
+            .ok_or(Error::UnexpectedReply)?;
+        assert!(state.state().claim().revoked);
+        assert_eq!(state.state().routes().len(), 1);
+        assert_eq!(state.state().active_route(&route(), 15), None);
+    } else {
+        return Err(Error::InvalidManifest);
+    }
+    println!("{action}: native exact domain and publication fence");
     Ok(())
 }
 

@@ -1,6 +1,7 @@
-# Current checkpoint: HZ-048
+# Current checkpoint: HZ-049
 
-See [HZ-048](HZ-048.md) and [test evidence](evidence/HZ-048/results.tsv).
-The exact gateway policy can consume scoped, current signed domain-control
-evidence. Durable publication and runtime verification remain open.
-Formal acceptance is 0/11. No public listener has been configured.
+See [HZ-049](HZ-049.md) and [test evidence](evidence/HZ-049/results.tsv).
+The private native registry encodes exact route commitments and revokes a
+domain and all its routes with one version-checked update. Operator
+authorization, live registry qualification and public serving are open.
+Formal acceptance is 0/11.

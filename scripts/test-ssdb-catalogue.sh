@@ -78,6 +78,10 @@ publisher=$("$SSDB_BIN" enroll "$db" publisher private wake_maximum=40)
 fenced=$("$SSDB_BIN" enroll "$db" fenced private wake_maximum=40)
 mixed=$("$SSDB_BIN" enroll "$db" mixed private wake_maximum=40)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
+gateway_bad_index=$("$SSDB_BIN" enroll "$db" gatewaybadindex private wake_maximum=20)
+"$SSDB_BIN" table "$db" gatewaybadindex create horizon-gateway text text integer integer integer boolean bytes
+gateway_registry=$("$SSDB_BIN" enroll "$db" gatewayregistry private wake_maximum=40)
+"$SSDB_BIN" table "$db" gatewayregistry create horizon-gateway "!text" text integer integer integer boolean bytes
 audit_catalogue=$("$SSDB_BIN" enroll "$db" auditcatalogue private wake_maximum=40)
 "$SSDB_BIN" table "$db" auditcatalogue create horizon-services "!text" integer integer bytes integer boolean
 backfill_catalogue=$("$SSDB_BIN" enroll "$db" backfillcatalogue private wake_maximum=40)
@@ -143,7 +147,8 @@ start() {
           [ -S "$db/apps/preflight/nsoe.sock" ] && [ -S "$db/apps/publisher/nsoe.sock" ] &&
           [ -S "$db/apps/fenced/nsoe.sock" ] && [ -S "$db/apps/mixed/nsoe.sock" ] &&
           [ -S "$db/apps/members/nsoe.sock" ] && [ -S "$db/apps/auditcatalogue/nsoe.sock" ] &&
-          [ -S "$db/apps/backfillcatalogue/nsoe.sock" ]; do
+          [ -S "$db/apps/backfillcatalogue/nsoe.sock" ] && [ -S "$db/apps/gatewayregistry/nsoe.sock" ] &&
+          [ -S "$db/apps/gatewaybadindex/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -166,6 +171,8 @@ start
 "$probe" mixed-fenced "$mixed"
 "$probe" membership-write "$members"
 "$probe" audit-start "$audit_catalogue"
+"$probe" gateway-write "$gateway_registry"
+"$probe" gateway-bad-index "$gateway_bad_index"
 "$probe" audit-start "$backfill_catalogue"
 "$probe" withdrawal-atomic "$publisher"
 "$probe" nonce-insert "$nonce_owner"
@@ -183,6 +190,7 @@ start
 "$probe" mixed-fenced-reopen "$mixed"
 "$probe" membership-reopen "$members"
 "$probe" audit-reopen "$audit_catalogue"
+"$probe" gateway-revoke "$gateway_registry"
 "$probe" withdrawal-reopen "$publisher"
 "$probe" nonce-restart "$nonce_owner"
 "$probe" zone-retire "$zones"
@@ -217,6 +225,7 @@ printf '%s\n' migrated >&5
 await_backfill backfill-native-commit-observed
 stop
 start
+"$probe" gateway-reopen-revoked "$gateway_registry"
 printf '%s\n' reopened >&5
 await_backfill backfill-reopened-exact-membership-disabled
 wait "$backfill_pid"

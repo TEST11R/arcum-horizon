@@ -78,12 +78,28 @@ impl GatewayRegistry {
     /// The operator must supply authorized, current control evidence.
     pub fn reserve(
         &self,
+        lookup_id: [u8; 16],
         id: [u8; 16],
         row: NonZeroU64,
         reservation: Reservation<'_>,
         now_ms: u64,
     ) -> Result<u64, Error> {
+        request_id(lookup_id)?;
         request_id(id)?;
+        if lookup_id == id {
+            return Err(Error::Rejected);
+        }
+        // Native Locate requires the durable unique index. A malformed
+        // seven-column table must fail before the first mutation. This
+        // precheck is not the race fence; the native unique insert is.
+        if self
+            .session
+            .locate(lookup_id, 0, ScalarRef::Text(reservation.host.as_str()))
+            .map_err(read_error)?
+            .is_some()
+        {
+            return Err(Error::Rejected);
+        }
         let state = GatewayFence::reserve(
             reservation.host,
             reservation.owner.clone(),
@@ -200,7 +216,7 @@ fn transition_error(error: gateway_fence::Error) -> Error {
 }
 
 /// Stable exact row image; bind it only through the native private enrollment.
-pub fn encode(fence: &GatewayFence) -> Result<Vec<u8>, Error> {
+fn encode(fence: &GatewayFence) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(MAX_BYTES);
     out.extend_from_slice(WIRE);
     out.push(u8::try_from(fence.routes().len()).map_err(|_| Error::Schema)?);
@@ -217,7 +233,7 @@ pub fn encode(fence: &GatewayFence) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-pub fn values<'a>(fence: &'a GatewayFence, encoded: &'a [u8]) -> Result<[ScalarRef<'a>; 7], Error> {
+fn values<'a>(fence: &'a GatewayFence, encoded: &'a [u8]) -> Result<[ScalarRef<'a>; 7], Error> {
     let claim = fence.claim();
     let positive = |value| i64::try_from(value).map_err(|_| Error::Schema);
     Ok([
@@ -231,7 +247,7 @@ pub fn values<'a>(fence: &'a GatewayFence, encoded: &'a [u8]) -> Result<[ScalarR
     ])
 }
 
-pub fn decode(host: &PublicHost, owner: &Name, scalars: &[Scalar]) -> Result<GatewayFence, Error> {
+fn decode(host: &PublicHost, owner: &Name, scalars: &[Scalar]) -> Result<GatewayFence, Error> {
     let [Scalar::Text(found_host), Scalar::Text(found_owner), Scalar::Integer(revision), Scalar::Integer(proof_revision), Scalar::Integer(expires), Scalar::Boolean(revoked), Scalar::Bytes(blob)] =
         scalars
     else {
@@ -324,5 +340,100 @@ fn parse_method(id: u8) -> Result<PublicMethod, Error> {
         6 => Ok(PublicMethod::Patch),
         7 => Ok(PublicMethod::Delete),
         _ => Err(Error::Schema),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> GatewayFence {
+        let host = PublicHost::parse("shop.example.test").unwrap();
+        let owner = Name::parse("tenant-a").unwrap();
+        GatewayFence::reserve(host, owner, 1, 100, 10).unwrap()
+    }
+
+    fn route(method: PublicMethod, path: &str) -> RouteKey {
+        RouteKey {
+            method,
+            path: PublicPath::parse(path).unwrap(),
+        }
+    }
+
+    fn native_values(state: &GatewayFence, blob: Vec<u8>) -> Vec<Scalar> {
+        let claim = state.claim();
+        vec![
+            Scalar::Text(claim.host.as_str().into()),
+            Scalar::Text(claim.owner.as_str().into()),
+            Scalar::Integer(i64::try_from(claim.revision).unwrap()),
+            Scalar::Integer(i64::try_from(claim.proof_revision).unwrap()),
+            Scalar::Integer(i64::try_from(claim.verified_until_ms).unwrap()),
+            Scalar::Boolean(claim.revoked),
+            Scalar::Bytes(blob),
+        ]
+    }
+
+    #[test]
+    fn codec_preserves_owner_exact_order_route_tombstones_and_bounds() {
+        let a = route(PublicMethod::Get, "/a");
+        let b = route(PublicMethod::Post, "/b");
+        let fence = state()
+            .publish(b, 1, [1; 32], 10)
+            .unwrap()
+            .publish(a.clone(), 1, [2; 32], 10)
+            .unwrap()
+            .withdraw(&a, 2, 11)
+            .unwrap();
+        let host = &fence.claim().host;
+        let owner = &fence.claim().owner;
+        let blob = encode(&fence).unwrap();
+        assert_eq!(
+            decode(host, owner, &native_values(&fence, blob.clone())),
+            Ok(fence.clone())
+        );
+        assert_eq!(
+            decode(
+                host,
+                &Name::parse("other").unwrap(),
+                &native_values(&fence, blob.clone())
+            ),
+            Err(Error::Scope)
+        );
+        for offset in [0, 8, 9, 14] {
+            let mut changed = blob.clone();
+            changed[offset] = 255;
+            assert!(decode(host, owner, &native_values(&fence, changed)).is_err());
+        }
+        assert!(decode(
+            host,
+            owner,
+            &native_values(&fence, [blob.as_slice(), &[0]].concat())
+        )
+        .is_err());
+        let boundary = WIRE.len() + 1 + FIXED_ROUTE_BYTES + 2;
+        let shuffled = [&blob[..9], &blob[boundary..], &blob[9..boundary]].concat();
+        assert!(decode(host, owner, &native_values(&fence, shuffled)).is_err());
+    }
+
+    #[test]
+    fn one_domain_revocation_suppresses_every_previously_published_pointer() {
+        let a = route(PublicMethod::Get, "/a");
+        let b = route(PublicMethod::Post, "/b");
+        let active = state()
+            .publish(a.clone(), 1, [1; 32], 10)
+            .unwrap()
+            .publish(b.clone(), 1, [2; 32], 10)
+            .unwrap();
+        let saved = apply_transition(&active, Transition::Revoke, 15).unwrap();
+        let roundtrip = decode(
+            &saved.claim().host,
+            &saved.claim().owner,
+            &native_values(&saved, encode(&saved).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(roundtrip.routes().len(), 2);
+        assert_eq!(roundtrip.active_route(&a, 16), None);
+        assert_eq!(roundtrip.active_route(&b, 16), None);
+        assert_eq!(request_id([0; 16]), Err(Error::Rejected));
     }
 }

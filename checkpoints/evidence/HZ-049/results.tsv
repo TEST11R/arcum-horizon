@@ -1,0 +1,12 @@
+stage	command	exit	result
+sync	verified authenticated GitHub HZ-048 branch head and local tree	0	parent 6d5c3b507da72ac5ac0e4544ab4259758c1ff3ab; tree ef45fb0847fde48fe0c80fa2b5ae237b47a91b09
+native-source	inspect pinned ssdb-storage TableTransaction::lookup_unique and libssdb v1 request path	0	unique column and durable index required for exact Locate; official native Insert/Update used without a client-side authority
+intermediate-1	isolated Rust tests and strict Clippy	0	validated intermediate stage; SHA256 c6ba4ea995cbe9078105bb01b2b5c66476fb6b03c647f57b2f624a2d7715f642
+intermediate-2	isolated Rust tests and strict Clippy	0	validated intermediate stage; SHA256 4134d8fd7255464a7e2fbc6c2054689573c2f5a08644211fa3c7e462e5ca57f4
+intermediate-3	sh scripts/test-ssdb-catalogue.sh --compile-only	0	validated intermediate stage; SHA256 781052312522d6e11498128da8be196ff7230f6b87d0d502f63b1d34162a9ce6
+intermediate-4	sh scripts/test-ssdb-catalogue.sh --compile-only	0	validated intermediate stage; SHA256 237691e73fdf0cbaaf1c7e0e3b55ddeff4b79711acf5e5de9cee0bc090c4d842
+central-exact	env -u SSDB_BIN sh scripts/test-central-read.sh	0	51 Rust tests and one descriptor ignored, strict Clippy, 27 loopback Auth TLS cases; SHA256 1bfc7b83b86ee31ff99441c8d3dedba83599d09d49215aafa9c0e20e5ccf3d01
+core-final	sh scripts/build-local.sh	0	33 Rust tests and offline workspace build; SHA256 1f08c894946b2840ee2e23d3bc18c07e577a4f1aef886af596bd9321a06ed219
+store-verified	sh scripts/test-ssdb-catalogue.sh --compile-only	0	48 Rust tests and strict Clippy; native registry and malformed-index fixture compiled only; SHA256 ce495288606b58aaca5844bee5e099b78be88049052ece56ffdc71945c1590be
+syntax	rustfmt --check; sh -n; git diff --check	0	source, runner and patch formatting
+live	not run	n/a	sandbox only; no native serving, actual reservation or revocation, DNS, provider, or deployment; 0/11 formal acceptance

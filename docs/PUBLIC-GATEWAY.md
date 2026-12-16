@@ -96,3 +96,27 @@ This path consumes evidence supplied by an independent observer. It does not
 perform DNS challenges, verify provider ownership directly, publish a route,
 obtain provider credentials, or open a public listener. It does not provide a
 durable nonce ledger, route publication authority, or application access.
+
+### Private native publication fence (HZ-049)
+
+A dedicated private SSDB-GRID enrollment can provision `horizon-gateway`
+using `horizon_store::gateway_registry::SCHEMA`. Use one authoritative
+registry for the administrative domain. The native unique key is the
+exact hostname, not the owner/hostname pair. An indexed precheck catches a
+missing unique index before reservation; the native unique insert, not
+the precheck, decides concurrent reservations.
+
+One row retains the current ownership-control revision and expiry plus a
+small bounded set of exact method/path configuration digests. A current
+owner may renew only with later control evidence and a later expiry. Route
+updates take the next route revision; withdrawal keeps its tombstone.
+Revoking the domain leaves all the old evidence in place but makes every
+route in the image ineligible in one native version-checked update. There
+is no transfer, expired-claim resurrection, or blind retry.
+
+The registry is only local administrative storage. It neither verifies
+the operator's Arcum Auth grant nor cryptographically ties a submitted
+configuration digest to an approved live route. Do not give its enrollment
+to applications. Separate write authorization and verified readback are
+required before using the snapshot as runtime input. No listener, public
+DNS, application credentials or provider configuration was created.
