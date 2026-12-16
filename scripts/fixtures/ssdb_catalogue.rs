@@ -35,6 +35,40 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action == "schema-legacy-shape" || action == "schema-migrated-shape" {
+        let tenant = key.app.zone.tenant;
+        let session = Session::open(&endpoint).map_err(|_| Error::Unavailable)?;
+        let binding = session
+            .endpoint()
+            .tables
+            .iter()
+            .find(|table| table.name == TABLE)
+            .ok_or(Error::Schema)?;
+        assert_ne!(binding.id, 0);
+        assert_ne!(binding.revision, 0);
+        if action == "schema-legacy-shape" {
+            assert_eq!(binding.columns, 6);
+            Store::open(tenant.clone(), &endpoint)?;
+            LegacyCatalogueAudit::open(tenant, &endpoint)?;
+        } else {
+            assert_eq!(binding.columns, 7);
+            assert!(matches!(
+                Store::open(tenant.clone(), &endpoint),
+                Err(Error::Schema)
+            ));
+            assert!(matches!(
+                Store::open_membership(tenant.clone(), &endpoint),
+                Err(Error::Schema)
+            ));
+            assert!(matches!(
+                LegacyCatalogueAudit::open(tenant, &endpoint),
+                Err(Error::Schema)
+            ));
+        }
+        // Do not print the endpoint, filesystem paths, keys or grants.
+        println!("{} {}", binding.id, binding.revision);
+        return Ok(());
+    }
     if action.starts_with("gateway-") {
         return gateway_run(&action, &endpoint);
     }
