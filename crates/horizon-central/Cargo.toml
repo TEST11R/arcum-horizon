@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 getrandom = "=0.3.4"
+http = "=1.6.0"
 horizon-auth = { path = "../horizon-auth" }
 horizon-core = { path = "../horizon-core" }
 horizon-store = { path = "../horizon-store" }

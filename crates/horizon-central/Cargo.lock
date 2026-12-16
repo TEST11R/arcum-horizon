@@ -310,6 +310,7 @@ dependencies = [
  "horizon-auth",
  "horizon-core",
  "horizon-store",
+ "http",
  "ring",
  "rustix",
  "sha2 0.10.9",
