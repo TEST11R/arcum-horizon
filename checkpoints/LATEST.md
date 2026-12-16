@@ -2,3 +2,7 @@
 
 See [HZ-105](HZ-105.md) and [evidence](evidence/HZ-105/results.tsv).
 No deployment; formal acceptance 0/11.
+
+## Codex branch supplement — catalogue recovery
+
+Canonical reference remains HZ-105. See [branch evidence and continuation](evidence/codex-catalogue-recovery/README.md).
