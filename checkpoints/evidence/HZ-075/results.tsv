@@ -1,0 +1,4 @@
+check	exit	observed
+store	0	54 Rust checks and strict Clippy
+preview	0	test migration_audit::tests::preview_distinguishes_empty_pending_and_all_markers_present ... ok
+live	not-run	Compile-only verified without row operations

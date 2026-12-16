@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-074
+# Current checkpoint: HZ-075
 
-See [HZ-074](HZ-074.md) and [evidence](evidence/HZ-074/results.tsv).
-Catalogue fixtures verify the executable digest before invoking SSDB.
-No live migration or deployment; formal acceptance 0/11.
+See [HZ-075](HZ-075.md) and [evidence](evidence/HZ-075/results.tsv).
+Backfill preview distinguishes an empty source from missing or present
+markers. No native data-path or deployment qualification; acceptance 0/11.
