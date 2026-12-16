@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	81 library and 1 CLI test, 3 pinned package fixtures including actual bundle CLI accept/refuse; strict Clippy; 42 isolated TLS cases

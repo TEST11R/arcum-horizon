@@ -374,3 +374,8 @@ detached signatures and all three private staged binaries together,
 including the companion's binding to the exact base manifest. It
 reports digests only. A correctly signed test ELF does not establish
 that a companion implements the collector protocol.
+
+To run this check from the shell, use
+`horizon-package-check --bundle-staging SEQUENCE BASE_KEY BASE_MANIFEST BASE_SIGNATURE SSDB_ELF AUTH_ELF SENTINEL_KEY COMPANION_MANIFEST COMPANION_SIGNATURE COMPANION_ELF`.
+It emits both verified digests under `SIGNED_BUNDLE_STAGING_ONLY`.
+This mode cannot produce an installed receipt or launch any binaries.

@@ -16,6 +16,21 @@ fn arguments(args: &[std::ffi::OsString]) -> Option<([u8; 32], u64, ReleasePaths
         return None;
     }
     let sequence = seq.parse().ok()?;
+    let pubkey = key_value(key)?;
+    Some((
+        pubkey,
+        sequence,
+        ReleasePaths {
+            manifest: Path::new(manifest),
+            signature: Path::new(signature),
+            ssdb_binary: Path::new(ssdb),
+            auth_binary: Path::new(auth),
+        },
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn key_value(key: &std::ffi::OsString) -> Option<[u8; 32]> {
     let key = key.to_str()?.as_bytes();
     if key.len() != 64 {
         return None;
@@ -32,21 +47,62 @@ fn arguments(args: &[std::ffi::OsString]) -> Option<([u8; 32], u64, ReleasePaths
     if pubkey == [0; 32] {
         return None;
     }
-    Some((
-        pubkey,
-        sequence,
-        ReleasePaths {
-            manifest: Path::new(manifest),
-            signature: Path::new(signature),
-            ssdb_binary: Path::new(ssdb),
-            auth_binary: Path::new(auth),
-        },
-    ))
+    Some(pubkey)
+}
+
+#[cfg(target_os = "linux")]
+fn print_digest(digest: [u8; 32]) {
+    for byte in digest {
+        print!("{byte:02x}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bundle(args: &[std::ffi::OsString]) -> ExitCode {
+    use horizon_central::collector_package::{check_staged_bundle, CollectorPaths};
+    use std::path::Path;
+    let [base @ .., sentinel_key, manifest, signature, binary] = args else {
+        return bundle_usage();
+    };
+    let Some((base_key, seq, release)) = arguments(base) else {
+        return bundle_usage();
+    };
+    let Some(sentinel_key) = key_value(sentinel_key) else {
+        return bundle_usage();
+    };
+    let companion = CollectorPaths {
+        manifest: Path::new(manifest),
+        signature: Path::new(signature),
+        binary: Path::new(binary),
+    };
+    match check_staged_bundle(release, &base_key, seq, companion, &sentinel_key) {
+        Ok(report) => {
+            print!("SIGNED_BUNDLE_STAGING_ONLY sequence={seq} base_manifest_sha256=");
+            print_digest(report.base_manifest);
+            print!(" companion_elf_sha256=");
+            print_digest(report.companion_elf);
+            println!("; NO INSTALL OR STARTUP");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("BUNDLE_STAGING_REFUSED {error:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bundle_usage() -> ExitCode {
+    eprintln!("usage: horizon-package-check --bundle-staging SEQUENCE BASE_KEY BASE_MANIFEST BASE_SIGNATURE SSDB_ELF AUTH_ELF SENTINEL_KEY COMPANION_MANIFEST COMPANION_SIGNATURE COMPANION_ELF");
+    ExitCode::from(2)
 }
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).take(8).collect();
+    let args: Vec<_> = std::env::args_os().skip(1).take(12).collect();
+    if args.first().is_some_and(|arg| arg == "--bundle-staging") {
+        return bundle(&args[1..]);
+    }
     let staging = args.first().is_some_and(|arg| arg == "--staging");
     let Some((key, sequence, paths)) = arguments(&args[usize::from(staging)..]) else {
         eprintln!("usage: horizon-package-check SEQUENCE INDEPENDENT_KEY_HEX MANIFEST SIGNATURE SSDB_ELF AUTH_ELF");

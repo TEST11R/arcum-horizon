@@ -1135,6 +1135,38 @@ mod tests {
         assert!(ok.status.success());
         assert!(ok.stdout.starts_with(b"SIGNED_STAGING_ONLY sequence=41 "));
         assert_eq!(run("42").status.code(), Some(1));
+        let sentinel_hex: String = collector_key
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let run_bundle = |sentinel_pin: &str, extra: bool| {
+            let mut cmd = Command::new(&cli);
+            cmd.args(["--bundle-staging", "41", &key_hex])
+                .arg(&staged_manifest)
+                .arg(&staged_signature)
+                .arg(&ssdb_path)
+                .arg(&auth_path)
+                .arg(sentinel_pin)
+                .arg(&collector_manifest)
+                .arg(&collector_signature)
+                .arg(&collector_elf);
+            if extra {
+                cmd.arg("unexpected");
+            }
+            cmd.output().unwrap()
+        };
+        let positive = run_bundle(&sentinel_hex, false);
+        assert!(positive.status.success());
+        assert!(positive
+            .stdout
+            .starts_with(b"SIGNED_BUNDLE_STAGING_ONLY sequence=41 "));
+        let shared = run_bundle(&key_hex, false);
+        assert_eq!(shared.status.code(), Some(1));
+        assert!(shared.stdout.is_empty());
+        let extra = run_bundle(&sentinel_hex, true);
+        assert_eq!(extra.status.code(), Some(2));
+        assert!(extra.stdout.is_empty());
+
         fs::write(&staged_signature, [0; 64]).unwrap();
         assert!(paths().check_staging(&key, 41).is_err());
 
