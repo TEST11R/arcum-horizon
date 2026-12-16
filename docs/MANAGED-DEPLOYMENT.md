@@ -543,3 +543,10 @@ catalogue_connection=/var/lib/horizon-ssdb/apps/catalogue/connection
 tenant=example
 layout=classic
 ```
+
+A local operator can call `OperatorSession::commissioning_step` to see the
+next base-pair check. It distinguishes launch review from a native probe of
+the exact owned process. The Auth probe still requires its separately
+supplied scoped challenge. Unknown ownership is reported for reconciliation;
+the method never authorizes a launch, sends credentials or implies that
+Sentinel or Horizon is ready. Application readiness is verified separately.

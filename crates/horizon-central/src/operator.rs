@@ -8,7 +8,7 @@ use crate::{
     },
     supervisor,
 };
-use horizon_core::managed::{Component, Instance, Process};
+use horizon_core::managed::{Component, Instance, Process, Status};
 use std::time::{Duration, Instant};
 
 const OFFER_LIFETIME: Duration = Duration::from_secs(30);
@@ -76,6 +76,18 @@ pub enum CloseOutcome {
     },
 }
 
+/// A recommendation from owned observations, not a credential or approval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommissioningStep {
+    ScopeLost,
+    ShuttingDown(ShutdownProgress),
+    LaunchReview(LaunchTarget, LaunchPreflight),
+    ProbeSsdb(Instance),
+    ProbeAuthWithScopedChallenge(Instance),
+    Reconcile(Component),
+    BasePairReady,
+}
+
 /// Open a fresh operator-confirmed empty scope. All lifecycle times come
 /// from this object's monotonic clock, not request-supplied timestamps.
 /// Dropping the object is not a managed shutdown or exit receipt.
@@ -121,6 +133,14 @@ impl OperatorSession {
 
     pub fn inspect(&mut self) -> BaseInspection {
         self.deployment.inspect_base(self.now_ms())
+    }
+
+    /// Read current commissioning progress without offering, launching or
+    /// probing a service. The returned step must never be dispatched blindly.
+    pub fn commissioning_step(&mut self) -> CommissioningStep {
+        let shutdown = self.shutdown_progress();
+        let report = self.inspect();
+        commissioning_step(&report, shutdown, |target| self.inspect_launch(target))
     }
 
     pub fn inspect_launch(&mut self, target: LaunchTarget) -> LaunchPreflight {
@@ -218,6 +238,44 @@ impl OperatorSession {
     }
 }
 
+fn commissioning_step(
+    report: &BaseInspection,
+    shutdown: ShutdownProgress,
+    launch: impl FnOnce(LaunchTarget) -> LaunchPreflight,
+) -> CommissioningStep {
+    use CommissioningStep as Step;
+    if report.availability == BaseAvailability::ScopeLost {
+        return Step::ScopeLost;
+    }
+    if shutdown != ShutdownProgress::NotRequested {
+        return Step::ShuttingDown(shutdown);
+    }
+    for (component, target) in [
+        (Component::Ssdb, LaunchTarget::Ssdb),
+        (Component::Auth, LaunchTarget::Auth),
+    ] {
+        let slot = &report.components[component as usize];
+        match (slot.process, slot.status) {
+            (Process::Owned(_), Status::Ready) => continue,
+            (Process::Stopped, Status::Stopped) => {
+                return Step::LaunchReview(target, launch(target));
+            }
+            (Process::Owned(instance), Status::AwaitingFreshProbe | Status::NotReady) => {
+                return match component {
+                    Component::Ssdb => Step::ProbeSsdb(instance),
+                    _ => Step::ProbeAuthWithScopedChallenge(instance),
+                };
+            }
+            _ => return Step::Reconcile(component),
+        }
+    }
+    if report.availability == BaseAvailability::ReadyBasePair {
+        Step::BasePairReady
+    } else {
+        Step::Reconcile(Component::Auth)
+    }
+}
+
 fn can_close(report: &BaseInspection, progress: ShutdownProgress) -> bool {
     progress == ShutdownProgress::Complete
         && report.availability != BaseAvailability::ScopeLost
@@ -234,6 +292,62 @@ fn millis(elapsed: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commissioning_follows_the_exact_owned_pair_in_dependency_order() {
+        use crate::deployment::ComponentInspection;
+        let mut report = BaseInspection {
+            release_sequence: 3,
+            manifest_digest: [9; 32],
+            availability: BaseAvailability::Waiting,
+            components: Component::ALL.map(|component| ComponentInspection {
+                component,
+                status: Status::Stopped,
+                process: Process::Stopped,
+                last_observed_exit: None,
+            }),
+        };
+        let instance = Instance {
+            digest: [8; 32],
+            run_id: std::num::NonZeroU128::MIN,
+        };
+        let step = |report: &BaseInspection| {
+            commissioning_step(report, ShutdownProgress::NotRequested, |_| {
+                LaunchPreflight::Eligible
+            })
+        };
+        assert_eq!(
+            step(&report),
+            CommissioningStep::LaunchReview(LaunchTarget::Ssdb, LaunchPreflight::Eligible)
+        );
+        let ssdb = Component::Ssdb as usize;
+        let auth = Component::Auth as usize;
+        report.components[ssdb].process = Process::Owned(instance);
+        report.components[ssdb].status = Status::AwaitingFreshProbe;
+        assert_eq!(step(&report), CommissioningStep::ProbeSsdb(instance));
+        report.components[ssdb].status = Status::Ready;
+        assert_eq!(
+            step(&report),
+            CommissioningStep::LaunchReview(LaunchTarget::Auth, LaunchPreflight::Eligible)
+        );
+        report.components[auth].process = Process::Owned(instance);
+        report.components[auth].status = Status::NotReady;
+        assert_eq!(
+            step(&report),
+            CommissioningStep::ProbeAuthWithScopedChallenge(instance)
+        );
+        report.components[auth].status = Status::Ready;
+        report.availability = BaseAvailability::ReadyBasePair;
+        assert_eq!(step(&report), CommissioningStep::BasePairReady);
+        report.components[ssdb].process = Process::Unknown;
+        assert_eq!(step(&report), CommissioningStep::Reconcile(Component::Ssdb));
+        assert_eq!(
+            commissioning_step(&report, ShutdownProgress::WaitingForExit, |_| panic!()),
+            CommissioningStep::ShuttingDown(ShutdownProgress::WaitingForExit)
+        );
+        report.availability = BaseAvailability::ScopeLost;
+        assert_eq!(step(&report), CommissioningStep::ScopeLost);
+    }
 
     #[test]
     fn dropping_a_snapshot_cannot_stand_in_for_observed_close() {
