@@ -139,6 +139,7 @@ stop() {
 start
 "$probe" create-update "$owner"
 "$probe" publication-atomic "$publisher"
+"$probe" publication-batch "$publisher"
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
 "$probe" intent-insert "$intent_owner"

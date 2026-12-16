@@ -5,7 +5,7 @@ use horizon_core::advisory::{
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
-    publication::{Publication, Target},
+    publication::{BatchEntry, Publication, Target},
     Error, Manifest, Store, TABLE,
 };
 use libssdb::client::{Outcome, ScalarRef, Session};
@@ -60,6 +60,71 @@ fn run() -> Result<(), Error> {
         max_payload_bytes: 64,
     };
     match action.as_str() {
+        "publication-batch" => {
+            let key_for = |service| ServiceKey {
+                service: name(service),
+                ..key.clone()
+            };
+            let one = key_for("batch-a");
+            let two = key_for("batch-b");
+            let three = key_for("batch-c");
+            let four = key_for("batch-d");
+            let pub_a = Publication {
+                service: &one,
+                revision: 1,
+                nonce: [31; 16],
+                digest: [41; 32],
+            };
+            let pub_b = Publication {
+                service: &two,
+                nonce: [32; 16],
+                digest: [42; 32],
+                ..pub_a
+            };
+            let replay = Publication {
+                service: &three,
+                digest: [43; 32],
+                ..pub_a
+            };
+            let valid = Publication {
+                service: &four,
+                nonce: [33; 16],
+                digest: [44; 32],
+                ..pub_a
+            };
+            let n = |value| NonZeroU64::new(value).unwrap();
+            let item = |p, r, receipt| BatchEntry {
+                target: Target::Create(n(r)),
+                nonce_row: n(receipt),
+                publication: p,
+                manifest: &manifest,
+            };
+            store.commit_publication_batch(
+                [221; 16],
+                &[item(&pub_b, 53, 51), item(&pub_a, 54, 52)],
+            )?;
+            assert_eq!(
+                store.inspect_publication([222; 16], [223; 16], &pub_a)?,
+                ReceiptState::Exact
+            );
+            assert_eq!(
+                store.inspect_publication([224; 16], [225; 16], &pub_b)?,
+                ReceiptState::Exact
+            );
+            assert_eq!(
+                store.commit_publication_batch(
+                    [226; 16],
+                    &[item(&valid, 55, 56), item(&replay, 57, 58)]
+                ),
+                Err(Error::Rejected)
+            );
+            assert_eq!(store.read([227; 16], [228; 16], &four)?, None);
+            assert_eq!(
+                store.inspect_publication([229; 16], [230; 16], &valid)?,
+                ReceiptState::NotFound
+            );
+            println!("publication-batch-atomic-replay-rollback");
+        }
         "publication-atomic" | "publication-reopen" => {
             let entry = Publication {
                 service: &key,

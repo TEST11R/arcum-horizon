@@ -305,6 +305,66 @@ mod tests {
     }
 
     #[test]
+    fn batch_precheck_rejects_duplicate_rows_nonces_and_other_apps() {
+        use horizon_core::advisory::OperationName;
+        let first_key = service();
+        let mut second_key = first_key.clone();
+        second_key.service = Name::parse("notes").unwrap();
+        let mut outside_key = second_key.clone();
+        outside_key.app.app = Name::parse("other").unwrap();
+        let tenant = &first_key.app.zone.tenant;
+        let a = Publication {
+            service: &first_key,
+            revision: 1,
+            nonce: [1; 16],
+            digest: [2; 32],
+        };
+        let b = Publication {
+            service: &second_key,
+            nonce: [2; 16],
+            ..a
+        };
+        let repeated = Publication {
+            nonce: a.nonce,
+            ..b
+        };
+        let outside = Publication {
+            service: &outside_key,
+            ..b
+        };
+        let origin = std::sync::Arc::new(());
+        let manifest = Manifest {
+            protocol: horizon_core::catalogue::Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /").unwrap()]),
+            max_payload_bytes: 64,
+        };
+        let row = |n| NonZeroU64::new(n).unwrap();
+        let item = |publication, service, receipt| BatchEntry {
+            target: Target::Create(row(service)),
+            nonce_row: row(receipt),
+            publication,
+            manifest: &manifest,
+        };
+        assert!(prepare_batch(tenant, &origin, &[item(&a, 4, 1), item(&b, 3, 2)]).is_ok());
+        assert!(matches!(
+            prepare_batch(tenant, &origin, &[item(&a, 4, 1), item(&repeated, 3, 2)]),
+            Err(Error::Rejected)
+        ));
+        assert!(matches!(
+            prepare_batch(tenant, &origin, &[item(&a, 4, 1), item(&b, 3, 4)]),
+            Err(Error::Rejected)
+        ));
+        assert!(matches!(
+            prepare_batch(tenant, &origin, &[item(&a, 4, 1), item(&outside, 3, 2)]),
+            Err(Error::Scope)
+        ));
+        assert!(matches!(
+            prepare_batch(tenant, &origin, &[]),
+            Err(Error::Rejected)
+        ));
+    }
+
+    #[test]
     fn nonce_keys_are_app_scoped_and_disjoint_from_service_keys() {
         let service = service();
         let mut other = service.clone();
