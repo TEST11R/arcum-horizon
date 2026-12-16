@@ -173,6 +173,21 @@ fn previous_result(assign: bool, prior: Option<Receipt>) -> Result<Option<Receip
     }
 }
 
+fn attempt_time(now: i64, expires: i64, assigning: bool) -> Result<(), Error> {
+    if now <= 0 || (assigning && expires <= now) {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn confirm_active_duplicate(current: &[Slot], requested: &Slot) -> Result<Receipt, Error> {
+    if current.iter().any(|slot| slot == requested) {
+        Ok(Receipt::Recorded)
+    } else {
+        Err(Error::Schema)
+    }
+}
+
 impl Registry {
     pub fn receipt_while(
         &self,
@@ -198,6 +213,8 @@ impl Registry {
         allowed: &dyn Fn() -> bool,
     ) -> Result<Receipt, Error> {
         attempt.validate()?;
+        let assigning = matches!(operation, OperationKind::Assign { .. });
+        attempt_time(now, item.expires, assigning)?;
         let ids = attempt.ids;
         let k = keys(&self.tenant, item)?;
         let existing = self.lookup([ids[2], ids[3]], &k.receipt, allowed)?;
@@ -205,7 +222,7 @@ impl Registry {
             .as_ref()
             .map(|(_, _, v)| receipt(v, item))
             .transpose()?;
-        let duplicate = previous_result(matches!(operation, OperationKind::Assign { .. }), prior)?;
+        let duplicate = previous_result(assigning, prior)?;
         let (fence, worker, limit) = match operation {
             OperationKind::Assign {
                 revision,
@@ -234,8 +251,12 @@ impl Registry {
             }
             OperationKind::Revoke => (None, None, None),
         };
-        if let Some(result) = duplicate {
-            return Ok(result);
+        if duplicate == Some(Receipt::Revoked) {
+            return if allowed() {
+                Ok(Receipt::Revoked)
+            } else {
+                Err(Error::Rejected)
+            };
         }
         let capacity = self.lookup([ids[4], ids[5]], &k.capacity, allowed)?;
         let (row, version, revision, current) = match capacity {
@@ -255,19 +276,23 @@ impl Registry {
                     slots(b)?,
                 )
             }
-            None if limit.is_some() => (attempt.new_capacity_row, None, 1, Vec::new()),
+            None if limit.is_some() && duplicate.is_none() => {
+                (attempt.new_capacity_row, None, 1, Vec::new())
+            }
             None => return Err(Error::Schema),
         };
-        let bytes = transition(
-            current,
-            Slot {
-                lease: item.commitment,
-                workload: k.workload,
-                expires: item.expires,
-            },
-            now,
-            limit,
-        )?;
+        let requested = Slot {
+            lease: item.commitment,
+            workload: k.workload,
+            expires: item.expires,
+        };
+        if duplicate == Some(Receipt::Recorded) {
+            if !allowed() {
+                return Err(Error::Rejected);
+            }
+            return confirm_active_duplicate(&current, &requested);
+        }
+        let bytes = transition(current, requested, now, limit)?;
         let occupancy = [
             ScalarRef::Text(&k.capacity),
             ScalarRef::Integer(revision),
@@ -487,6 +512,28 @@ mod tests {
             workload: [i; 32],
             expires: 200,
         }
+    }
+    #[test]
+    fn existing_receipt_cannot_mask_expiration_or_missing_capacity() {
+        assert_eq!(attempt_time(199, 200, true), Ok(()));
+        assert_eq!(attempt_time(200, 200, true), Err(Error::Rejected));
+        assert_eq!(attempt_time(200, 200, false), Ok(()));
+        assert_eq!(attempt_time(0, 200, false), Err(Error::Rejected));
+        assert_eq!(
+            confirm_active_duplicate(&[slot(1)], &slot(1)),
+            Ok(Receipt::Recorded)
+        );
+        assert_eq!(
+            confirm_active_duplicate(&[slot(2)], &slot(1)),
+            Err(Error::Schema)
+        );
+        assert_eq!(confirm_active_duplicate(&[], &slot(1)), Err(Error::Schema));
+        let mut changed = slot(1);
+        changed.expires += 1;
+        assert_eq!(
+            confirm_active_duplicate(&[changed], &slot(1)),
+            Err(Error::Schema)
+        );
     }
     #[test]
     fn strict_slot_codec_and_concurrent_limits() {
