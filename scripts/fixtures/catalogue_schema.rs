@@ -511,10 +511,41 @@ fn horizon_worker_approval_recovery() {
         assert_eq!(stored.values, values);
     }
     drop(tx);
+    // A newer signed heartbeat invalidates the worker version retained by a
+    // prospective assignment. Staged changes are discarded on the conflict.
+    let mut later_pulse = pulse;
+    later_pulse[32..40].copy_from_slice(&101u64.to_be_bytes());
+    later_pulse[40] = 26;
+    later_pulse[41..].fill(9);
+    let newer = [
+        initial[0],
+        Value::Integer(2),
+        Value::Bytes(&later_pulse),
+        Value::Boolean(false),
+    ];
     let mut tx = open();
-    let mut retired = live;
+    tx.put(table, worker, Some(assigned), &newer).unwrap();
+    let newer_version = tx.commit().unwrap();
+    let mut stale_heartbeat = open();
+    stale_heartbeat
+        .put(table, capacity, Some(freed), &occupied)
+        .unwrap();
+    stale_heartbeat.put(table, extra, None, &other).unwrap();
+    assert!(matches!(
+        stale_heartbeat.put(table, worker, Some(assigned), &live),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale_heartbeat);
+    let tx = open();
+    assert_eq!(tx.get(table, worker).unwrap().unwrap().values, newer);
+    assert_eq!(tx.get(table, capacity).unwrap().unwrap().version, freed);
+    assert!(tx.get(table, extra).unwrap().is_none());
+    drop(tx);
+    let mut tx = open();
+    let mut retired = newer;
     retired[3] = Value::Boolean(true);
-    tx.put(table, worker, Some(assigned), &retired).unwrap();
+    tx.put(table, worker, Some(newer_version), &retired)
+        .unwrap();
     let retirement = tx.commit().unwrap();
     let mut stale = open();
     stale.put(table, capacity, Some(freed), &occupied).unwrap();
