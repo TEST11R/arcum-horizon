@@ -2,7 +2,7 @@
 //! metadata commits do not enable public serving or application execution.
 use crate::{
     domain_control::VerifiedDomainControl,
-    gateway_manifest::ApprovedManifest,
+    gateway_manifest::{ApprovedManifest, PublishedConfig},
     gateway_scope::{domain_scope, route_scope},
 };
 use horizon_auth::{Client, Denial, GatewayAction, GatewayDecision, Proofs};
@@ -222,6 +222,54 @@ impl GatewayAdmin {
                 .read(locate, read, host, &self.tenant)
                 .map(|record| record.map(|record| record.state().clone()))
                 .map_err(native_error)
+        })
+    }
+
+    /// Read the exact published configuration under a route-specific grant.
+    /// Fresh readback is not a cached grant and cannot authorize forwarding.
+    pub fn read_published<'a>(
+        &self,
+        caller: Caller<'_>,
+        approved: &ApprovedManifest<'a>,
+    ) -> Result<PublishedConfig<'a>, Error> {
+        let route = &approved.manifest().route;
+        let key = RouteKey {
+            method: route.request.method,
+            path: route.request.path.clone(),
+        };
+        let host = &route.request.host;
+        approved_pointer(
+            &self.route_approval_key,
+            &self.tenant,
+            host,
+            &key,
+            approved,
+            wall_ms()?,
+        )?;
+        let decision = self.authorize(
+            caller,
+            GatewayAction::ReadRoute,
+            route_scope(&self.tenant, host, &key),
+        )?;
+        disclose(&decision, || {
+            let started = NativeReadWindow::start()?;
+            if started.start_time_ms() >= route.expires_at_ms {
+                return Err(Error::Denied);
+            }
+            let [locate, read] = ids()?;
+            let stored = self
+                .registry
+                .read(locate, read, host, &self.tenant)
+                .map_err(native_error)?
+                .ok_or(Error::Denied)?;
+            let finished_at = started.current_time()?;
+            let published = approved
+                .at_native_fence(&stored, started.start_time_ms())
+                .map_err(|_| Error::Denied)?;
+            published
+                .gateway_snapshot(finished_at)
+                .map_err(|_| Error::Denied)?;
+            Ok(published)
         })
     }
 
