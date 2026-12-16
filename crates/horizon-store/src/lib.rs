@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 pub mod evidence;
+pub mod gateway_registry;
 pub mod intent;
 pub mod membership;
 pub mod migration_audit;

@@ -7,6 +7,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub const MAX_ROUTE_FENCES: usize = 4;
+pub const MAX_FENCE_PATH: usize = 512;
 const MAX_REVISION: u64 = i64::MAX as u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,6 +92,7 @@ impl GatewayFence {
             if !valid_revision(route.revision)
                 || route.config_digest == [0; 32]
                 || route.revision >= claim.revision
+                || route.key.path.as_str().len() > MAX_FENCE_PATH
             {
                 return Err(Error::Invalid);
             }
@@ -122,7 +124,10 @@ impl GatewayFence {
         now_ms: u64,
     ) -> Result<Self, Error> {
         self.check_active(now_ms)?;
-        if !valid_revision(revision) || config_digest == [0; 32] {
+        if !valid_revision(revision)
+            || config_digest == [0; 32]
+            || key.path.as_str().len() > MAX_FENCE_PATH
+        {
             return Err(Error::Invalid);
         }
         match self.routes.get(&key) {

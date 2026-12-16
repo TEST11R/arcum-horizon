@@ -46,7 +46,7 @@ cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
 cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
    "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
    "$root/crates/horizon-store/src/membership.rs" "$root/crates/horizon-store/src/migration_audit.rs" \
-   "$root/crates/horizon-store/src/migration_evidence.rs" "$dir/src/"
+   "$root/crates/horizon-store/src/migration_evidence.rs" "$root/crates/horizon-store/src/gateway_registry.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-catalogue-proof"
