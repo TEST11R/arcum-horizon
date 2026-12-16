@@ -669,9 +669,22 @@ pub struct NativeProvisioning<'a> {
     pub layout: NativeCatalogueLayout,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OfflineCatalogueWitness {
+    /// Tenant selected by protected operator provisioning.
+    pub tenant: Name,
+    pub schema: horizon_store::CatalogueSchemaWitness,
+}
+
 impl NativeProvisioning<'_> {
     pub fn check(self) -> Result<(), OpenError> {
-        offline_native_scope(
+        self.catalogue_witness().map(|_| ())
+    }
+
+    /// Inspect the admitted descriptor while both temporary scope locks
+    /// are held. Does not contact SSDB or claim that any row was restored.
+    pub fn catalogue_witness(self) -> Result<OfflineCatalogueWitness, OpenError> {
+        observe_native_scope(
             self.ssdb,
             self.auth,
             self.auth_enrollment,
@@ -721,6 +734,25 @@ pub fn offline_native_scope(
     tenant: Name,
     layout: NativeCatalogueLayout,
 ) -> Result<(), OpenError> {
+    observe_native_scope(
+        ssdb,
+        auth,
+        auth_enrollment,
+        catalogue_enrollment,
+        tenant,
+        layout,
+    )
+    .map(|_| ())
+}
+
+fn observe_native_scope(
+    ssdb: &Path,
+    auth: &Path,
+    auth_enrollment: &Path,
+    catalogue_enrollment: &Path,
+    tenant: Name,
+    layout: NativeCatalogueLayout,
+) -> Result<OfflineCatalogueWitness, OpenError> {
     use crate::components::{
         check_auth_enrollment, require_absent_endpoint, require_ssdb_endpoints_absent,
     };
@@ -731,9 +763,11 @@ pub fn offline_native_scope(
     check_auth_enrollment(ssdb, auth_enrollment)?;
     check_auth_enrollment(ssdb, catalogue_enrollment)?;
     let store = match layout {
-        NativeCatalogueLayout::Classic => horizon_store::Store::open(tenant, catalogue_enrollment),
+        NativeCatalogueLayout::Classic => {
+            horizon_store::Store::open(tenant.clone(), catalogue_enrollment)
+        }
         NativeCatalogueLayout::Membership => {
-            horizon_store::Store::open_membership(tenant, catalogue_enrollment)
+            horizon_store::Store::open_membership(tenant.clone(), catalogue_enrollment)
         }
     }
     .map_err(|_| OpenError::InvalidPolicy)?;
@@ -742,8 +776,11 @@ pub fn offline_native_scope(
     }
     require_ssdb_endpoints_absent(ssdb)?;
     require_absent_endpoint(&auth.join("workload.sock"))?;
+    let schema = store
+        .bound_catalogue_schema()
+        .map_err(|_| OpenError::InvalidPolicy)?;
     scope.validate()?;
-    Ok(())
+    Ok(OfflineCatalogueWitness { tenant, schema })
 }
 
 /// Compare private staging bytes with independently recorded role digests

@@ -1124,6 +1124,25 @@ mod tests {
         // isolation. Central must still separate the two app enrollments.
         use horizon_core::catalogue::{AppKey, Protocol, ZoneKey};
         let name = |s| Name::parse(s).unwrap();
+        let witness = || {
+            crate::deployment::NativeProvisioning {
+                ssdb: ssdb_state,
+                auth: &state,
+                auth_enrollment: &private,
+                catalogue_enrollment: &sibling,
+                tenant: name("lab"),
+                layout: crate::deployment::NativeCatalogueLayout::Classic,
+            }
+            .catalogue_witness()
+        };
+        let exact = witness().unwrap();
+        assert_eq!(exact.tenant, name("lab"));
+        assert_eq!(
+            exact.schema,
+            horizon_store::catalogue_schema_witness(&sibling, false).unwrap()
+        );
+        assert!(exact.schema.table_id > 0 && exact.schema.revision > 0);
+        assert_eq!(exact.schema.columns, 6);
         let canary = |endpoint: &Path| {
             NativeCanary::new(
                 Store::open(name("lab"), endpoint).unwrap(),
@@ -1164,6 +1183,7 @@ mod tests {
         assert!(require_ssdb_endpoints_absent(ssdb_state).is_ok());
         let occupied = sibling.with_file_name("nsoe.sock");
         fs::write(&occupied, b"preserve me").unwrap();
+        assert!(witness().is_err());
         assert!(require_ssdb_endpoints_absent(ssdb_state).is_err());
         assert_eq!(fs::read(&occupied).unwrap(), b"preserve me");
         fs::remove_file(&occupied).unwrap();

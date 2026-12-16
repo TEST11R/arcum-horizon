@@ -128,14 +128,20 @@ impl Store {
         })
     }
 
-    /// Only the socket of the parsed, bound session, not key material.
     /// The row family already admitted by this native store.
     pub fn uses_membership_layout(&self) -> bool {
         self.membership_layout
     }
 
+    /// Only the socket of the parsed, bound session, not key material.
     pub fn socket_path(&self) -> &Path {
         &self.session.endpoint().socket
+    }
+
+    /// Observe the same descriptor already admitted by this store, without
+    /// reopening the path or selecting a new session or table.
+    pub fn bound_catalogue_schema(&self) -> Result<CatalogueSchemaWitness, Error> {
+        schema_from_tables(&self.session.endpoint().tables, self.membership_layout)
     }
 
     /// A row id comes from the trusted allocator, not the application request.
@@ -313,7 +319,14 @@ pub fn catalogue_schema_witness(
     if endpoint.profile != Profile::Private {
         return Err(Error::Scope);
     }
-    let table = select_catalogue_binding(&endpoint.tables, membership_layout)?;
+    schema_from_tables(&endpoint.tables, membership_layout)
+}
+
+fn schema_from_tables(
+    tables: &[TableBinding],
+    membership_layout: bool,
+) -> Result<CatalogueSchemaWitness, Error> {
+    let table = select_catalogue_binding(tables, membership_layout)?;
     Ok(CatalogueSchemaWitness {
         table_id: table.id,
         columns: table.columns,
