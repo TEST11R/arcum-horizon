@@ -596,3 +596,11 @@ operator session and leaves its cooperative locks in place. Successful
 close releases the locks. `ClosedBase::check_original_state` refuses
 replaced directories but does not reacquire locks, inspect host processes
 or constitute empty-scope confirmation.
+
+`PreparedCommissioning::reopen_confirmed_empty_session` consumes that
+shutdown baseline for the same signed base and signer and reacquires the original
+SSDB and Auth directories in the same roles. It checks the acquired
+directory identities, enrollment and endpoint clearance before returning.
+The operator must independently confirm empty custody; the API neither
+scans nor adopts host processes. It returns a fresh stopped session, not
+a successful restart or proof of recovered native data.

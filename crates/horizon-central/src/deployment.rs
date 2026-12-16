@@ -266,6 +266,21 @@ impl SignedDeployment {
         self.scope.witness()
     }
 
+    pub(crate) fn release_authority(&self) -> [u8; 32] {
+        self.release.authority()
+    }
+
+    pub(crate) fn check_reopen(
+        &self,
+        witness: &crate::deployment_scope::ScopeWitness,
+    ) -> io::Result<()> {
+        witness.matches_acquired(&self.scope)?;
+        self.ssdb.check_launch_paths()?;
+        self.auth.require_workload_endpoint_absent()?;
+        self.auth.validate_launch_enrollments(&self.ssdb_canary)?;
+        witness.matches_acquired(&self.scope)
+    }
+
     pub fn release_sequence(&self) -> u64 {
         self.release.sequence()
     }

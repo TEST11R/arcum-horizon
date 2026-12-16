@@ -114,6 +114,29 @@ impl PreparedCommissioning {
         self.plan.preflight()
     }
 
+    /// Open the exact stopped release and state after the operator
+    /// independently confirms empty scope. The baseline is consumed;
+    /// no process launch or native recovery claim results from this check.
+    pub fn reopen_confirmed_empty_session(
+        self,
+        baseline: crate::operator::ClosedBase,
+    ) -> Result<crate::operator::OperatorSession, TrustedPlanError> {
+        let (sequence, signer, manifest) = self.plan.0.release_pins();
+        if !baseline.matches_release(sequence, signer, manifest) {
+            return Err(TrustedPlanError::Preflight(
+                crate::deployment::OpenError::ManifestMismatch,
+            ));
+        }
+        baseline
+            .check_original_state()
+            .map_err(TrustedPlanError::Io)?;
+        let session = self.open_confirmed_empty_session()?;
+        baseline
+            .check_reacquired(&session)
+            .map_err(TrustedPlanError::Io)?;
+        Ok(session)
+    }
+
     /// Call only after independently confirming empty, exclusive custody.
     /// The existing session path repeats all signed and native scope checks.
     pub fn open_confirmed_empty_session(

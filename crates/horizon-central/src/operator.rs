@@ -90,12 +90,28 @@ pub struct BaseShutdownEvidence {
 /// or retained cooperative lock. The observation is process-local.
 pub struct ClosedBase {
     evidence: BaseShutdownEvidence,
+    release_authority: [u8; 32],
     scope: crate::deployment_scope::ScopeWitness,
 }
 
 impl ClosedBase {
     pub fn evidence(&self) -> BaseShutdownEvidence {
         self.evidence
+    }
+
+    pub(crate) fn matches_release(
+        &self,
+        sequence: u64,
+        key: &[u8; 32],
+        manifest: &[u8; 32],
+    ) -> bool {
+        sequence == self.evidence.release_sequence
+            && *manifest == self.evidence.manifest_digest
+            && *key == self.release_authority
+    }
+
+    pub(crate) fn check_reacquired(&self, next: &OperatorSession) -> std::io::Result<()> {
+        next.deployment.check_reopen(&self.scope)
     }
 
     /// Does not re-lock the directories or prove anything about processes.
@@ -232,7 +248,11 @@ impl OperatorSession {
             return Err(Box::new(self));
         };
         match self.deployment.scope_witness() {
-            Ok(scope) => Ok(ClosedBase { evidence, scope }),
+            Ok(scope) => Ok(ClosedBase {
+                evidence,
+                scope,
+                release_authority: self.deployment.release_authority(),
+            }),
             Err(_) => Err(Box::new(self)),
         }
     }

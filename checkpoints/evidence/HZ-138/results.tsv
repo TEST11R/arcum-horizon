@@ -1,0 +1,5 @@
+check	exit	observation
+sh scripts/test-central-read.sh	0	106 library and 1 CLI pass; 3 separately selected pinned offline package or descriptor fixtures pass
+strict Clippy within test-central-read.sh	0	all targets; warnings denied
+isolated Auth TLS contract within test-central-read.sh	0	42 cases; no managed Auth or native SSDB launch
+formal acceptance	NOT RUN	0/11; no deployment

@@ -87,6 +87,19 @@ impl ScopeWitness {
         validate_directory(&self.ssdb.path, &self.ssdb.hold, self.ssdb.owner)?;
         validate_directory(&self.auth.path, &self.auth.hold, self.auth.owner)
     }
+
+    pub(crate) fn matches_acquired(&self, scope: &Scope) -> io::Result<()> {
+        self.check_original_paths()?;
+        scope.validate()?;
+        for (old, new) in [(&self.ssdb, &scope.ssdb), (&self.auth, &scope.auth)] {
+            let a = old.hold.metadata()?;
+            let b = new.handle.metadata()?;
+            if old.path != new.path || (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+                return Err(io::Error::other("reopen does not own the original state"));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn require_private_owner(metadata: &fs::Metadata, owner: u32) -> io::Result<()> {
@@ -227,6 +240,22 @@ mod tests {
         // The comparison refused a different inode, not the pathname
         // itself or some stale lock that prohibited acquiring it.
         assert!(Scope::acquire(&ssdb, &auth).is_ok());
+    }
+
+    #[test]
+    fn reopen_witness_requires_the_exact_newly_acquired_role_pair() {
+        let f = Fixture::new();
+        let [a, b, c, d] = ["ssdb", "auth", "ssdb-other", "auth-other"].map(|n| f.0.join(n));
+        let first = Scope::acquire(&a, &b).unwrap();
+        let witness = first.witness().unwrap();
+        drop(first);
+        let reversed = Scope::acquire(&b, &a).unwrap();
+        assert!(witness.matches_acquired(&reversed).is_err());
+        drop(reversed);
+        let other = Scope::acquire(&c, &d).unwrap();
+        assert!(witness.matches_acquired(&other).is_err());
+        let original = Scope::acquire(&a, &b).unwrap();
+        witness.matches_acquired(&original).unwrap();
     }
 
     #[test]
