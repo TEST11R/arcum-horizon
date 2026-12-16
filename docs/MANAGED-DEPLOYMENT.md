@@ -685,3 +685,8 @@ must be reconciled by reading the existing record, never blind replay.
 No production runtime consumes this selector. Cooperative locking does not
 protect against another program with direct write access to that directory;
 a production anti-rollback anchor remains separate.
+
+The signed inert package can be materialized in a separate disposable
+sandbox directory. The copied manifests remain owner-read-only and the
+ELFs use owner-read-and-execute only; exact package bytes are rechecked and
+synced. This does not choose the release, write service files, or run an ELF.

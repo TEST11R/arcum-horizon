@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -91,25 +91,7 @@ pub fn stage_base(
         .create(&directory)
         .map_err(Error::Io)?;
     let copies = FILES.map(|name| directory.join(name));
-    for ((src, dst), limit) in
-        sources
-            .into_iter()
-            .zip(&copies)
-            .zip([MANIFEST_LEN as u64, 64, ELF_LIMIT, ELF_LIMIT])
-    {
-        let source = components::open_operator_staging(src).map_err(Error::Io)?;
-        let mut out = OpenOptions::new()
-            .mode(0o600)
-            .write(true)
-            .create_new(true)
-            .open(dst)
-            .map_err(Error::Io)?;
-        if io::copy(&mut source.take(limit + 1), &mut out).map_err(Error::Io)? > limit {
-            return Err(Error::Manifest);
-        }
-        out.flush().map_err(Error::Io)?;
-        out.sync_all().map_err(Error::Io)?;
-    }
+    copy_artifacts(sources, &copies, [0o600; 4])?;
     verify_staged_base(&directory, signer, sequence, expected_manifest)?;
     File::open(&directory)
         .and_then(|f| f.sync_all())
@@ -121,6 +103,100 @@ pub fn stage_base(
         directory,
         manifest: expected_manifest,
     })
+}
+
+fn copy_artifacts(
+    sources: [&Path; 4],
+    copies: &[PathBuf; 4],
+    modes: [u32; 4],
+) -> Result<(), Error> {
+    for (((src, dst), limit), mode) in sources
+        .into_iter()
+        .zip(copies)
+        .zip([MANIFEST_LEN as u64, 64, ELF_LIMIT, ELF_LIMIT])
+        .zip(modes)
+    {
+        let source = components::open_operator_staging(src).map_err(Error::Io)?;
+        let mut out = OpenOptions::new()
+            .mode(0o600)
+            .write(true)
+            .create_new(true)
+            .open(dst)
+            .map_err(Error::Io)?;
+        if io::copy(&mut source.take(limit + 1), &mut out).map_err(Error::Io)? > limit {
+            return Err(Error::Manifest);
+        }
+        out.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(Error::Io)?;
+        out.flush().map_err(Error::Io)?;
+        out.sync_all().map_err(Error::Io)?;
+    }
+    Ok(())
+}
+
+/// An executable-mode package copy in a disposable root. No selector or
+/// runtime is connected to it and no privileges are installed.
+pub struct SandboxInstalledBase {
+    directory: PathBuf,
+    release: VerifiedRelease,
+}
+
+impl SandboxInstalledBase {
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+    pub fn release(&self) -> &VerifiedRelease {
+        &self.release
+    }
+}
+
+/// Materialize a previously inert package into a fresh sandbox directory.
+/// Verify both copies, use only private modes, and fsync before returning.
+pub fn materialize_sandbox_base(
+    source: &Path,
+    sandbox_root: &Path,
+    signer: &[u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+) -> Result<SandboxInstalledBase, Error> {
+    let release = verify_staged_base(source, signer, sequence, manifest)?;
+    let root = components::private(sandbox_root, true).map_err(Error::Io)?;
+    if fs::metadata(&root).map_err(Error::Io)?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Manifest);
+    }
+    let id = crate::fresh_ids().map_err(|_| Error::Io(io::Error::other("random unavailable")))?[0];
+    let directory = root.join(format!("install-{:032x}", u128::from_ne_bytes(id)));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .map_err(Error::Io)?;
+    let sources = FILES.map(|name| source.join(name));
+    let copies = FILES.map(|name| directory.join(name));
+    copy_artifacts(
+        sources.each_ref().map(PathBuf::as_path),
+        &copies,
+        [0o400, 0o400, 0o500, 0o500],
+    )?;
+    let paths = ReleasePaths {
+        manifest: &copies[0],
+        signature: &copies[1],
+        ssdb_binary: &copies[2],
+        auth_binary: &copies[3],
+    };
+    if paths
+        .check_staging(signer, sequence)
+        .map_err(Error::Verify)?
+        != manifest
+    {
+        return Err(Error::Manifest);
+    }
+    File::open(&directory)
+        .and_then(|f| f.sync_all())
+        .map_err(Error::Io)?;
+    File::open(root)
+        .and_then(|f| f.sync_all())
+        .map_err(Error::Io)?;
+    Ok(SandboxInstalledBase { directory, release })
 }
 
 /// Reopen the fixed-layout inert candidate and verify its current bytes.
@@ -159,7 +235,6 @@ mod tests {
     use super::*;
     use crate::release::unsigned_manifest;
     use ring::signature::{Ed25519KeyPair, KeyPair};
-    use std::os::unix::fs::PermissionsExt;
 
     fn paths(p: &[PathBuf; 4]) -> ReleasePaths<'_> {
         ReleasePaths {
@@ -212,6 +287,24 @@ mod tests {
             assert_eq!(fs::metadata(copy).unwrap().mode() & 0o177, 0);
         }
         assert!(!root.join("current").exists());
+        let installed =
+            materialize_sandbox_base(staged.directory(), &root, signer, 3, exact).unwrap();
+        assert_eq!(installed.release().manifest_digest(), exact);
+        assert_eq!(
+            fs::metadata(installed.directory().join("ssdb.elf"))
+                .unwrap()
+                .mode()
+                & 0o777,
+            0o500
+        );
+        assert_eq!(
+            fs::metadata(installed.directory().join("base.sig"))
+                .unwrap()
+                .mode()
+                & 0o777,
+            0o400
+        );
+        assert!(!root.join("sandbox-selection.record").exists());
         let received = verify_staged_base(staged.directory(), signer, 3, exact).unwrap();
         assert_eq!(received.manifest_digest(), exact);
         fs::write(staged.directory().join("auth.elf"), b"\x7fELFchanged").unwrap();
