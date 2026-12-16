@@ -235,7 +235,9 @@ impl NativeLabPaths {
     }
 
     pub fn checked_enrollment(&self) -> io::Result<&Path> {
+        private(&self.deployment, true)?;
         private(&self.enrollment, false)?;
+        check_managed_enrollment(&self.deployment, &self.enrollment)?;
         Ok(&self.enrollment)
     }
 
@@ -936,6 +938,7 @@ mod tests {
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let scope = NativeLabPaths::open(&database, &enrollment, &collector).unwrap();
+        assert!(scope.checked_enrollment().is_err());
         assert!(scope
             .check_opened_socket(&enrollment.with_file_name("nsoe.sock"))
             .is_ok());
