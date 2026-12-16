@@ -1,13 +1,16 @@
 //! Signed explicit deltas with a deployment-scoped revision fence.
-use super::{field, Announcement, AppKey, Error, Name, PublisherBinding, CLOCK_SKEW, MAX_AGE};
+use super::{
+    field, Announcement, AppKey, Error, Name, PublisherBinding, Withdrawal, CLOCK_SKEW, MAX_AGE,
+};
 use horizon_store::publication::{AppRevision, MAX_FENCED_PUBLICATIONS};
 use ring::{
-    digest::{digest, SHA256},
+    digest::{digest, Digest, SHA256},
     signature::{UnparsedPublicKey, ED25519},
 };
 use std::collections::BTreeMap;
 
 const DOMAIN: &[u8; 8] = b"HZBDL001";
+const WITHDRAW_DOMAIN: &[u8; 8] = b"HZBWD001";
 
 pub struct BatchEnvelope<'a> {
     pub app: &'a AppKey,
@@ -24,30 +27,56 @@ impl BatchEnvelope<'_> {
         principal: &Name,
         announcements: &[&Announcement<'_>],
     ) -> Result<Vec<u8>, Error> {
+        let members = announcements.iter().map(|item| {
+            (
+                &item.key.app,
+                &item.key.service,
+                item.signing_bytes(principal),
+            )
+        });
+        self.signing_members(principal, DOMAIN, members)
+    }
+
+    /// A withdrawal batch is a separate authorization and signature domain.
+    /// Names omitted from this explicit set are not withdrawn.
+    pub fn signing_withdrawals(
+        &self,
+        principal: &Name,
+        withdrawals: &[&Withdrawal<'_>],
+    ) -> Result<Vec<u8>, Error> {
+        let members = withdrawals.iter().map(|item| {
+            (
+                &item.key.app,
+                &item.key.service,
+                item.signing_bytes(principal),
+            )
+        });
+        self.signing_members(principal, WITHDRAW_DOMAIN, members)
+    }
+
+    fn signing_members<'a>(
+        &self,
+        principal: &Name,
+        domain: &[u8; 8],
+        items: impl ExactSizeIterator<Item = (&'a AppKey, &'a Name, Result<Vec<u8>, Error>)>,
+    ) -> Result<Vec<u8>, Error> {
         if self.revision < 1
             || self.issued_at == 0
             || !self
                 .expires_at
                 .checked_sub(self.issued_at)
                 .is_some_and(|d| (1..=MAX_AGE).contains(&d))
-            || !(1..=MAX_FENCED_PUBLICATIONS).contains(&announcements.len())
+            || !(1..=MAX_FENCED_PUBLICATIONS).contains(&items.len())
         {
             return Err(Error::Denied);
         }
-        let mut members = BTreeMap::new();
-        for item in announcements {
-            if &item.key.app != self.app
-                || members
-                    .insert(
-                        &item.key.service,
-                        digest(&SHA256, &item.signing_bytes(principal)?),
-                    )
-                    .is_some()
-            {
+        let mut members: BTreeMap<&Name, Digest> = BTreeMap::new();
+        for (app, name, signed) in items {
+            if app != self.app || members.insert(name, digest(&SHA256, &signed?)).is_some() {
                 return Err(Error::Denied);
             }
         }
-        let mut bytes = Vec::from(*DOMAIN);
+        let mut bytes = Vec::from(*domain);
         for name in [
             &self.app.zone.tenant,
             &self.app.zone.zone,
@@ -79,13 +108,37 @@ impl BatchEnvelope<'_> {
         signature: &[u8; 64],
         announcements: &[&Announcement<'_>],
     ) -> Result<AppRevision<'_>, Error> {
+        self.verify_payload(tenant, publisher, signature, || {
+            self.signing_bytes(&publisher.principal, announcements)
+        })
+    }
+
+    pub(super) fn verify_withdrawals(
+        &self,
+        tenant: &Name,
+        publisher: &PublisherBinding,
+        signature: &[u8; 64],
+        withdrawals: &[&Withdrawal<'_>],
+    ) -> Result<AppRevision<'_>, Error> {
+        self.verify_payload(tenant, publisher, signature, || {
+            self.signing_withdrawals(&publisher.principal, withdrawals)
+        })
+    }
+
+    fn verify_payload(
+        &self,
+        tenant: &Name,
+        publisher: &PublisherBinding,
+        signature: &[u8; 64],
+        payload: impl FnOnce() -> Result<Vec<u8>, Error>,
+    ) -> Result<AppRevision<'_>, Error> {
         if &self.app.zone.tenant != tenant
             || self.app != &publisher.app
             || publisher.signing_key == [0; 32]
         {
             return Err(Error::Denied);
         }
-        let bytes = self.signing_bytes(&publisher.principal, announcements)?;
+        let bytes = payload()?;
         UnparsedPublicKey::new(&ED25519, publisher.signing_key)
             .verify(&bytes, signature)
             .map_err(|_| Error::Denied)?;
