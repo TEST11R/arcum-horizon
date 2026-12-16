@@ -33,9 +33,16 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
     membership = mode.startswith("membership-")
     action = MEMBERSHIP if membership else REVISION if revision else WITHDRAW if withdraw else PUBLISH if publish else ACTION
     resource = MEMBERSHIP_RESOURCE if membership else REVISION_RESOURCE if revision else RESOURCE
-    echoed_resource = resource + "-foreign" if mode in {"revision-wrong-deployment", "read-wrong-service", "membership-other-deployment"} else resource
-    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION, "read-revision-token": REVISION, "membership-revision-token": REVISION, "read-membership-token": MEMBERSHIP}.get(mode, action)
-    echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH, "revision-service-echo": ACTION, "membership-revision-echo": REVISION}.get(mode, action)
+    gateway = mode.startswith("gateway-")
+    kind = mode.split("-")[1] if gateway else None
+    if gateway:
+        namespace = "route" if kind in {"publish", "withdraw"} else "domain"
+        action = f"mcp.horizon.gateway.{namespace}.{kind}"
+        digest = "08" if namespace == "route" else "07"
+        resource = f"horizon.gateway.{namespace}/" + digest * 32
+    echoed_resource = resource + "-foreign" if mode in {"revision-wrong-deployment", "read-wrong-service", "membership-other-deployment", "gateway-publish-wrong-resource"} else resource
+    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION, "read-revision-token": REVISION, "membership-revision-token": REVISION, "read-membership-token": MEMBERSHIP, "gateway-renew-wrong-token": "mcp.horizon.gateway.domain.reserve", "gateway-read-publish-token": "mcp.horizon.gateway.route.publish"}.get(mode, action)
+    echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH, "revision-service-echo": ACTION, "membership-revision-echo": REVISION, "gateway-publish-wrong-action": "mcp.horizon.gateway.route.withdraw"}.get(mode, action)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -104,6 +111,8 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 args.append("--revision")
             if membership:
                 args.append("--membership-reused" if mode == "membership-reused-proof" else "--membership")
+            if gateway:
+                args.append("--gateway-revoke-reused" if mode == "gateway-revoke-reused-proof" else f"--gateway-{kind}")
             result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)
         finally:
             server.shutdown()
@@ -155,6 +164,14 @@ def main():
             ("membership-revision-echo", "deny:WrongScope", full),
             ("membership-reused-proof", "deny:InvalidRequest", []),
             ("read-membership-token", "deny:WrongScope", inspect),
+            ("gateway-reserve-allow", "allow:gateway", full),
+            ("gateway-renew-wrong-token", "deny:WrongScope", inspect),
+            ("gateway-publish-wrong-resource", "deny:WrongScope", full),
+            ("gateway-publish-wrong-action", "deny:WrongScope", full),
+            ("gateway-revoke-reused-proof", "deny:InvalidRequest", []),
+            ("gateway-read-publish-token", "deny:WrongScope", inspect),
+            ("gateway-withdraw-allow", "allow:gateway", full),
+
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)
 

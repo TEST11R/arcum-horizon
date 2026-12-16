@@ -1,5 +1,5 @@
 //! Lab fixture, fixed synthetic subject and operation; never takes real credentials.
-use horizon_auth::{Client, Proofs};
+use horizon_auth::{Client, GatewayAction, Proofs};
 use horizon_core::catalogue::{AppKey, Name, ServiceKey, ZoneKey};
 use std::{env, fs, net::Ipv4Addr};
 
@@ -16,7 +16,18 @@ fn main() {
     let membership = args
         .get(2)
         .is_some_and(|mode| mode.starts_with("--membership"));
-    assert!(args.len() == 2 || publish || withdraw || revision || membership);
+    let gateway = args.get(2).and_then(|mode| {
+        Some(match mode.as_str() {
+            "--gateway-reserve" => GatewayAction::ReserveDomain,
+            "--gateway-renew" => GatewayAction::RenewDomain,
+            "--gateway-revoke-reused" => GatewayAction::RevokeDomain,
+            "--gateway-publish" => GatewayAction::PublishRoute,
+            "--gateway-withdraw" => GatewayAction::WithdrawRoute,
+            "--gateway-read" => GatewayAction::ReadDomain,
+            _ => return None,
+        })
+    });
+    assert!(args.len() == 2 || publish || withdraw || revision || membership || gateway.is_some());
     let addr: std::net::SocketAddrV4 = args[0].parse().expect("loopback address");
     assert_eq!(*addr.ip(), Ipv4Addr::LOCALHOST);
     let origin = format!("https://{addr}");
@@ -46,17 +57,37 @@ fn main() {
     let proofs = Proofs {
         introspect: Some("proof-introspect"),
         authorize: Some(
-            if args
-                .get(2)
-                .is_some_and(|mode| mode == "--membership-reused")
-            {
+            if args.get(2).is_some_and(|mode| {
+                matches!(
+                    mode.as_str(),
+                    "--membership-reused" | "--gateway-revoke-reused"
+                )
+            }) {
                 "proof-introspect"
             } else {
                 "proof-authorize"
             },
         ),
     };
-    let result = if publish {
+    let result = if let Some(action) = gateway {
+        let digest = if action.route_scope() {
+            [8; 32]
+        } else {
+            [7; 32]
+        };
+        client
+            .gateway_authorize(
+                "at_fixture",
+                &name("app-1"),
+                &key.app.zone.tenant,
+                (action, digest),
+                proofs,
+            )
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                "gateway".to_owned()
+            })
+    } else if publish {
         client
             .catalogue_publish("at_fixture", &name("app-1"), &key, proofs)
             .map(|decision| {

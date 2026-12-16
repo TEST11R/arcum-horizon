@@ -1,0 +1,12 @@
+stage	command	exit	result
+sync	authenticated branch verification and exact local Git tree	0	parent 233b1b47075af2458057b4180d1b04cf47649d23; tree bb325b549e4cdd2ecc52639e61151d165f6f0873
+auth-source	read pinned Arcum Auth authority authorize / valid_pattern	0	92272950898602ae463ea1f7c25468e409ca6694; canonical tool scopes, tenant policy/Cedar and 128-byte resource bound
+intermediate-1	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 265ca5d52e71b66452494b1b3d10d4bb96566ea94522d9be3ca9cd879eaad3f0
+intermediate-2	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 7026aef6d8bff0b2effddcb6f08ceef6ccc79e52c5889fed8f506364cf145ea4
+intermediate-3	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 a8a8723b67a62be18905e32ed8045d88674cf975bf5ae63b70b3459cc0f51546
+intermediate-4	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 9629b6d39e379719c4963c09238ba451b65a6e67f4cbe3cf217940101fc9e3fd
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	53 tests, 1 live descriptor ignored, strict Clippy, 34 synthetic Auth TLS cases; SHA256 930f0014be96e27dd15981ad9feba1df0425a5a1386d51c52f96ac38f2e01539
+core	sh scripts/build-local.sh	0	33 tests and offline workspace build; SHA256 bb7ef7daf69b48eef945d74d5ea156e678d36207cb54d26e0737cb9beb0c2b67
+store	sh scripts/test-ssdb-catalogue.sh --compile-only	0	48 tests and strict Clippy; native registry fixture compiled only; SHA256 4269c862dd2237a1e1c0bb0e7da43a61c1029a8d4f3f75eef2f7f31232ab85d3
+syntax	rustfmt --check; python3 -m py_compile; git diff --check	0	touched Rust and fixture syntax and patch validation
+live	not run	n/a	sandbox only; no actual Auth policy grants, native reservation/publish, DNS or deployments; 0/11 formal acceptance

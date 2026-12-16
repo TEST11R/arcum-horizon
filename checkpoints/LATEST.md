@@ -1,7 +1,6 @@
-# Current checkpoint: HZ-049
+# Current checkpoint: HZ-050
 
-See [HZ-049](HZ-049.md) and [test evidence](evidence/HZ-049/results.tsv).
-The private native registry encodes exact route commitments and revokes a
-domain and all its routes with one version-checked update. Operator
-authorization, live registry qualification and public serving are open.
-Formal acceptance is 0/11.
+See [HZ-050](HZ-050.md) and [test evidence](evidence/HZ-050/results.tsv).
+Private gateway management uses scoped Arcum Auth decisions alongside
+exact signed domain evidence and version-checked native registry updates.
+No live service was changed; formal acceptance is 0/11.

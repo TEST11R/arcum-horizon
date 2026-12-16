@@ -233,11 +233,18 @@ fn disclose<T>(
     decision: &GatewayDecision,
     read: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    if !current(decision, None) {
+    disclose_if(|| current(decision, None), read)
+}
+
+fn disclose_if<T>(
+    current: impl Fn() -> bool,
+    read: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if !current() {
         return Err(Error::Denied);
     }
     let result = read();
-    if !current(decision, None) {
+    if !current() {
         return Err(Error::Denied);
     }
     result
@@ -273,4 +280,35 @@ fn ids<const N: usize>() -> Result<[[u8; 16]; N], Error> {
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn expired_management_read_does_not_release_a_row_or_absence() {
+        assert_eq!(
+            disclose_if::<()>(|| false, || panic!("must not read")),
+            Err(Error::Denied)
+        );
+        for data in [None, Some("route")] {
+            let authorized = Cell::new(true);
+            assert_eq!(
+                disclose_if(
+                    || authorized.get(),
+                    || {
+                        authorized.set(false);
+                        Ok(data)
+                    }
+                ),
+                Err(Error::Denied)
+            );
+        }
+        assert_eq!(
+            disclose_if(|| true, || Ok(Some("route"))),
+            Ok(Some("route"))
+        );
+    }
 }

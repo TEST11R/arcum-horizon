@@ -120,3 +120,30 @@ configuration digest to an approved live route. Do not give its enrollment
 to applications. Separate write authorization and verified readback are
 required before using the snapshot as runtime input. No listener, public
 DNS, application credentials or provider configuration was created.
+
+### Separately authorized private gateway management (HZ-050)
+
+The local Central coordinator uses Arcum Auth for each private registry call.
+Tokens and independent proofs are required for the exact action and exact
+resource. The tenant/principal and configured Auth audience come from trusted
+local session configuration, not caller-controlled headers.
+
+- Domain actions: `mcp.horizon.gateway.domain.read`, `.reserve`, `.renew`,
+  and `.revoke`. Route actions: `mcp.horizon.gateway.route.publish` and
+  `.withdraw`. Tokens for one action cannot authorize another.
+- The policy resource is `horizon.gateway.domain/<hex scope digest>` or
+  `horizon.gateway.route/<hex scope digest>`. Central hashes bounded,
+  length-framed tenant and canonical host; the route scope additionally
+  includes its exact method and path. This keeps resource identifiers under
+  the pinned Auth limit without merging distinct names or long paths.
+- Reservation and renewal also require current signed ownership evidence
+  for the exact owner and hostname. Store callbacks check current evidence
+  immediately before sending each native write. A read checks expiry before
+  and after obtaining the row. A lost or rejected write is not replayed.
+
+This is not an actual transport authorization or a signed route-configuration
+admission. A digest pointer cannot grant forwarding, domain administration
+cannot publish arbitrary routes, and no public endpoint was opened. The
+independent Auth client protocol is tested with loopback TLS; actual policy
+installation, running Auth/SSDB, and provider and application qualification
+remain outstanding.
