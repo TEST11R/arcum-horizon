@@ -476,3 +476,8 @@ The operator session issues a one-use launch offer for an eligible role.
 The offer is local, expires after 30 seconds, and is consumed before
 any launch result can occur. A new offer or a fresh probe invalidates
 the previous offer. The signed deployment still checks eligibility again.
+
+For shutdown, begin with a separate explicit request. The local session
+then reports progress and issues a short-lived stop offer only for the
+currently eligible owned invocation. A replacement child or another
+component cannot use that offer. Applying it still does not prove exit.

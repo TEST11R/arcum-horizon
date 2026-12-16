@@ -3,11 +3,11 @@ use crate::{
     components::{AuthProbeError, NativeCanary, SsdbProbeError},
     deployment::{
         AuthChallenge, BaseInspection, DeploymentPaths, LaunchPreflight, LaunchTarget, OpenError,
-        OperatorPolicy, SignedDeployment,
+        OperatorPolicy, ShutdownAdvance, ShutdownProgress, SignedDeployment,
     },
     supervisor,
 };
-use horizon_core::managed::Instance;
+use horizon_core::managed::{Component, Instance};
 use std::time::{Duration, Instant};
 
 const OFFER_LIFETIME: Duration = Duration::from_secs(30);
@@ -17,6 +17,14 @@ const OFFER_LIFETIME: Duration = Duration::from_secs(30);
 pub struct LaunchOffer {
     id: [u8; 16],
     pub target: LaunchTarget,
+}
+
+/// Consent to stop one exact locally owned invocation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StopOffer {
+    id: [u8; 16],
+    pub component: Component,
+    pub instance: Instance,
 }
 
 struct PendingOffer<T> {
@@ -63,6 +71,7 @@ pub struct OperatorSession {
     started: Instant,
     deployment: SignedDeployment,
     pending_launch: Option<PendingOffer<LaunchTarget>>,
+    pending_stop: Option<PendingOffer<(Component, Instance)>>,
 }
 
 impl OperatorSession {
@@ -76,6 +85,7 @@ impl OperatorSession {
             started: Instant::now(),
             deployment,
             pending_launch: None,
+            pending_stop: None,
         })
     }
 
@@ -111,6 +121,46 @@ impl OperatorSession {
         self.deployment.launch_approved(offer.target, self.now_ms())
     }
 
+    /// Close the operator session to further launches and fresh app probes.
+    /// This is not permission to signal any child.
+    pub fn begin_shutdown(&mut self) {
+        self.pending_launch = None;
+        self.pending_stop = None;
+        self.deployment.begin_shutdown();
+    }
+
+    pub fn shutdown_progress(&mut self) -> ShutdownProgress {
+        self.deployment.shutdown_progress(self.now_ms())
+    }
+
+    pub fn offer_stop(&mut self) -> Result<StopOffer, supervisor::Error> {
+        self.pending_stop = None;
+        let ShutdownProgress::StopEligible(component, instance) = self.shutdown_progress() else {
+            return Err(supervisor::Error::NotAllowed);
+        };
+        let [id, _] = crate::fresh_ids().map_err(|_| supervisor::Error::RandomUnavailable)?;
+        self.pending_stop = Some(PendingOffer::offer(
+            id,
+            (component, instance),
+            Instant::now(),
+        )?);
+        Ok(StopOffer {
+            id,
+            component,
+            instance,
+        })
+    }
+
+    pub fn stop_approved(
+        &mut self,
+        offer: StopOffer,
+    ) -> Result<ShutdownAdvance, supervisor::Error> {
+        let target = (offer.component, offer.instance);
+        PendingOffer::consume(&mut self.pending_stop, offer.id, target, Instant::now())?;
+        self.deployment
+            .advance_shutdown(Some(target), self.now_ms())
+    }
+
     pub fn probe_ssdb(&mut self, instance: Instance) -> Result<(), SsdbProbeError> {
         self.pending_launch = None;
         self.deployment.probe_ssdb(instance, self.now_ms())
@@ -133,6 +183,26 @@ fn millis(elapsed: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_offer_names_the_invocation_not_just_the_component() {
+        let now = Instant::now();
+        let old = Instance {
+            digest: [8; 32],
+            run_id: std::num::NonZeroU128::MIN,
+        };
+        let replacement = Instance {
+            run_id: std::num::NonZeroU128::new(2).unwrap(),
+            ..old
+        };
+        let mut stop = Some(PendingOffer::offer([3; 16], (Component::Auth, old), now).unwrap());
+        assert!(
+            PendingOffer::consume(&mut stop, [3; 16], (Component::Auth, replacement), now).is_err()
+        );
+        assert!(PendingOffer::consume(&mut stop, [3; 16], (Component::Ssdb, old), now).is_err());
+        PendingOffer::consume(&mut stop, [3; 16], (Component::Auth, old), now).unwrap();
+        assert!(PendingOffer::consume(&mut stop, [3; 16], (Component::Auth, old), now).is_err());
+    }
 
     #[test]
     fn one_use_offer_rejects_replacements_and_expiry() {

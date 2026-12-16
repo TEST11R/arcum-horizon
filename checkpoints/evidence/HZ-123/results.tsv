@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	93 library and 1 CLI; wrong/replacement invocation and replay refused; strict Clippy and 42 isolated TLS cases
