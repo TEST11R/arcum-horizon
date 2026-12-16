@@ -652,3 +652,8 @@ fixture separately runs the official SSDB backup and restore into a new
 application enrollment and compares the recovered descriptor's row
 family and shape. Neither a matching hash nor that fixture proves live
 row continuity or licenses restoring any existing application in place.
+
+`stage_base` copies a signed base into a fresh private directory, checks
+the copy against the independent manifest digest and fsyncs the files and
+directories. All files are non-executable, and nothing is selected or
+started. An incomplete staging directory is not a valid installation.
