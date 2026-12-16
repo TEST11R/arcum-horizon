@@ -12,6 +12,7 @@ import time
 AUD = "https://central.example.test/catalogue"
 ACTION = "mcp.horizon.catalogue.read"
 PUBLISH = "mcp.horizon.catalogue.publish"
+WITHDRAW = "mcp.horizon.catalogue.withdraw"
 RESOURCE = "horizon.catalogue/owner/EU1/shop/one/items"
 
 
@@ -23,7 +24,10 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
     seen = []
     issues = []
     publish = mode.startswith("publish-")
-    action = PUBLISH if publish else ACTION
+    withdraw = mode.startswith("withdraw-")
+    action = WITHDRAW if withdraw else PUBLISH if publish else ACTION
+    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH}.get(mode, action)
+    echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH}.get(mode, action)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -63,7 +67,7 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 elif mode == "inactive":
                     self.data(dict(active=False))
                 else:
-                    self.data(dict(active=True, tenant="owner", principal_id="app-1", scope=ACTION if mode == "publish-read-token" else action,
+                    self.data(dict(active=True, tenant="owner", principal_id="app-1", scope=scope,
                                    exp=int(time.time())+120, aud=["https://outside.example.test"] if mode == "audience" else [AUD]))
             elif self.path == "/v1/authorize" and data == {"action": action, "resource": RESOURCE}:
                 if mode == "redirect":
@@ -71,7 +75,7 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 elif mode == "revoked":
                     self.data(dict(error="unauthenticated"), 401)
                 else:
-                    self.data(dict(id="dec_fixture", effect="allow", policy_version="v1", action=ACTION if mode == "publish-read-echo" else action,
+                    self.data(dict(id="dec_fixture", effect="allow", policy_version="v1", action=echo,
                                    resource=RESOURCE, tenant="owner", obligations=[],
                                    reason="x"*9000 if mode == "oversized" else "policy", cache_ms=60000))
             else:
@@ -86,6 +90,8 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
             args = [probe, f"127.0.0.1:{server.server_port}", "--untrusted" if mode == "no-ca" else str(directory/"ca.pem")]
             if publish:
                 args.append("--publish")
+            if withdraw:
+                args.append("--withdraw")
             result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)
         finally:
             server.shutdown()
@@ -122,6 +128,9 @@ def main():
             ("publish-allow", "allow:dec_fixture", full),
             ("publish-read-token", "deny:WrongScope", inspect),
             ("publish-read-echo", "deny:WrongScope", full),
+            ("withdraw-allow", "allow:withdraw", full),
+            ("withdraw-publish-token", "deny:WrongScope", inspect),
+            ("withdraw-publish-echo", "deny:WrongScope", full),
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)
 

@@ -1,0 +1,11 @@
+phase	command	exit	result
+source	git write-tree --missing-ok (baseline index)	0	matches parent tree 4a3f12656993c8e4b41c85fbf1c9a436162369c7
+toolchain	sha256sum -c official Rust 1.89.0 component archives; install under workspace	0	rustc, std, cargo, rustfmt, clippy
+dependency-warm	initial test-central-read.sh with isolated locked Cargo fetch	101	intermediate nested module not copied by runner; moved to the runner's flat source layout before final verification
+core	sh scripts/build-local.sh	0	24 Rust tests passed and existing contract checks
+central	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	0	33 passed, 1 live test ignored; strict Clippy and 15 loopback TLS cases
+auth	scripts/fixtures/auth_tls_contract.py via test-central-read.sh	0	withdraw allowed; publish-only token and wrong echoed action rejected
+native-client	SSDB_SOURCE=<pinned checkout> sh scripts/test-ssdb-catalogue.sh --compile-only	0	27 passed; optimized fixture and strict Clippy; no native socket calls
+syntax	rustfmt --check; sh -n on three runners; python3 -m py_compile scripts/fixtures/auth_tls_contract.py	0	format and syntax valid
+native-withdrawal	scripts/test-ssdb-catalogue.sh (live)	NOT_RUN	rollback on reused publication nonce; tombstone and receipt after restart require an approved socket-capable lab
+production	real Arcum Auth policy and SSDB deployment	NOT_RUN	no deploy; acceptance still 0/11

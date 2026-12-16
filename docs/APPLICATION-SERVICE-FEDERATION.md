@@ -122,3 +122,21 @@ enrollment must be provisioned with native request/size budgets sufficient
 for the chosen batch; there is no automatic budget expansion. Omitted
 services are unaffected. This is not an app-wide snapshot or an
 execution grant.
+
+### Explicit service withdrawal
+
+Central treats withdrawal as its own signed object (`HZWDW001`) and
+requires an exact `mcp.horizon.catalogue.withdraw` decision, not a
+directory-read or metadata-publish grant. The signature binds the
+publisher, complete service identity, successor revision, nonce and
+freshness window. The caller supplies the distinct Auth proofs and a
+trusted reserved receipt row. An omitted service is never withdrawn.
+
+The native write compares the currently active row version, keeps the
+existing manifest, changes the row to a tombstone, and reserves the
+app-scoped nonce in the same atomic transaction. Withdrawal does not
+remove a deployment, revoke destination credentials, change routes or
+make the service name reusable. Inspections need fresh withdrawal
+authorization and are read-only; none of their outcomes permit replay.
+No withdrawal policy, listener, snapshot replacement or external
+gateway is enabled by this change.

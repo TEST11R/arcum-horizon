@@ -11,7 +11,8 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     assert!(matches!(args.len(), 2 | 3));
     let publish = args.get(2).is_some_and(|mode| mode == "--publish");
-    assert!(args.len() == 2 || publish);
+    let withdraw = args.get(2).is_some_and(|mode| mode == "--withdraw");
+    assert!(args.len() == 2 || publish || withdraw);
     let addr: std::net::SocketAddrV4 = args[0].parse().expect("loopback address");
     assert_eq!(*addr.ip(), Ipv4Addr::LOCALHOST);
     let origin = format!("https://{addr}");
@@ -48,6 +49,13 @@ fn main() {
             .map(|decision| {
                 assert!(decision.is_unexpired());
                 decision.id().to_owned()
+            })
+    } else if withdraw {
+        client
+            .catalogue_withdraw("at_fixture", &name("app-1"), &key, proofs)
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                "withdraw".to_owned()
             })
     } else {
         client

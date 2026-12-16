@@ -60,6 +60,62 @@ fn run() -> Result<(), Error> {
         max_payload_bytes: 64,
     };
     match action.as_str() {
+        "withdrawal-atomic" | "withdrawal-reopen" => {
+            key.service = name("withdrawn-item");
+            let n = |value| NonZeroU64::new(value).unwrap();
+            let created = Publication {
+                service: &key,
+                revision: 1,
+                nonce: [110; 16],
+                digest: [111; 32],
+            };
+            let withdrawn = Publication {
+                revision: 2,
+                nonce: [112; 16],
+                digest: [113; 32],
+                ..created
+            };
+            if action == "withdrawal-atomic" {
+                store.commit_publication(
+                    [101; 16],
+                    Target::Create(n(71)),
+                    n(72),
+                    &created,
+                    &manifest,
+                )?;
+                let current = store
+                    .read([102; 16], [103; 16], &key)?
+                    .expect("created row");
+                let crossed = Publication {
+                    nonce: created.nonce,
+                    ..withdrawn
+                };
+                assert_eq!(
+                    store.commit_withdrawal([104; 16], &current, n(73), &crossed),
+                    Err(Error::Rejected)
+                );
+                assert!(store
+                    .read([105; 16], [106; 16], &key)?
+                    .expect("active after rejected commit")
+                    .active());
+                store.commit_withdrawal([107; 16], &current, n(73), &withdrawn)?;
+            }
+            let (a, b, c, d) = if action == "withdrawal-atomic" {
+                (108, 109, 110, 111)
+            } else {
+                (112, 113, 114, 115)
+            };
+            let current = store
+                .read([a; 16], [b; 16], &key)?
+                .expect("durable tombstone");
+            assert_eq!(current.revision(), 2);
+            assert!(current.current_service().is_none());
+            assert_eq!(
+                store.inspect_publication([c; 16], [d; 16], &withdrawn)?,
+                ReceiptState::Exact
+            );
+            println!("{action}-ok");
+        }
         "publication-batch" => {
             let key_for = |service| ServiceKey {
                 service: name(service),

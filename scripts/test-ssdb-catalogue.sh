@@ -140,6 +140,7 @@ start
 "$probe" create-update "$owner"
 "$probe" publication-atomic "$publisher"
 "$probe" publication-batch "$publisher"
+"$probe" withdrawal-atomic "$publisher"
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
 "$probe" intent-insert "$intent_owner"
@@ -150,6 +151,7 @@ stop
 start
 "$probe" restart-read-withdraw "$owner"
 "$probe" publication-reopen "$publisher"
+"$probe" withdrawal-reopen "$publisher"
 "$probe" nonce-restart "$nonce_owner"
 "$probe" zone-retire "$zones"
 "$probe" intent-restart "$intent_owner"
