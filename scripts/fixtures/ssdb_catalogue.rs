@@ -1185,6 +1185,13 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
     let row = NonZeroU64::new(101).unwrap();
     match action {
         "zone-enrollment" => println!("zone-native-private-table-shape"),
+        "zone-id-boundary" => {
+            assert_eq!(store.register([0; 16], row, &zone), Err(Error::Rejected));
+            for (locate, read) in invalid_read_id_pairs() {
+                assert_eq!(store.read(locate, read, &zone.key), Err(Error::Rejected));
+            }
+            println!("zone-invalid-native-ids-denied-before-io");
+        }
         "zone-register" => {
             store.register([61; 16], row, &zone)?;
             let mut alias = zone.clone();
@@ -1283,6 +1290,17 @@ fn intent_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), E
     let row = NonZeroU64::new(120).unwrap();
     match action {
         "intent-enrollment" => println!("intent-native-private-table-shape"),
+        "intent-id-boundary" => {
+            assert_eq!(store.record([0; 16], row, &r), Err(Error::Rejected));
+            let b = &r.binding;
+            for (locate, read) in invalid_read_id_pairs() {
+                assert!(matches!(
+                    store.load(locate, read, &b.scope.service.app, b.intent_nonce),
+                    Err(Error::Rejected)
+                ));
+            }
+            println!("intent-invalid-native-ids-denied-before-io");
+        }
         "intent-insert" => {
             let bound = r.binding.scope.destination.tenant.clone();
             r.binding.scope.destination.tenant = n("tenant-b");
@@ -1568,4 +1586,8 @@ fn main() {
         eprintln!("Central Horizon native catalogue fixture: {error:?}");
         std::process::exit(1);
     }
+}
+
+fn invalid_read_id_pairs() -> [([u8; 16], [u8; 16]); 3] {
+    [([0; 16], [1; 16]), ([1; 16], [0; 16]), ([2; 16], [2; 16])]
 }
