@@ -276,3 +276,17 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --cached --check` — 0.
 
 Next builder: continue H07/H08 authenticated Central-to-Mini handoff and worker isolation. Verify real revocation and read-only receipt reconciliation in an authorized lab, preserving unknown outcomes and upstream release gates. HZ-145 does not restore data or prove native schema types. Formal acceptance 0/11.
+
+## Workforce freshness denial after HZ-146
+
+Canonical parent `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation merge `5b712c3a26d5138cbb2a0a25138b5fb47aaa1061`. Assignment and heartbeat now latch a failed clock, backwards time, expired authorization or failed freshness check for the entire operation. Subsequent checks cannot revive it. The tests exercise backward and recovering time, failed validity and clock errors. This does not establish current revocation after an Auth decision or atomic placement fencing across tables. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`, GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands after `source /workspace/env` from repository root:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 17 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `sh scripts/test-central-read.sh --offline-only` — 0, 111 main library tests passed with 3 ignored, 1 CLI test and separately selected native fixture passed, strict Clippy passed. No listener.
+- `git diff --cached --check` — 0.
+
+Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation and independently authorized revocation and receipt reconciliation. Verify live Auth and native service exchanges in a permitted lab, never replay unknown writes, and respect upstream ANP and ZERO release gates. Formal acceptance remains 0/11.
