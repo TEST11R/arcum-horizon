@@ -36,6 +36,8 @@ pub mod migration_checkpoint;
 #[cfg(target_os = "linux")]
 pub mod operator;
 #[cfg(target_os = "linux")]
+pub mod operator_plan;
+#[cfg(target_os = "linux")]
 pub mod release;
 pub mod supervisor;
 

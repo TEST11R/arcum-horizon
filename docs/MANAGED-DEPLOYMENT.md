@@ -494,3 +494,8 @@ root-controlled signed release and the offline native provisioning. It
 keeps verified package descriptors open during provisioning checks and
 does not fall back to private staging. Its output is preflight evidence
 only, not a startup or row test.
+
+The strict `HZOPLAN1` parser accepts only ordered, non-secret fields for
+the base manifest digest, signer, exact role paths and native scope. It
+rejects extra fields (including credentials), path aliases and overlapping
+roles. Parsing alone performs no I/O and supplies no operating authority.

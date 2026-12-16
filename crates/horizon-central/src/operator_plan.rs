@@ -1,0 +1,185 @@
+//! Bounded, non-secret operator configuration. Parsing performs no I/O
+//! and is not authorization. Trusted file custody is checked separately.
+use crate::deployment::{NativeCatalogueLayout, NativeProvisioning, ReleasePaths};
+use horizon_core::catalogue::Name;
+use std::path::{Component, Path, PathBuf};
+
+pub const MAX_PLAN_BYTES: usize = 8192;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlanError {
+    Syntax,
+}
+
+/// Exact proposed Base release and its two private native enrollments.
+pub struct OperatorPlan {
+    sequence: u64,
+    signer: [u8; 32],
+    manifest_digest: [u8; 32],
+    manifest: PathBuf,
+    signature: PathBuf,
+    ssdb_binary: PathBuf,
+    auth_binary: PathBuf,
+    ssdb: PathBuf,
+    auth: PathBuf,
+    auth_enrollment: PathBuf,
+    catalogue_enrollment: PathBuf,
+    tenant: Name,
+    layout: NativeCatalogueLayout,
+}
+
+impl OperatorPlan {
+    pub fn parse(input: &str) -> Result<Self, PlanError> {
+        if input.len() > MAX_PLAN_BYTES || !input.ends_with('\n') {
+            return Err(PlanError::Syntax);
+        }
+        let mut lines = input[..input.len() - 1].split('\n');
+        if lines.next() != Some("HZOPLAN1") {
+            return Err(PlanError::Syntax);
+        }
+        let mut field = |key: &str| -> Result<&str, PlanError> {
+            let (name, value) = lines
+                .next()
+                .and_then(|line| line.split_once('='))
+                .ok_or(PlanError::Syntax)?;
+            if name != key || value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_graphic())
+            {
+                return Err(PlanError::Syntax);
+            }
+            Ok(value)
+        };
+        let number = field("sequence")?;
+        let sequence = number.parse::<u64>().map_err(|_| PlanError::Syntax)?;
+        if sequence == 0 || sequence.to_string() != number {
+            return Err(PlanError::Syntax);
+        }
+        let signer = hex32(field("release_key")?)?;
+        let manifest_digest = hex32(field("manifest_sha256")?)?;
+        let manifest = path(field("manifest")?)?;
+        let signature = path(field("signature")?)?;
+        let ssdb_binary = path(field("ssdb_binary")?)?;
+        let auth_binary = path(field("auth_binary")?)?;
+        let ssdb = path(field("ssdb_state")?)?;
+        let auth = path(field("auth_state")?)?;
+        let auth_enrollment = path(field("auth_connection")?)?;
+        let catalogue_enrollment = path(field("catalogue_connection")?)?;
+        let tenant = Name::parse(field("tenant")?).map_err(|_| PlanError::Syntax)?;
+        let layout = match field("layout")? {
+            "classic" => NativeCatalogueLayout::Classic,
+            "membership" => NativeCatalogueLayout::Membership,
+            _ => return Err(PlanError::Syntax),
+        };
+        if lines.next().is_some()
+            || ssdb.starts_with(&auth)
+            || auth.starts_with(&ssdb)
+            || auth_enrollment == catalogue_enrollment
+            || ssdb_binary == auth_binary
+            || manifest == signature
+        {
+            return Err(PlanError::Syntax);
+        }
+        Ok(Self {
+            sequence,
+            signer,
+            manifest_digest,
+            manifest,
+            signature,
+            ssdb_binary,
+            auth_binary,
+            ssdb,
+            auth,
+            auth_enrollment,
+            catalogue_enrollment,
+            tenant,
+            layout,
+        })
+    }
+
+    pub fn release_pins(&self) -> (u64, &[u8; 32], &[u8; 32]) {
+        (self.sequence, &self.signer, &self.manifest_digest)
+    }
+
+    pub fn release_paths(&self) -> ReleasePaths<'_> {
+        ReleasePaths {
+            manifest: &self.manifest,
+            signature: &self.signature,
+            ssdb_binary: &self.ssdb_binary,
+            auth_binary: &self.auth_binary,
+        }
+    }
+
+    pub fn native(&self) -> NativeProvisioning<'_> {
+        NativeProvisioning {
+            ssdb: &self.ssdb,
+            auth: &self.auth,
+            auth_enrollment: &self.auth_enrollment,
+            catalogue_enrollment: &self.catalogue_enrollment,
+            tenant: self.tenant.clone(),
+            layout: self.layout,
+        }
+    }
+}
+
+fn path(raw: &str) -> Result<PathBuf, PlanError> {
+    let p = Path::new(raw);
+    let normalized: PathBuf = p.components().collect();
+    if !p.is_absolute()
+        || p.parent().is_none()
+        || normalized.as_os_str() != p.as_os_str()
+        || p.components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(PlanError::Syntax);
+    }
+    Ok(normalized)
+}
+
+fn hex32(raw: &str) -> Result<[u8; 32], PlanError> {
+    let wire = raw.as_bytes();
+    if wire.len() != 64 {
+        return Err(PlanError::Syntax);
+    }
+    let hex = |digit| match digit {
+        b'0'..=b'9' => Ok(digit - b'0'),
+        b'a'..=b'f' => Ok(digit - b'a' + 10),
+        _ => Err(PlanError::Syntax),
+    };
+    let mut value = [0; 32];
+    for (out, pair) in value.iter_mut().zip(wire.chunks_exact(2)) {
+        *out = hex(pair[0])? << 4 | hex(pair[1])?;
+    }
+    if value == [0; 32] {
+        return Err(PlanError::Syntax);
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft() -> String {
+        format!("HZOPLAN1\nsequence=5\nrelease_key={}\nmanifest_sha256={}\nmanifest=/srv/releases/base\nsignature=/srv/releases/proof\nssdb_binary=/srv/releases/ssdb\nauth_binary=/srv/releases/auth\nssdb_state=/var/lib/central-db\nauth_state=/var/lib/central-auth\nauth_connection=/var/lib/central-db/apps/auth/connection\ncatalogue_connection=/var/lib/central-db/apps/catalogue/connection\ntenant=example\nlayout=classic\n", "12".repeat(32), "34".repeat(32))
+    }
+
+    #[test]
+    fn strict_plan_has_no_room_for_extra_fields_or_aliased_paths() {
+        let input = draft();
+        let parsed = OperatorPlan::parse(&input).unwrap();
+        assert_eq!(parsed.release_pins(), (5, &[0x12; 32], &[0x34; 32]));
+        assert_eq!(parsed.native().layout, NativeCatalogueLayout::Classic);
+        for bad in [
+            input.replace("sequence=5", "sequence=05"),
+            input.replace("/srv/releases/base", "/srv/releases/../base"),
+            input.replace("/srv/releases/base", "/srv//releases/base"),
+            input.replace("/var/lib/central-auth", "/var/lib/central-db/auth"),
+            input.replace("apps/catalogue", "apps/auth"),
+            input.replace("layout=classic", "layout=automatic"),
+            input.replace('\n', "\r\n"),
+            input.clone() + "token=fixture\n",
+            input.clone() + &"A".repeat(MAX_PLAN_BYTES),
+        ] {
+            assert!(matches!(OperatorPlan::parse(&bad), Err(PlanError::Syntax)));
+        }
+    }
+}

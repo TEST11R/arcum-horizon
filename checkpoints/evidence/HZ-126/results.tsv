@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	95 library and 1 CLI; strict parser tests, strict Clippy and 42 isolated TLS cases
