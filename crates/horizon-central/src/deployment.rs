@@ -607,6 +607,48 @@ fn dispatch_shutdown(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeCatalogueLayout {
+    Classic,
+    Membership,
+}
+
+/// Check only native provisioning while holding temporary cooperative
+/// scope locks. No signed package is admitted, no process is started and
+/// no native request is sent. Absence of sockets is not proof of no process.
+pub fn offline_native_scope(
+    ssdb: &Path,
+    auth: &Path,
+    auth_enrollment: &Path,
+    catalogue_enrollment: &Path,
+    tenant: Name,
+    layout: NativeCatalogueLayout,
+) -> Result<(), OpenError> {
+    use crate::components::{
+        check_auth_enrollment, require_absent_endpoint, require_ssdb_endpoints_absent,
+    };
+    if ssdb.starts_with(auth) || auth.starts_with(ssdb) || catalogue_enrollment == auth_enrollment {
+        return Err(OpenError::OverlappingState);
+    }
+    let scope = Scope::acquire(ssdb, auth)?;
+    check_auth_enrollment(ssdb, auth_enrollment)?;
+    check_auth_enrollment(ssdb, catalogue_enrollment)?;
+    let store = match layout {
+        NativeCatalogueLayout::Classic => horizon_store::Store::open(tenant, catalogue_enrollment),
+        NativeCatalogueLayout::Membership => {
+            horizon_store::Store::open_membership(tenant, catalogue_enrollment)
+        }
+    }
+    .map_err(|_| OpenError::InvalidPolicy)?;
+    if store.socket_path() != catalogue_enrollment.with_file_name("nsoe.sock") {
+        return Err(OpenError::InvalidPolicy);
+    }
+    require_ssdb_endpoints_absent(ssdb)?;
+    require_absent_endpoint(&auth.join("workload.sock"))?;
+    scope.validate()?;
+    Ok(())
+}
+
 /// Compare private staging bytes with independently recorded role digests
 /// before returning an unsigned payload. No release receipt or child handle
 /// is returned. Installation must still verify root-controlled package files.

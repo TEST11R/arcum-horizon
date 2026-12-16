@@ -100,6 +100,20 @@ if [ -n "$engine" ]; then
     HZ_AUTH_FIXTURE_STATE="$work/auth-state"
     export HZ_AUTH_FIXTURE_CONNECTION HZ_AUTH_FIXTURE_PUBLIC HZ_AUTH_FIXTURE_SIBLING HZ_AUTH_FIXTURE_STATE
     cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_auth_launch_environment
+    check="$CARGO_TARGET_DIR/debug/horizon-package-check"
+    "$check" --native-scope-only "$work/db" "$work/auth-state" "$HZ_AUTH_FIXTURE_CONNECTION" "$HZ_AUTH_FIXTURE_SIBLING" "tenant" classic >"$work/scope.out"
+    grep -q '^NATIVE_SCOPE_SHAPE_ONLY;' "$work/scope.out"
+    set +e
+    "$check" --native-scope-only "$work/db" "$work/auth-state" "$HZ_AUTH_FIXTURE_CONNECTION" "$HZ_AUTH_FIXTURE_CONNECTION" "tenant" classic >"$work/scope-denied.out" 2>"$work/scope-denied.err"
+    denied=$?
+    set -e
+    [ "$denied" -eq 1 ] && [ ! -s "$work/scope-denied.out" ] || exit 1
+    set +e
+    "$check" --native-scope-only "$work/db" "$work/auth-state" "$HZ_AUTH_FIXTURE_CONNECTION" "$HZ_AUTH_FIXTURE_SIBLING" "tenant" membership >"$work/scope-layout.out" 2>"$work/scope-layout.err"
+    denied=$?
+    set -e
+    [ "$denied" -eq 1 ] && [ ! -s "$work/scope-layout.out" ] || exit 1
+    echo "OFFLINE-NATIVE-SCOPE-CLI-PASS"
     if [ -n "$auth_package" ]; then
         HZ_SIGNATURE_FIXTURE_AUTH_BIN="$auth_package"
         HZ_SIGNATURE_FIXTURE_SSDB_BIN="$engine"

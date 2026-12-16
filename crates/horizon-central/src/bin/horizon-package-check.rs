@@ -98,8 +98,50 @@ fn bundle_usage() -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn native_scope(args: &[std::ffi::OsString]) -> ExitCode {
+    use horizon_central::deployment::NativeCatalogueLayout;
+    use horizon_core::catalogue::Name;
+    use std::path::Path;
+    let usage = || {
+        eprintln!("usage: horizon-package-check --native-scope-only SSDB_DIR AUTH_DIR AUTH_CONNECTION CATALOGUE_CONNECTION TENANT classic|membership");
+        ExitCode::from(2)
+    };
+    let [ssdb, auth, auth_connection, catalogue_connection, tenant, layout] = args else {
+        return usage();
+    };
+    let Some(tenant) = tenant.to_str().and_then(|value| Name::parse(value).ok()) else {
+        return usage();
+    };
+    let layout = match layout.to_str() {
+        Some("classic") => NativeCatalogueLayout::Classic,
+        Some("membership") => NativeCatalogueLayout::Membership,
+        _ => return usage(),
+    };
+    match horizon_central::deployment::offline_native_scope(
+        Path::new(ssdb),
+        Path::new(auth),
+        Path::new(auth_connection),
+        Path::new(catalogue_connection),
+        tenant,
+        layout,
+    ) {
+        Ok(()) => {
+            println!("NATIVE_SCOPE_SHAPE_ONLY; NO PACKAGE, STARTUP OR ROW TEST");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("NATIVE_SCOPE_REFUSED; check private state and distinct native enrollments");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).take(12).collect();
+    if args.first().is_some_and(|arg| arg == "--native-scope-only") {
+        return native_scope(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "--bundle-staging") {
         return bundle(&args[1..]);
     }

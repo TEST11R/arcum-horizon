@@ -458,3 +458,10 @@ then approve the exact eligible component and invocation through
 `advance_shutdown`. Not-requested and unresolved states cannot
 dispatch a stop. This does not change the lower-level local supervisor
 used by component implementations.
+
+The dry-run command is
+`horizon-package-check --native-scope-only SSDB_DIR AUTH_DIR AUTH_CONNECTION CATALOGUE_CONNECTION TENANT classic|membership`.
+It checks the private directories, distinct canonical enrollments, the
+explicit descriptor layout, and absent reserved endpoints under temporary
+cooperative locks. It neither admits a signed package nor sends a native
+row request. The output says `NATIVE_SCOPE_SHAPE_ONLY`, not ready.

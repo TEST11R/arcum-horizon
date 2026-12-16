@@ -258,7 +258,7 @@ fn check_managed_socket(deployment: &Path, socket: &Path) -> io::Result<()> {
 }
 
 // Never unlink an occupied managed endpoint to make room for a child.
-fn require_absent_endpoint(path: &Path) -> io::Result<()> {
+pub(crate) fn require_absent_endpoint(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
@@ -266,7 +266,7 @@ fn require_absent_endpoint(path: &Path) -> io::Result<()> {
     }
 }
 
-fn require_ssdb_endpoints_absent(deployment: &Path) -> io::Result<()> {
+pub(crate) fn require_ssdb_endpoints_absent(deployment: &Path) -> io::Result<()> {
     let apps = private(&deployment.join("apps"), true)?;
     for entry in fs::read_dir(apps)? {
         let app = private(&entry?.path(), true)?;
@@ -820,7 +820,7 @@ impl FileChange {
     }
 }
 
-fn check_auth_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
+pub(crate) fn check_auth_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
     check_managed_enrollment(ssdb_state, connection)?;
     horizon_store::validate_private_enrollment(connection)
         .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))

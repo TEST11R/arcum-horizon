@@ -1,0 +1,3 @@
+check	exit	observed
+scripts/test-central-read.sh	0	90 library, 1 CLI, 3 pinned/offline fixtures and native scope CLI positive/refusals; strict Clippy; 42 isolated TLS cases
+sh -n scripts/test-central-read.sh	0	shell syntax
