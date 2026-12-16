@@ -1,7 +1,7 @@
 //! Authenticated, metadata-only publication into the existing native catalogue.
 //! This is not a listener, ANP frame, route ticket or execution grant.
 use crate::{auth_error, fresh_ids, Catalogue, ReadError};
-use horizon_auth::{Proofs, PublishDecision};
+use horizon_auth::{Proofs, PublishDecision, WithdrawDecision};
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey};
 pub use horizon_store::nonce::ReceiptState;
 use horizon_store::{
@@ -327,6 +327,73 @@ impl Catalogue {
         receipt.map_err(storage_error)
     }
 
+    /// Withdraw one exact service revision. No creation, omission, or
+    /// read/publish grant can invoke this mutation.
+    pub fn withdraw_metadata(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        proofs: Proofs<'_>,
+        withdrawal: &Withdrawal<'_>,
+        signature: &[u8; 64],
+        receipt_row: NonZeroU64,
+    ) -> Result<Committed, Error> {
+        require_live(|| Ok(withdrawal.live_at(now()?)))?;
+        let publication = withdrawal.verify_signed(&self.tenant, publisher, signature)?;
+        let permit = self.authorize_withdrawal(publisher, token, proofs, withdrawal.key)?;
+        let live = || Ok(permit.is_unexpired() && withdrawal.live_at(now()?));
+        require_live(live)?;
+        let [locate, read, submit, find_receipt, read_receipt] = publication_ids()?;
+        let current = self
+            .store
+            .read(locate, read, withdrawal.key)
+            .map_err(storage_error)?
+            .filter(|row| row.active() && is_next(row.revision(), withdrawal.revision))
+            .ok_or(Error::RevisionConflict)?;
+        require_live(live)?;
+        let generation = self
+            .store
+            .commit_withdrawal(submit, &current, receipt_row, &publication)
+            .map_err(storage_error)?;
+        confirm_receipt(
+            self.store
+                .inspect_publication(find_receipt, read_receipt, &publication),
+            generation,
+            withdrawal.revision,
+        )
+    }
+
+    /// Reconcile an exact historical withdrawal without mutating the row.
+    /// This requires a fresh withdrawal decision, but not a new signature.
+    pub fn inspect_withdrawal(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        proofs: Proofs<'_>,
+        withdrawal: &Withdrawal<'_>,
+        signature: &[u8; 64],
+    ) -> Result<ReceiptState, Error> {
+        let publication = withdrawal.verify_signed(&self.tenant, publisher, signature)?;
+        let permit = self.authorize_withdrawal(publisher, token, proofs, withdrawal.key)?;
+        require_live(|| Ok(permit.is_unexpired()))?;
+        let [locate, read] = fresh_ids().map_err(|_| Error::Unavailable)?;
+        let result = self.store.inspect_publication(locate, read, &publication);
+        require_live(|| Ok(permit.is_unexpired()))?;
+        result.map_err(storage_error)
+    }
+
+    fn authorize_withdrawal(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        proofs: Proofs<'_>,
+        key: &ServiceKey,
+    ) -> Result<WithdrawDecision, Error> {
+        self.auth
+            .catalogue_withdraw(token, &publisher.principal, key, proofs)
+            .map_err(publication_auth_error)
+    }
+
     fn authorize_publication(
         &self,
         publisher: &PublisherBinding,
@@ -336,10 +403,14 @@ impl Catalogue {
     ) -> Result<PublishDecision, Error> {
         self.auth
             .catalogue_publish(token, &publisher.principal, key, proofs)
-            .map_err(|denial| match auth_error(denial) {
-                ReadError::Denied => Error::Denied,
-                ReadError::Unavailable => Error::Unavailable,
-            })
+            .map_err(publication_auth_error)
+    }
+}
+
+fn publication_auth_error(denial: horizon_auth::Denial) -> Error {
+    match auth_error(denial) {
+        ReadError::Denied => Error::Denied,
+        ReadError::Unavailable => Error::Unavailable,
     }
 }
 
