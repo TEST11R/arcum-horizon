@@ -652,3 +652,15 @@ Commands from repository root after `source /workspace/env`, all exit 0:
 - `git diff --cached --check` — passed.
 
 Next builder: provision scoped worker read and retirement policy through Auth ownership and verify signed Auth, native readback and concurrency in an authorized lab. Continue authenticated Mini handoff and worker process isolation without replay or bypassing upstream gates. Formal acceptance 0/11.
+
+## Native retirement before first heartbeat
+
+Canonical head `f1fc1ec715998bd627d06116e4327c71fb5298bf`, test commit `e1c9a17d3d1b84805229595aaee5a5b31eeeab6e`. The pinned GRID engine fixture enrolls an identity with sequence zero and no report, retires it with its exact observed version, reopens the native transaction and reads the tombstone. A stale first-heartbeat update using the enrollment version conflicts and cannot resurrect it. This is an engine-level deterministic test, not a signed Auth exchange or live client readback. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0 on both the initial and final test versions. The final version uses a syntactically valid stale first-heartbeat row; 72 store tests and four pinned engine tests passed, with strict Clippy and no listener.
+- `git diff --check` — 0.
+
+Next builder: verify independently authorized retirement and readback through real Auth and native services in an authorized lab, and continue authenticated Mini handoff and process isolation. Never replay unknown writes. Formal acceptance 0/11.
