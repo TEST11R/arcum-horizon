@@ -137,6 +137,41 @@ mod tests {
     }
 
     #[test]
+    fn documented_positional_command_requires_deployment_and_distinct_rows() {
+        let absent = "/dev/null/hz-fixture";
+        let mut args: Vec<String> = [
+            ACK,
+            absent,
+            absent,
+            &"11".repeat(32),
+            "7",
+            absent,
+            absent,
+            absent,
+            &"22".repeat(32),
+            absent,
+            absent,
+            absent,
+            "owner",
+            "EU1",
+            &"33".repeat(16),
+            &"44".repeat(16),
+            &"55".repeat(32),
+            "1",
+            "9",
+            "9",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(run(&args).unwrap_err(), "receipt rows must differ");
+        args[19] = "10".into();
+        assert_eq!(run(&args).unwrap_err(), "unavailable base release record");
+        args.remove(10); // SSDB_DEPLOYMENT is not inferred from the enrollment.
+        assert!(run(&args).unwrap_err().contains(ACK));
+    }
+
+    #[test]
     fn parses_only_exact_public_pins_and_positive_rows() {
         assert_eq!(hex::<2>("aB00").unwrap(), [0xab, 0]);
         assert!(hex::<2>("é00").is_err());

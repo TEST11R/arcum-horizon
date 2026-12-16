@@ -97,7 +97,7 @@ the verified binary descriptor and leaves the Sentinel slot unconfigured.
 
 An admitted collector now has a Linux one-shot exchange using the held ELF
 descriptor, an empty argument list and environment, and an operator-selected
-private working directory. The deadline bounds nonblocking pipe I/O and
+private working directory owned by the collector service account. The deadline bounds nonblocking pipe I/O and
 observation after spawn; it is not an operating-system spawn deadline. A
 failure requests termination only of the owned child and requires observed
 reap before another collection. It does not terminate process groups, force
@@ -130,7 +130,8 @@ here are public, exact-length hex values; pass **no signing seeds**.
 ```text
 --write-disposable-ledger BASE BASE_SIG BASE_KEY BASE_SEQUENCE
 COMPANION COMPANION_SIG COLLECTOR_ELF COMPANION_KEY COLLECTOR_STATE
-SSDB_ENROLLMENT TENANT ZONE SENTINEL_TENANT_ID NODE_ID NODE_PUBLIC_KEY
+SSDB_DEPLOYMENT SSDB_ENROLLMENT TENANT ZONE SENTINEL_TENANT_ID
+NODE_ID NODE_PUBLIC_KEY
 KEY_GENERATION ROW1 ROW2
 ```
 
