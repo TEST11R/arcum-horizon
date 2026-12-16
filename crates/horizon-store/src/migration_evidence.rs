@@ -1,10 +1,14 @@
 //! Portable migration read evidence. Commitments include every logical row,
 //! not the native CAS versions, and never expose contents or authorize writes.
-use crate::migration_audit::{AuditBinding, Captured, LegacySnapshot};
-use crate::Error;
+use crate::migration_audit::{
+    audit_binding, capture_native, classify, AuditBinding, Captured, LegacySnapshot,
+    MigrationComparison, AUDIT_REQUESTS, CANDIDATE_COLUMNS,
+};
+use crate::{open_private_table, Error, TABLE};
 use horizon_core::catalogue::Name;
 use libssdb::client::{ProjectedRow, Scalar};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 const WIRE_DOMAIN: &[u8; 8] = b"HZMIGC01";
 pub const AUDIT_COMMITMENT_LEN: usize = 90;
@@ -76,6 +80,61 @@ impl AuditCommitment {
             schema_revision,
             generation,
             row_count,
+        })
+    }
+}
+
+impl AuditCommitment {
+    /// Check a completed candidate after restart using only the saved logical
+    /// commitment. This diagnostic never authorizes or performs backfill,
+    /// installs a release, or enables membership on a migrated catalogue.
+    /// The private descriptor is supplied only by the local operator.
+    pub fn verify_candidate(
+        &self,
+        tenant: &Name,
+        endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<MigrationComparison, Error> {
+        let session = open_private_table(endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
+        let binding = audit_binding(&session)?;
+        self.check_binding(tenant, binding)?;
+        let candidate = capture_native(tenant, &session, ids, &CANDIDATE_COLUMNS)?;
+        self.compare(tenant, binding, &candidate)
+    }
+
+    fn check_binding(&self, tenant: &Name, binding: AuditBinding) -> Result<(), Error> {
+        if self.binding != binding_digest(tenant, binding)
+            || binding.schema_revision <= self.schema_revision
+        {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
+    fn compare(
+        &self,
+        tenant: &Name,
+        binding: AuditBinding,
+        candidate: &Captured,
+    ) -> Result<MigrationComparison, Error> {
+        self.check_binding(tenant, binding)?;
+        if candidate.generation <= self.generation
+            || candidate.generation < binding.schema_revision
+            || candidate.rows.len() != usize::from(self.row_count)
+            || rows_digest(&candidate.rows)? != self.rows
+        {
+            return Err(Error::Rejected);
+        }
+        for row in &candidate.rows {
+            let (_, expected) = classify(tenant, row)?;
+            if row.values.get(6..) != Some(&[Scalar::Text(expected)]) {
+                return Err(Error::Schema);
+            }
+        }
+        Ok(MigrationComparison {
+            source_generation: self.generation,
+            candidate_generation: candidate.generation,
+            counts: candidate.counts,
         })
     }
 }
@@ -204,6 +263,56 @@ mod tests {
             bad[index] = value;
             assert_eq!(AuditCommitment::decode(&bad), Err(Error::Schema));
         }
+    }
+
+    #[test]
+    fn restored_commitment_rejects_wrong_rack_rewind_changed_content_and_partial_backfill() {
+        let t = Name::parse("a").unwrap();
+        let original = row();
+        let before = Captured {
+            generation: 10,
+            rows: vec![original.clone()],
+            counts: Default::default(),
+        };
+        let old = AuditBinding {
+            rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+            schema_revision: 6,
+        };
+        let encoded = commit(&t, old, &before).unwrap().encode();
+        let checkpoint = AuditCommitment::decode(&encoded).unwrap();
+        let new = AuditBinding {
+            schema_revision: 11,
+            ..old
+        };
+        let mut fill = original;
+        fill.values.push(Scalar::Text("a|eu|shop|one|".into()));
+        let mut after = Captured {
+            generation: 12,
+            rows: vec![fill],
+            counts: Default::default(),
+        };
+        assert_eq!(
+            checkpoint
+                .compare(&t, new, &after)
+                .unwrap()
+                .candidate_generation,
+            12
+        );
+        assert_eq!(checkpoint.compare(&t, old, &after), Err(Error::Scope));
+        assert_eq!(
+            checkpoint.compare(&Name::parse("b").unwrap(), new, &after),
+            Err(Error::Scope)
+        );
+        let swapped = AuditBinding {
+            rack: ([1; 16], [2; 16], [6; 16], 4, 5),
+            ..new
+        };
+        assert_eq!(checkpoint.compare(&t, swapped, &after), Err(Error::Scope));
+        after.rows[0].values[6] = Scalar::Null;
+        assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Schema));
+        after.rows[0].values[6] = Scalar::Text("a|eu|shop|one|".into());
+        after.rows[0].values[4] = Scalar::Integer(65);
+        assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Rejected));
     }
 
     #[test]

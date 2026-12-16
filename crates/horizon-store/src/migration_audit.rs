@@ -9,7 +9,7 @@ use libssdb::client::{
 use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 
 const MAX_COMMIT_ROWS: usize = 16;
-const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
+pub(crate) const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
 const PAGE_ROWS: u8 = 8;
 pub(crate) const MAX_ROWS: u16 = 128;
 pub const AUDIT_REQUESTS: usize = (MAX_ROWS as usize / PAGE_ROWS as usize) + 3;
@@ -272,7 +272,7 @@ impl LegacySnapshot {
     }
 }
 
-fn audit_binding(session: &Session) -> Result<AuditBinding, Error> {
+pub(crate) fn audit_binding(session: &Session) -> Result<AuditBinding, Error> {
     let endpoint = session.endpoint();
     let table = endpoint
         .tables
@@ -291,7 +291,7 @@ fn audit_binding(session: &Session) -> Result<AuditBinding, Error> {
     })
 }
 
-fn capture_native(
+pub(crate) fn capture_native(
     tenant: &Name,
     session: &Session,
     ids: &[[u8; 16]; AUDIT_REQUESTS],
@@ -494,7 +494,7 @@ pub fn classify_row(tenant: &Name, row: &ProjectedRow) -> Result<RowKind, Error>
     classify(tenant, row).map(|(kind, _)| kind)
 }
 
-fn classify(tenant: &Name, row: &ProjectedRow) -> Result<(RowKind, String), Error> {
+pub(crate) fn classify(tenant: &Name, row: &ProjectedRow) -> Result<(RowKind, String), Error> {
     let id = NonZeroU64::new(row.row).ok_or(Error::UnexpectedReply)?;
     if row.version == 0 {
         return Err(Error::UnexpectedReply);
