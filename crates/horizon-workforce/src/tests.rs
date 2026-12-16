@@ -373,7 +373,8 @@ fn native_fence_is_required_and_late_observations_are_discarded() {
                     i.set(index + 1);
                     Ok(Duration::from_secs(times[index]))
                 },
-                |observed| {
+                |observed, admission| {
+                    assert_eq!(admission, Duration::from_secs(times[1]));
                     let expected = commitment(
                         evidence.owner,
                         request.worker.definition,
@@ -404,10 +405,38 @@ fn native_fence_is_required_and_late_observations_are_discarded() {
                 &bad,
                 &request,
                 || Ok(Duration::from_secs(100)),
-                |_| panic!("unexpected native read")
+                |_, _| panic!("unexpected native read")
             ),
             Err(Error::OwnerSignature)
         );
+    });
+}
+
+#[test]
+fn preview_observation_cannot_recover_after_a_rollback_during_native_work() {
+    fixture(|authority, evidence, request| {
+        let time = |value| Ok(Duration::from_secs(value));
+        let sequence = std::cell::Cell::new(101);
+        let clock = || {
+            let current = sequence.get();
+            sequence.set(current + 1);
+            time(current)
+        };
+        let result = checked_read(&authority, &evidence, &request, clock, |_, admitted| {
+            let guard = LiveGuard::new(admitted);
+            let check = |now| {
+                guard.check(time(now), |t| {
+                    evaluate(t, &authority, &evidence, &request).is_ok()
+                })
+            };
+            assert!(check(103));
+            assert!(!check(102));
+            if !check(104) {
+                return Err(Error::Authorization);
+            }
+            Ok(true)
+        });
+        assert_eq!(result, Err(Error::Authorization));
     });
 }
 

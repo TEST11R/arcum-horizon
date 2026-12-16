@@ -305,7 +305,7 @@ pub fn preview_current(
     placement.validate(&ids)?;
     let expected_worker = heartbeat::expected(authority, request.worker)?;
     let mut decision = None;
-    let result = checked_read(authority, evidence, request, wall, |digest| {
+    let result = checked_read(authority, evidence, request, wall, |digest, admitted| {
         let resource = preview_digest(digest, credentials.principal, request, expected_worker);
         let permission = credentials
             .client
@@ -317,9 +317,11 @@ pub fn preview_current(
                 credentials.proofs,
             )
             .map_err(|_| Error::Authorization)?;
+        let guard = LiveGuard::new(admitted);
         let allowed = || {
-            permission.is_unexpired()
-                && wall().is_ok_and(|now| evaluate(now, authority, evidence, request).is_ok())
+            guard.check(wall(), |now| {
+                permission.is_unexpired() && evaluate(now, authority, evidence, request).is_ok()
+            })
         };
         let expected_zone = authority.enrollment.zone;
         let before = placement.before(expected_zone, &allowed)?;
@@ -343,6 +345,9 @@ pub fn preview_current(
             placement.unchanged(expected_zone, &before, &allowed),
             false,
         )?;
+        if !allowed() {
+            return Err(Error::Authorization);
+        }
         decision = Some(permission);
         Ok(fence.is_some_and(|row| row.matches_active(evidence.owner.revision, &digest)))
     })?;
@@ -373,7 +378,7 @@ fn checked_read(
     evidence: &Evidence<'_>,
     request: &Request<'_>,
     clock: impl Fn() -> Result<Duration, Error>,
-    read: impl FnOnce([u8; 32]) -> Result<bool, Error>,
+    read: impl FnOnce([u8; 32], Duration) -> Result<bool, Error>,
 ) -> Result<Preview, Error> {
     let before = clock()?;
     let expected = commitment(
@@ -388,7 +393,7 @@ fn checked_read(
         return Err(Error::Clock);
     }
     evaluate(admitted, authority, evidence, request)?;
-    if !read(expected)? {
+    if !read(expected, admitted)? {
         return Err(Error::StaleApproval);
     }
     let after = clock()?;
@@ -410,7 +415,7 @@ fn preview(
         evidence,
         request,
         || Ok(Duration::from_secs(now)),
-        |_| Ok(true),
+        |_, _| Ok(true),
     )
 }
 
