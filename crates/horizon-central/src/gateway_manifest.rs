@@ -179,9 +179,41 @@ impl<'a> ApprovedManifest<'a> {
 /// independently authorized, fresh native read immediately before relying
 /// on it, and must still check transport policy, health and application access.
 pub struct PublishedConfig<'a> {
-    pub approved: &'a RouteManifest,
-    pub registry_revision: u64,
-    pub checked_at_ms: u64,
+    approved: &'a RouteManifest,
+    digest: [u8; 32],
+    domain: DomainBinding,
+    registry_revision: u64,
+    checked_at_ms: u64,
+}
+
+impl PublishedConfig<'_> {
+    pub fn manifest(&self) -> &RouteManifest {
+        self.approved
+    }
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+    pub fn registry_revision(&self) -> u64 {
+        self.registry_revision
+    }
+
+    /// Tight readback window for local advisory use only; a packet sent
+    /// later still requires separate live authority and revocation fencing.
+    pub fn gateway_snapshot(&self, now_ms: u64) -> Result<GatewaySnapshot, Error> {
+        if now_ms
+            .checked_sub(self.checked_at_ms)
+            .is_none_or(|age| age > 1_000)
+            || now_ms >= self.domain.verified_until_ms
+            || now_ms >= self.approved.route.expires_at_ms
+        {
+            return Err(Error::NotCurrent);
+        }
+        GatewaySnapshot::new(
+            std::slice::from_ref(&self.domain),
+            std::slice::from_ref(&self.approved.route),
+        )
+        .map_err(|_| Error::InvalidConfig)
+    }
 }
 
 impl<'a> ApprovedManifest<'a> {
@@ -216,6 +248,13 @@ impl<'a> ApprovedManifest<'a> {
         }
         Ok(PublishedConfig {
             approved: self.manifest,
+            digest: self.digest,
+            domain: DomainBinding {
+                host: claim.host.clone(),
+                owner: claim.owner.clone(),
+                revision: claim.proof_revision,
+                verified_until_ms: claim.verified_until_ms,
+            },
             registry_revision: claim.revision,
             checked_at_ms: now_ms,
         })

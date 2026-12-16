@@ -191,3 +191,43 @@ impl GatewayHealth<'_> {
         })
     }
 }
+
+/// Pure advisory composition over verified publication and exact canonical
+/// producer reports. No later forwarding, retry or application access follows.
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+pub fn advise(
+    published: &horizon_central::gateway_manifest::PublishedConfig<'_>,
+    request: &horizon_core::gateway::RequestKey,
+    ingress: horizon_core::gateway::IngressFacts<'_>,
+    evidence: &[&GatewayHealth<'_>],
+    now_ms: u64,
+) -> Result<GatewayAdvice, Error> {
+    if evidence.is_empty() || evidence.len() > 8 {
+        return Err(Error::NotEligible);
+    }
+    let snapshot = published
+        .gateway_snapshot(now_ms)
+        .map_err(|_| Error::NotEligible)?;
+    let health = evidence
+        .iter()
+        .map(|item| item.for_manifest(published.digest(), now_ms))
+        .collect::<Result<Vec<_>, _>>()?;
+    let chosen = snapshot
+        .candidate(request, ingress, &health, now_ms)
+        .map_err(|_| Error::NotEligible)?;
+    Ok(GatewayAdvice {
+        destination: chosen.destination.clone(),
+        route_revision: chosen.route_revision,
+        exposure: published.manifest().exposure.clone(),
+        limits: published.manifest().limits,
+    })
+}
+
+#[cfg(all(feature = "managed-collector", target_os = "linux"))]
+#[derive(Debug, Eq, PartialEq)]
+pub struct GatewayAdvice {
+    pub destination: ServiceKey,
+    pub route_revision: u64,
+    pub exposure: horizon_central::gateway_manifest::Exposure,
+    pub limits: horizon_central::gateway_manifest::Limits,
+}
