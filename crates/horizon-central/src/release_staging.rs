@@ -20,7 +20,10 @@ pub enum Error {
     Io(io::Error),
     Verify(OpenError),
     Manifest,
-    SyncUnknown(io::Error),
+    SyncUnknown {
+        source: io::Error,
+        attempt: SandboxPlacementAttempt,
+    },
 }
 
 pub struct StagedBase {
@@ -209,6 +212,45 @@ pub(crate) fn sandbox_slot_name(manifest: &[u8; 32]) -> String {
     name
 }
 
+/// Exact identity of a sandbox rename whose post-rename sync failed.
+/// This is only usable to inspect that attempt; it is not an install grant.
+#[derive(Debug)]
+pub struct SandboxPlacementAttempt {
+    root: File,
+    directory: File,
+    signer: [u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+}
+
+fn identity(metadata: fs::Metadata) -> (u64, u64) {
+    (metadata.dev(), metadata.ino())
+}
+
+/// Require the exact directory from the attempted rename, not a separately
+/// installed copy with the same manifest. No fsync, write or retry occurs.
+pub fn observe_sandbox_placement(
+    root: &Path,
+    attempt: &SandboxPlacementAttempt,
+) -> Result<(), Error> {
+    let root = components::private(root, true).map_err(Error::Io)?;
+    let destination = root.join(sandbox_slot_name(&attempt.manifest));
+    let matches = || -> Result<bool, Error> {
+        Ok(identity(fs::symlink_metadata(&root).map_err(Error::Io)?)
+            == identity(attempt.root.metadata().map_err(Error::Io)?)
+            && identity(fs::symlink_metadata(&destination).map_err(Error::Io)?)
+                == identity(attempt.directory.metadata().map_err(Error::Io)?))
+    };
+    if !matches()? {
+        return Err(Error::Manifest);
+    }
+    verify_sandbox_slot(&root, &attempt.signer, attempt.sequence, attempt.manifest)?;
+    if !matches()? {
+        return Err(Error::Manifest);
+    }
+    Ok(())
+}
+
 /// Publish the prepared sandbox directory into a single content-addressed
 /// slot. Never overwrite an occupied slot; do not update the selector.
 pub fn place_sandbox_slot(
@@ -218,7 +260,25 @@ pub fn place_sandbox_slot(
     sequence: u64,
     manifest: [u8; 32],
 ) -> Result<SandboxInstalledBase, Error> {
-    use rustix::fs::{open, renameat_with, Mode, OFlags, RenameFlags};
+    place_sandbox_slot_and_sync(
+        inert,
+        sandbox_root,
+        signer,
+        sequence,
+        manifest,
+        File::sync_all,
+    )
+}
+
+fn place_sandbox_slot_and_sync(
+    inert: &Path,
+    sandbox_root: &Path,
+    signer: &[u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+    sync_parent: impl FnOnce(&File) -> io::Result<()>,
+) -> Result<SandboxInstalledBase, Error> {
+    use rustix::fs::{open, openat, renameat_with, Mode, OFlags, RenameFlags};
     let root = components::private(sandbox_root, true).map_err(Error::Io)?;
     let parent = File::from(
         open(
@@ -230,14 +290,28 @@ pub fn place_sandbox_slot(
         .map_err(Error::Io)?,
     );
     let prepared = materialize_sandbox_base(inert, &root, signer, sequence, manifest)?;
-    let identity = |metadata: fs::Metadata| (metadata.dev(), metadata.ino());
-    if identity(parent.metadata().map_err(Error::Io)?)
-        != identity(fs::symlink_metadata(&root).map_err(Error::Io)?)
-    {
+    let root_identity = identity(parent.metadata().map_err(Error::Io)?);
+    if root_identity != identity(fs::symlink_metadata(&root).map_err(Error::Io)?) {
         return Err(Error::Manifest);
     }
     let slot = sandbox_slot_name(&manifest);
     let temporary = prepared.directory.file_name().ok_or(Error::Manifest)?;
+    let attempt = SandboxPlacementAttempt {
+        root: parent.try_clone().map_err(Error::Io)?,
+        directory: File::from(
+            openat(
+                &parent,
+                temporary,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(io::Error::from)
+            .map_err(Error::Io)?,
+        ),
+        signer: *signer,
+        sequence,
+        manifest,
+    };
     renameat_with(
         &parent,
         temporary,
@@ -247,7 +321,7 @@ pub fn place_sandbox_slot(
     )
     .map_err(io::Error::from)
     .map_err(Error::Io)?;
-    parent.sync_all().map_err(Error::SyncUnknown)?;
+    sync_parent(&parent).map_err(|source| Error::SyncUnknown { source, attempt })?;
     Ok(SandboxInstalledBase {
         directory: root.join(slot),
         release: prepared.release,
@@ -606,7 +680,23 @@ mod tests {
         ));
         assert!(installed.directory().exists());
         assert!(!root.join("sandbox-selection.record").exists());
+        let attempt =
+            match place_sandbox_slot_and_sync(staged.directory(), &root, signer, 3, exact, |_| {
+                Err(io::Error::other("injected after real rename"))
+            }) {
+                Err(Error::SyncUnknown { attempt, .. }) => attempt,
+                _ => panic!("lost sync observation must be unknown"),
+            };
+        assert!(observe_sandbox_placement(&root, &attempt).is_ok());
+        let placed = verify_sandbox_slot(&root, signer, 3, exact).unwrap();
+        let retired = root.join("first-placement");
+        fs::rename(placed.directory(), &retired).unwrap();
         let placed = place_sandbox_slot(staged.directory(), &root, signer, 3, exact).unwrap();
+        assert!(matches!(
+            observe_sandbox_placement(&root, &attempt),
+            Err(Error::Manifest)
+        ));
+
         assert_eq!(
             placed.directory().file_name().unwrap().to_str().unwrap(),
             sandbox_slot_name(&exact)
