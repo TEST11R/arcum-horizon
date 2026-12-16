@@ -24,6 +24,7 @@ pub enum TrustedPlanError {
     ExpectationRelease,
     Canary(horizon_store::Error),
     AuthPolicy,
+    AuthProfileSyntax,
     CaPin,
 }
 
@@ -35,9 +36,9 @@ pub struct CatalogueExpectation {
 }
 
 /// Local Auth settings, kept outside the non-secret release plan.
-pub struct OperatorAuthSettings<'a> {
+pub struct OperatorAuthSettings {
     bind: std::net::SocketAddrV4,
-    trust_domain: &'a str,
+    trust_domain: String,
     client: horizon_auth::Client,
     max_probe_age_ms: u64,
     base_manifest: [u8; 32],
@@ -63,7 +64,7 @@ pub struct LocalAuthPin<'a> {
 /// constructor does not call the network, relax TLS, or fall back to roots.
 pub fn auth_from_pinned_ca(
     pin: LocalAuthPin<'_>,
-) -> Result<OperatorAuthSettings<'_>, TrustedPlanError> {
+) -> Result<OperatorAuthSettings, TrustedPlanError> {
     crate::components::validate_auth_network(pin.bind, pin.trust_domain)
         .map_err(|_| TrustedPlanError::AuthPolicy)?;
     if !(1..=60_000).contains(&pin.max_probe_age_ms) || *pin.base_manifest == [0; 32] {
@@ -76,7 +77,7 @@ pub fn auth_from_pinned_ca(
         .map_err(|_| TrustedPlanError::AuthPolicy)?;
     Ok(OperatorAuthSettings {
         bind: pin.bind,
-        trust_domain: pin.trust_domain,
+        trust_domain: pin.trust_domain.to_owned(),
         client,
         max_probe_age_ms: pin.max_probe_age_ms,
         base_manifest: *pin.base_manifest,
@@ -129,11 +130,28 @@ impl TrustedOperatorPlan {
         read_expectation(file, &self.0)
     }
 
+    /// Read a protected, non-secret Auth TLS profile. The enrolled CA is
+    /// only opened after checking the profile against the planned release.
+    pub fn auth_settings(&self, path: &Path) -> Result<OperatorAuthSettings, TrustedPlanError> {
+        let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
+        let profile = read_auth_profile(file, &self.0.manifest_digest)?;
+        auth_from_pinned_ca(LocalAuthPin {
+            base_manifest: &self.0.manifest_digest,
+            bind: profile.bind,
+            trust_domain: &profile.trust_domain,
+            tls_origin: &profile.origin,
+            audience: &profile.audience,
+            ca_pem: &profile.ca_path,
+            ca_digest: &profile.ca_digest,
+            max_probe_age_ms: profile.max_probe_age_ms,
+        })
+    }
+
     /// Operator explicitly confirms exclusive empty custody. Nothing is
     /// launched. The release digest is rechecked on the held signed files.
     pub fn open_confirmed_empty_session(
         &self,
-        auth: OperatorAuthSettings<'_>,
+        auth: OperatorAuthSettings,
         expectation: CatalogueExpectation,
     ) -> Result<crate::operator::OperatorSession, TrustedPlanError> {
         use crate::deployment::{DeploymentPaths, OperatorPolicy};
@@ -155,7 +173,7 @@ impl TrustedOperatorPlan {
                 release_sequence,
                 max_probe_age_ms: auth.max_probe_age_ms,
                 auth_bind: auth.bind,
-                auth_trust_domain: auth.trust_domain,
+                auth_trust_domain: &auth.trust_domain,
                 auth_canary_client: auth.client,
             },
             canary,
@@ -170,6 +188,82 @@ fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), Tru
         return Err(TrustedPlanError::AuthPolicy);
     }
     Ok(())
+}
+
+struct AuthProfile {
+    bind: std::net::SocketAddrV4,
+    trust_domain: String,
+    origin: String,
+    audience: String,
+    ca_path: PathBuf,
+    ca_digest: [u8; 32],
+    max_probe_age_ms: u64,
+}
+
+fn read_auth_profile(
+    reader: impl Read,
+    release: &[u8; 32],
+) -> Result<AuthProfile, TrustedPlanError> {
+    const LIMIT: usize = 4096;
+    let mut bytes = Vec::new();
+    reader
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    let invalid = || TrustedPlanError::AuthProfileSyntax;
+    if bytes.len() > LIMIT {
+        return Err(invalid());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+    let mut lines = text.strip_suffix('\n').ok_or_else(invalid)?.split('\n');
+    if lines.next() != Some("HZAUTH1") {
+        return Err(invalid());
+    }
+    let mut field = |name| {
+        lines
+            .next()
+            .and_then(|line| line.split_once('='))
+            .filter(|(key, value)| {
+                *key == name
+                    && !value.is_empty()
+                    && value.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+            .map(|(_, value)| value)
+            .ok_or_else(invalid)
+    };
+    let manifest = hex32(field("manifest_sha256")?).map_err(|_| invalid())?;
+    match_auth_base(release, &manifest)?;
+    let raw = field("bind")?;
+    let bind = raw
+        .parse::<std::net::SocketAddrV4>()
+        .map_err(|_| invalid())?;
+    if bind.to_string() != raw {
+        return Err(invalid());
+    }
+    let trust_domain = field("trust_domain")?.to_owned();
+    crate::components::validate_auth_network(bind, &trust_domain)
+        .map_err(|_| TrustedPlanError::AuthPolicy)?;
+    let origin = field("tls_origin")?.to_owned();
+    let audience = field("audience")?.to_owned();
+    let ca_path = path(field("ca_pem")?).map_err(|_| invalid())?;
+    let ca_digest = hex32(field("ca_sha256")?).map_err(|_| invalid())?;
+    let raw = field("max_probe_age_ms")?;
+    let max_probe_age_ms: u64 = raw.parse().map_err(|_| invalid())?;
+    if !(1..=60_000).contains(&max_probe_age_ms)
+        || max_probe_age_ms.to_string() != raw
+        || lines.next().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(AuthProfile {
+        bind,
+        trust_domain,
+        origin,
+        audience,
+        ca_path,
+        ca_digest,
+        max_probe_age_ms,
+    })
 }
 
 fn read_expectation(
@@ -488,6 +582,39 @@ mod tests {
             read_pinned_ca(&b""[..], &hash),
             Err(TrustedPlanError::CaPin)
         ));
+    }
+
+    #[test]
+    fn protected_auth_profile_has_exact_base_local_bind_and_bounded_fields() {
+        let text = format!(
+            "HZAUTH1\nmanifest_sha256={}\nbind=127.0.0.1:18080\ntrust_domain=arcum.local\ntls_origin=https://auth.arcum.local\naudience=https://central.arcum.local\nca_pem=/srv/central/ca.pem\nca_sha256={}\nmax_probe_age_ms=500\n",
+            "34".repeat(32), "12".repeat(32)
+        );
+        let parse = |content: &str| read_auth_profile(content.as_bytes(), &[0x34; 32]);
+        let parsed = parse(&text).unwrap();
+        assert_eq!(parsed.bind.port(), 18080);
+        assert_eq!(parsed.ca_digest, [0x12; 32]);
+        assert_eq!(parsed.max_probe_age_ms, 500);
+        assert!(matches!(
+            parse(&text.replace("127.0.0.1", "0.0.0.0")),
+            Err(TrustedPlanError::AuthPolicy)
+        ));
+        assert!(matches!(
+            read_auth_profile(text.as_bytes(), &[0x35; 32]),
+            Err(TrustedPlanError::AuthPolicy)
+        ));
+        for bad in [
+            text.clone() + "token=fixture\n",
+            text.replace("age_ms=500", "age_ms=0500"),
+            text.replace("age_ms=500", "age_ms=60001"),
+            text.replace("/srv/central/ca.pem", "/srv//central/ca.pem"),
+            text.clone() + &"X".repeat(4097),
+        ] {
+            assert!(matches!(
+                parse(&bad),
+                Err(TrustedPlanError::AuthProfileSyntax)
+            ));
+        }
     }
 
     #[test]

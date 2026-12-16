@@ -564,3 +564,12 @@ or custom), and `max_payload_bytes`, followed by one to sixteen distinct
 Use `TrustedOperatorPlan::catalogue_expectation` to verify the file against
 the release and native tenant before opening the descriptor. Never derive
 this expectation from the response being qualified.
+
+`TrustedOperatorPlan::auth_settings` opens a protected `HZAUTH1` profile.
+After the header its exact ordered fields are `manifest_sha256`, `bind`
+(loopback IPv4 and port), `trust_domain`, `tls_origin`, `audience`, `ca_pem`,
+`ca_sha256` and `max_probe_age_ms` (1 to 60,000). Fields and the final line
+use the same LF key-value syntax. No token, proof or signing key belongs in
+this file. The profile must name the planned base before Central opens the
+CA or constructs the existing pinned HTTPS client; the profile check does
+not connect to Auth.
