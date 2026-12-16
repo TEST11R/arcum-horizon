@@ -1,9 +1,12 @@
 //! Local operator-only, read-only catalogue migration audit. Not a
 //! discovery endpoint, authorization decision, write plan, or cutover.
-use super::{decode_row, Error};
+use super::{decode_row, open_private_table, read_error, Error, COLUMNS, TABLE};
 use horizon_core::catalogue::{AppKey, Name, ServiceKey, ZoneKey};
-use libssdb::client::{ProjectedPage, ProjectedRow, Scalar};
-use std::{collections::BTreeSet, num::NonZeroU64, sync::Arc};
+use libssdb::client::{
+    decode_count, Compare, Filter, Operation, Outcome, ProjectedPage, ProjectedRow, Scalar,
+    ScalarRef, Session,
+};
+use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 
 const PAGE_ROWS: u8 = 8;
 const MAX_ROWS: u16 = 128;
@@ -33,6 +36,62 @@ impl AuditCounts {
     fn inactive(self) -> u16 {
         self.tombstones + self.publication_receipts + self.revision_fences + self.revision_receipts
     }
+}
+
+/// An explicitly provisioned, local, operator-only reader for the six-column
+/// private catalogue. Do not pass an endpoint from an application request.
+pub struct LegacyCatalogueAudit {
+    tenant: Name,
+    session: Session,
+}
+
+impl LegacyCatalogueAudit {
+    pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
+        Ok(Self {
+            tenant,
+            session: open_private_table(endpoint, TABLE, COLUMNS.len())?,
+        })
+    }
+
+    /// Query official SSDB using one pair of full native row counts and
+    /// validated projection pages at the same generation. Scope and resource
+    /// denial abort this audit without returning partial counts.
+    pub fn verify(&self, ids: &[[u8; 16]; AUDIT_REQUESTS]) -> Result<(u64, AuditCounts), Error> {
+        check_coverage(
+            &self.tenant,
+            ids,
+            |id, active| count_native(&self.session, id, active),
+            |id, after| {
+                self.session
+                    .projection_page(id, &COLUMNS, after, PAGE_ROWS)
+                    .map_err(read_error)
+            },
+        )
+    }
+}
+
+fn count_native(
+    session: &Session,
+    request_id: [u8; 16],
+    active: bool,
+) -> Result<(u64, u16), Error> {
+    let Outcome::Data { version, bytes } = session
+        .submit(
+            request_id,
+            &Operation::Count {
+                filter: Filter {
+                    column: 5,
+                    compare: Compare::Equal,
+                    value: ScalarRef::Boolean(active),
+                },
+                limit: MAX_ROWS + 1,
+            },
+        )
+        .map_err(read_error)?
+    else {
+        return Err(Error::UnexpectedReply);
+    };
+    Ok((version, decode_count(&bytes).map_err(read_error)?))
 }
 
 /// Verified snapshot mechanics, independent of the operator's source
