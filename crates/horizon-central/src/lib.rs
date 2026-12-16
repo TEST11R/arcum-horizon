@@ -22,7 +22,7 @@ pub mod supervisor;
 use horizon_auth::{Client, Denial, Proofs};
 use horizon_core::{
     advisory::{CurrentService, OperationName, OperationSelection},
-    catalogue::{Name, Protocol, ServiceKey},
+    catalogue::{AppKey, Name, Protocol, ServiceKey},
 };
 use horizon_store::{Manifest, Store, Stored};
 use std::path::Path;
@@ -116,6 +116,35 @@ impl Catalogue {
         })
     }
 
+    /// Observe the last committed fence for an exact deployment. The caller
+    /// binds the principal independently and needs the separate revision-read
+    /// permission, even when no fence exists. No service metadata, digest,
+    /// row id, or authority to mutate accompanies this observation.
+    pub fn read_deployment_revision(
+        &self,
+        token: &str,
+        principal: &Name,
+        app: &AppKey,
+        proofs: Proofs<'_>,
+    ) -> Result<Option<i64>, ReadError> {
+        gated_scope(
+            &self.tenant,
+            &app.zone.tenant,
+            || {
+                self.auth
+                    .catalogue_revision_read(token, principal, app, proofs)
+                    .map_err(auth_error)
+            },
+            |decision| decision.is_unexpired(),
+            || {
+                let [locate, read] = fresh_ids()?;
+                self.store
+                    .read_fenced_revision(locate, read, app)
+                    .map_err(|_| ReadError::Unavailable)
+            },
+        )
+    }
+
     fn read_with<T>(
         &self,
         token: &str,
@@ -186,7 +215,17 @@ fn gated<D, T>(
     current: impl Fn(&D) -> bool,
     load: impl FnOnce() -> Result<Option<T>, ReadError>,
 ) -> Result<Option<T>, ReadError> {
-    if tenant != &key.app.zone.tenant {
+    gated_scope(tenant, &key.app.zone.tenant, authorize, current, load)
+}
+
+fn gated_scope<D, T>(
+    tenant: &Name,
+    requested_tenant: &Name,
+    authorize: impl FnOnce() -> Result<D, ReadError>,
+    current: impl Fn(&D) -> bool,
+    load: impl FnOnce() -> Result<Option<T>, ReadError>,
+) -> Result<Option<T>, ReadError> {
+    if tenant != requested_tenant {
         return Err(ReadError::Denied);
     }
     let decision = authorize()?;
@@ -220,6 +259,50 @@ mod tests {
                 deployment: name("one"),
             },
             service: name("items"),
+        }
+    }
+
+    #[test]
+    fn deployment_revision_gate_checks_scope_and_hides_expired_values_and_absence() {
+        let own = name("owner");
+        let foreign = name("foreign");
+        let not_called =
+            || -> Result<(), ReadError> { panic!("must not authorize a foreign tenant") };
+        let not_loaded =
+            || -> Result<Option<i64>, ReadError> { panic!("must not load without authorization") };
+        assert_eq!(
+            gated_scope(&own, &foreign, not_called, |_| true, not_loaded),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(
+            gated_scope(
+                &own,
+                &own,
+                || Err(ReadError::Denied),
+                |_: &()| true,
+                not_loaded
+            ),
+            Err(ReadError::Denied)
+        );
+        for observed in [None, Some(4)] {
+            let fresh = Cell::new(true);
+            assert_eq!(
+                gated_scope(
+                    &own,
+                    &own,
+                    || Ok(()),
+                    |_| fresh.get(),
+                    || {
+                        fresh.set(false);
+                        Ok(observed)
+                    }
+                ),
+                Err(ReadError::Denied)
+            );
+            assert_eq!(
+                gated_scope(&own, &own, || Ok(()), |_| true, || Ok(observed)),
+                Ok(observed)
+            );
         }
     }
 
