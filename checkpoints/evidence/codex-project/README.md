@@ -290,3 +290,16 @@ Commands after `source /workspace/env` from repository root:
 - `git diff --cached --check` — 0.
 
 Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation and independently authorized revocation and receipt reconciliation. Verify live Auth and native service exchanges in a permitted lab, never replay unknown writes, and respect upstream ANP and ZERO release gates. Formal acceptance remains 0/11.
+
+## Receipt interpretation for uncertain operations
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation `a0c0fa7715dd5bbb63f0eb3d94f4269c977c79eb`. The read-only receipt observation can now be interpreted against the original uncertain assignment or revocation. A recorded but unrevoked receipt leaves an uncertain revocation unresolved. A revoked receipt records the prior assignment and its revocation. Missing receipts remain unresolved for either operation. No branch retries a mutation or grants execution authority. This interpretation relies on the native accounting invariant that revocation requires an existing matching receipt. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`, GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands after `source /workspace/env` from repository root:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 18 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --check` — 0.
+
+Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation, live revocation denial and receipt readback. Verify real independently authorized service exchanges in an authorized lab. Respect the pinned upstream ANP and ZERO gates and never replay an uncertain mutation. Formal acceptance remains 0/11.

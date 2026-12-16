@@ -16,3 +16,5 @@ Codex HZ-144 integration evidence is in [the project evidence](evidence/codex-pr
 Codex HZ-145 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-145-integration-and-workforce-accounting-time). Canonical checkpoint remains HZ-146.
 
 Codex workforce freshness evidence is in [the project evidence](evidence/codex-project/README.md#workforce-freshness-denial-after-hz-146). Canonical checkpoint remains HZ-146.
+
+Codex receipt interpretation evidence is in [the project evidence](evidence/codex-project/README.md#receipt-interpretation-for-uncertain-operations). Canonical checkpoint remains HZ-146.
