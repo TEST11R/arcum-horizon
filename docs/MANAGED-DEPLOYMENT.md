@@ -379,3 +379,9 @@ To run this check from the shell, use
 `horizon-package-check --bundle-staging SEQUENCE BASE_KEY BASE_MANIFEST BASE_SIGNATURE SSDB_ELF AUTH_ELF SENTINEL_KEY COMPANION_MANIFEST COMPANION_SIGNATURE COMPANION_ELF`.
 It emits both verified digests under `SIGNED_BUNDLE_STAGING_ONLY`.
 This mode cannot produce an installed receipt or launch any binaries.
+
+Auth readiness now samples the exact enrollment descriptor and seed's
+metadata before and after the checked call. Even a new valid private
+descriptor or seed at the same path makes the in-flight result unusable.
+This does not print credentials, detect every possible race, or attest
+the identity of any prior running Auth process.

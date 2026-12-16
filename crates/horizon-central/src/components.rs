@@ -687,14 +687,27 @@ impl Auth {
         &self,
         read: impl FnOnce() -> Result<T, AuthProbeError>,
     ) -> Result<T, AuthProbeError> {
-        self.checked_connection()
+        let before = self
+            .enrollment_metadata()
             .map_err(AuthProbeError::Enrollment)?;
         let result = read()?;
-        // The TLS decision is not sufficient if the local SSDB enrollment
-        // lost its managed boundary before the result could be used.
-        self.checked_connection()
+        let after = self
+            .enrollment_metadata()
             .map_err(AuthProbeError::Enrollment)?;
+        if before != after {
+            return Err(AuthProbeError::Enrollment(invalid(
+                "managed Auth enrollment changed during readiness check",
+            )));
+        }
         Ok(result)
+    }
+
+    fn enrollment_metadata(&self) -> io::Result<[FileChange; 2]> {
+        let connection = self.checked_connection()?;
+        Ok([
+            FileChange::read(&connection)?,
+            FileChange::read(&connection.with_file_name("seed"))?,
+        ])
     }
 
     fn command(&self, instance: Instance) -> io::Result<Command> {
@@ -709,6 +722,30 @@ impl Auth {
             .env("ARCUM_ISSUER", format!("https://{}", self.trust_domain))
             .env("ARCUM_WORKLOAD_SOCKET", state.join("workload.sock"));
         Ok(command)
+    }
+}
+
+// Detect ordinary replacement or rewrite without exposing credential
+// bytes. This is an observation, not an atomic lock on the files.
+#[derive(Eq, PartialEq)]
+struct FileChange {
+    device: u64,
+    inode: u64,
+    length: u64,
+    changed_seconds: i64,
+    changed_nanos: i64,
+}
+
+impl FileChange {
+    fn read(path: &Path) -> io::Result<Self> {
+        let md = fs::symlink_metadata(private(path, false)?)?;
+        Ok(Self {
+            device: md.dev(),
+            inode: md.ino(),
+            length: md.len(),
+            changed_seconds: md.ctime(),
+            changed_nanos: md.ctime_nsec(),
+        })
     }
 }
 
@@ -1351,6 +1388,17 @@ mod tests {
             auth.with_current_enrollment(|| Ok("fixture")).unwrap(),
             "fixture"
         );
+        assert!(matches!(
+            auth.with_current_enrollment(|| {
+                let path = key.with_file_name("replacement-seed");
+                write(&path, [61u8; 32]);
+                fs::rename(&path, &key).unwrap();
+                assert!(auth.checked_connection().is_ok());
+                Ok("same-path credential replacement")
+            }),
+            Err(AuthProbeError::Enrollment(_))
+        ));
+        write(&key, random_seed);
         assert!(matches!(
             auth.with_current_enrollment(|| {
                 write(&connection, descriptor(&secondary));
