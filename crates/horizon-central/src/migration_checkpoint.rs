@@ -10,7 +10,7 @@ use ring::signature::{UnparsedPublicKey, ED25519};
 use std::{
     io,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const DOMAIN: &[u8; 8] = b"HZMIGS01";
@@ -123,21 +123,36 @@ impl VerifiedMigrationBaseline {
         endpoint: impl AsRef<Path>,
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<MigrationComparison, Error> {
-        self.within_window(now, || {
-            self.audit
-                .verify_candidate(tenant, endpoint, ids)
-                .map_err(Error::Candidate)
-        })
+        let start = Instant::now();
+        self.within_window(
+            wall_time,
+            || start.elapsed(),
+            || {
+                self.audit
+                    .verify_candidate(tenant, endpoint, ids)
+                    .map_err(Error::Candidate)
+            },
+        )
     }
 
     fn within_window<T>(
         &self,
-        clock: impl Fn() -> Result<u64, Error>,
+        clock: impl Fn() -> Result<Duration, Error>,
+        elapsed: impl FnOnce() -> Duration,
         read: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.check_time(clock()?)?;
+        let before = clock()?;
+        self.check_time(before.as_secs())?;
+        let remaining = Duration::from_secs(self.expires_at) - before;
         let result = read();
-        self.check_time(clock()?)?;
+        let after = clock()?;
+        if after < before {
+            return Err(Error::Clock);
+        }
+        self.check_time(after.as_secs())?;
+        if elapsed() >= remaining {
+            return Err(Error::Expired);
+        }
         result
     }
 
@@ -157,9 +172,12 @@ fn valid_window(issued: u64, expires: u64) -> bool {
 }
 
 fn now() -> Result<u64, Error> {
+    wall_time().map(|value| value.as_secs())
+}
+
+fn wall_time() -> Result<Duration, Error> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_secs())
         .map_err(|_| Error::Clock)
 }
 
@@ -268,17 +286,48 @@ mod tests {
             expires_at: 200,
         };
         let time = Cell::new(199);
-        let clock = || Ok(time.get());
-        let result = proof.within_window(clock, || {
-            time.set(200);
-            Ok("not disclosed")
-        });
+        let clock = || Ok(Duration::from_secs(time.get()));
+        let result = proof.within_window(
+            clock,
+            || Duration::ZERO,
+            || {
+                time.set(200);
+                Ok("not disclosed")
+            },
+        );
         assert!(matches!(result, Err(Error::Expired)));
         assert!(matches!(
-            proof.within_window(clock, || -> Result<(), Error> {
-                panic!("must not open candidate after expiry")
-            }),
+            proof.within_window(
+                clock,
+                || Duration::ZERO,
+                || -> Result<(), Error> { panic!("must not open candidate after expiry") }
+            ),
             Err(Error::Expired)
         ));
+    }
+
+    #[test]
+    fn rejects_wall_rewind_and_elapsed_window_even_with_in_range_wall_samples() {
+        let proof = VerifiedMigrationBaseline {
+            audit: baseline(),
+            issued_at: 100,
+            expires_at: 200,
+        };
+        let time = Cell::new(Duration::from_millis(190_750));
+        let run = |after, elapsed_ms| {
+            time.set(Duration::from_millis(190_750));
+            proof.within_window(
+                || Ok(time.get()),
+                || Duration::from_millis(elapsed_ms),
+                || {
+                    time.set(Duration::from_millis(after));
+                    Ok(1)
+                },
+            )
+        };
+        assert!(matches!(run(190_749, 1), Err(Error::Clock)));
+        assert!(matches!(run(190_750, 9250), Err(Error::Expired)));
+        assert!(matches!(run(195_000, 11_000), Err(Error::Expired)));
+        assert_eq!(run(195_000, 9249).unwrap(), 1);
     }
 }
