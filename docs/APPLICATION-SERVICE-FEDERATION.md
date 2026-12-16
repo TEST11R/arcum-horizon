@@ -221,3 +221,20 @@ that it has no services. The result discloses only the positive observed
 revision, not service data, rows, signatures or digests. Unfenced writes
 are not represented. This is not a complete membership read or authority
 to roll back, sign a route, or execute.
+
+### Read an explicit set of service names
+
+Central can read up to eight exact, distinct names from one app deployment
+in a single Rust call. The caller supplies separate proofs for each name.
+Every name must receive a fresh exact service-read decision before the
+first store lookup. A deployment-revision grant, even for the same app,
+does not grant access to these services. Central checks every decision
+again before returning any result.
+
+The native client performs exact indexed lookups, without listing or
+scanning services. It returns observations in request order. At the
+Central boundary, missing names and tombstones both produce an absent
+entry, and a denied grant, expired grant or native failure suppresses the
+whole result. Individual reads can observe different transaction moments.
+This does not claim complete membership, an atomic snapshot, a live
+route, or permission to execute an operation.

@@ -2,7 +2,7 @@
 use horizon_core::advisory::{
     IntentBinding, OperationName, OperationScope, OperationSelection, WorkerClass,
 };
-use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
+use horizon_core::catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
     publication::{
@@ -245,6 +245,27 @@ fn run() -> Result<(), Error> {
                 store.inspect_publication(id(start + 8), id(start + 9), &replacement)?,
                 ReceiptState::Exact
             );
+            let missing = ServiceKey {
+                service: name("not-enrolled"),
+                ..key.clone()
+            };
+            let names = NamedServices::new(&[&new, &missing, &old]).map_err(|_| Error::Scope)?;
+            let start = if action == "mixed-fenced" { 80 } else { 90 };
+            let observations = store.read_named(
+                &names,
+                &[
+                    [id(start), id(start + 1)],
+                    [id(start + 2), id(start + 3)],
+                    [id(start + 4), id(start + 5)],
+                ],
+            )?;
+            let [Some(active), None, Some(tombstone)] = observations.as_slice() else {
+                return Err(Error::UnexpectedReply);
+            };
+            assert!(active.active());
+            assert_eq!(active.revision(), 1);
+            assert!(!tombstone.active());
+            assert_eq!(tombstone.revision(), 2);
             println!("{action}-ok");
         }
         "withdrawal-fenced" | "withdrawal-fenced-reopen" => {
