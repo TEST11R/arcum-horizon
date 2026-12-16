@@ -4,5 +4,6 @@
 pub mod advisory;
 pub mod catalogue;
 pub mod gateway;
+pub mod gateway_fence;
 pub mod managed;
 pub mod policy;
