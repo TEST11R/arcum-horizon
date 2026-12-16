@@ -11,3 +11,12 @@ fe1d82db44aa83241caf07ce7fd0854e2fd0e765bd0cf989b97c1c276adfceac  ../populated.l
 9c382b109863cc4a0a5fc3681a018d149b3c68f8b3aebdafd9abb5fd803eee4c  ../guard.log
 481f5e7477ca21a54ebdc0928b480aea0a971bd3c7d9ae10a5e02e3310458100  ../exit.log
 b2228acc1a5eeba9e547dc52ecebcca3c572abb87f857137bd381ab95b6b1b09  ../exit-final.log
+27287ee4e852e723caac67265c371a9668c0163550cae73e0b2b613c050cc6e8  ../mixed.log
+a211524eb626338f3f4c1db1334ce8b15a6083961ce75f93358e2a3f92a37842  ../central-fetch.log
+6d23b91a1d35384e7f8851b6b254c1d0320d98ffc9351c3f903ca8319adaf677  ../central-local.log
+9e16fd9cdbe7d768481146efa44adc0a46efbfa224bd5ea76afb67a5f9c6fdaf  ../central-mixed.log
+f3990e402b31d544a86eb9df687c2ec119558140b12fafd345ddb4b9ae8edcbf  ../central-lib.log
+77691e1e7db93abf26ea6e0efe5c968502a99c198a7876444b7ff9ed2022fcbe  ../central-clippy.log
+6e2f8bc4b4546b6a77c7852f202a5f77664d5bcc257720160b47d7337d189566  ../central-offline.log
+8b761933b6693532ac66b0c5401eccc2c3a7514769b6406fe3f84f2e8ffe6c37  ../central-clippy-final.log
+aad9b3fec4e44d4566e098f95d9574b6a5fec861a04becb16a0a9d82947cf2a9  ../central-offline-final.log

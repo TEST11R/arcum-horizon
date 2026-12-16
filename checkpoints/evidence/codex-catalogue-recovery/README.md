@@ -99,3 +99,51 @@ pinned tools. Exercise the actual signed client in an authorized lab
 when available, including receipt families, lost responses, and service
 restart. Never bypass socket restrictions or enable cutover. No deployment.
 No formal acceptance change (0/11).
+
+## Signed partial recovery and mixed catalogue
+
+Parent `f515fcc73993bc1bf97dd724e36e324651346bda`.
+Implementation `97d97b1a302c7c25ddcb6b05e4b179b3fc8cc7b6`.
+Same runtime environment and pins above. Commands from the repository root
+in Bash. Exit 0 unless marked otherwise. The local Git substitution was
+scoped to a single Cargo fetch of the same checked-out GRID commit.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../mixed.log 2>&1
+CARGO_NET_GIT_FETCH_WITH_CLI=true cargo fetch --locked --manifest-path crates/horizon-central/Cargo.toml >../central-fetch.log 2>&1 # 101 Git credential unavailable to Cargo
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///workspace/grid.insteadOf GIT_CONFIG_VALUE_0=https://github.com/TEST11R/ssdb-grid CARGO_NET_GIT_FETCH_WITH_CLI=true cargo fetch --locked --manifest-path crates/horizon-central/Cargo.toml >../central-local.log 2>&1
+cargo test --locked --offline --manifest-path crates/horizon-central/Cargo.toml --lib migration_checkpoint:: >../central-mixed.log 2>&1
+cargo test --locked --offline --manifest-path crates/horizon-central/Cargo.toml --lib >../central-lib.log 2>&1
+cargo clippy --locked --offline --manifest-path crates/horizon-central/Cargo.toml --all-targets -- -D warnings >../central-clippy.log 2>&1 # 101 chunks_exact_to_as_chunks
+sh scripts/test-central-read.sh --offline-only >../central-offline.log 2>&1 # 101 same lint
+cargo clippy --locked --offline --manifest-path crates/horizon-central/Cargo.toml --all-targets -- -D warnings >../central-clippy-final.log 2>&1
+sh scripts/test-central-read.sh --offline-onl # 2 expected invalid option
+sh scripts/test-central-read.sh --offline-only >../central-offline-final.log 2>&1
+rustfmt --edition 2021 --check crates/horizon-central/src/migration_checkpoint.rs crates/horizon-store/src/migration_{audit,evidence}.rs
+rustfmt --edition 2021 --check crates/horizon-central/src/bin/horizon-{package-check,signing-payload}.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+sh -n scripts/test-central-read.sh
+git diff --check
+git diff --cached --check
+```
+
+61 catalogue tests and three engine checks passed. The 17-row fixture now
+uses 13 active services, a tombstone, a publication receipt, a revision
+fence and a historical receipt. The store test separately checks decoded
+commitment previews at 17, 1 and 0 pending, rejects changed digests and
+wrong tags, and refuses partial completion. Central passed 82 library
+tests (including six signed checkpoint tests), one CLI test and a separate
+native Auth descriptor check. Of three initially ignored tests, the
+descriptor ran separately. Signed Auth package pair and standalone Sentinel
+package checks remain unrun. Strict Clippy passed after using fixed-size
+byte pairs in both CLI parsers. No change to the pinned dependencies.
+
+### Continuation prompt
+
+Continue on the isolated branch after checking both heads. The next
+integration gate requires a socket-capable authorized sandbox. Exercise
+signed client projections and writes with all record families and actual
+lost replies, resume only read-only comparison after restart, and retain
+the operator inhibitor. No serving, deployment or cutover was tested.
+Offline checks grant no formal acceptance. Score remains 0/11.
