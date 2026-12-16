@@ -5,6 +5,7 @@ use super::{material, PreparedAdvisory, Receipt, ReceiptState, RecordedDecision}
 use crate::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
+use sha2::{Digest, Sha256};
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
 pub const TABLE: &str = "horizon-preflight";
@@ -85,6 +86,34 @@ pub struct AdviceLookup<'a> {
 }
 
 impl AdviceLookup<'_> {
+    /// Exact Auth target for this original request and the independently
+    /// observed policy stamp. No decision is input and no authority is implied.
+    pub fn authorization_digest(
+        &self,
+        tenant: &Name,
+        principal: &Name,
+        stamp: PolicyStamp,
+    ) -> Result<[u8; 32], Error> {
+        let version = revision(&stamp, true)?;
+        let (key, mut evidence) = wrapped_material(
+            tenant,
+            &self.receipt(RecordedDecision::PolicyEligibleAdvisory),
+        )?;
+        // Exclude only the disposition tag. The rest is the native receipt
+        // identity; neither stored disposition may change this Auth target.
+        evidence.pop().ok_or(Error::InvalidManifest)?;
+        let mut hash = Sha256::new();
+        hash.update(b"HZREG001");
+        for field in [principal.as_str().as_bytes(), key.as_bytes(), &evidence] {
+            let len = u32::try_from(field.len()).map_err(|_| Error::InvalidManifest)?;
+            hash.update(len.to_be_bytes());
+            hash.update(field);
+        }
+        hash.update(version.to_be_bytes());
+        hash.update(stamp.fingerprint);
+        Ok(hash.finalize().into())
+    }
+
     fn receipt(&self, decision: RecordedDecision) -> Receipt<'_> {
         Receipt {
             intent: self.intent,
@@ -536,6 +565,92 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regional_auth_target_binds_exact_original_request_and_policy_stamp() {
+        let intent = intent();
+        let prior = receipt(&intent);
+        let lookup = AdviceLookup {
+            intent: &intent,
+            nonce: prior.admission_nonce,
+            application_key: prior.application_key,
+            region_key: prior.region_key,
+            admitted_at_seconds: prior.admitted_at_seconds,
+        };
+        let stamp = active().active_stamp().unwrap();
+        let tenant = &intent.scope.destination.tenant;
+        let principal = name("regional-agent");
+        let build = |item: &AdviceLookup<'_>| {
+            item.authorization_digest(tenant, &principal, stamp)
+                .unwrap()
+        };
+        let original = build(&lookup);
+        assert_ne!(
+            original,
+            build(&AdviceLookup {
+                nonce: [9; 16],
+                ..lookup
+            })
+        );
+        assert_ne!(
+            original,
+            build(&AdviceLookup {
+                region_key: [9; 32],
+                ..lookup
+            })
+        );
+        assert_ne!(
+            original,
+            build(&AdviceLookup {
+                application_key: [8; 32],
+                ..lookup
+            })
+        );
+        assert_ne!(
+            original,
+            build(&AdviceLookup {
+                admitted_at_seconds: lookup.admitted_at_seconds + 1,
+                ..lookup
+            })
+        );
+        let mut changed = intent.clone();
+        changed.workflow_revision += 1;
+        assert_ne!(
+            original,
+            build(&AdviceLookup {
+                intent: &changed,
+                ..lookup
+            })
+        );
+        assert_ne!(
+            original,
+            lookup
+                .authorization_digest(tenant, &name("another-agent"), stamp)
+                .unwrap()
+        );
+        let changed_stamp = PolicyStamp {
+            fingerprint: [14; 32],
+            ..stamp
+        };
+        assert_ne!(
+            original,
+            lookup
+                .authorization_digest(tenant, &principal, changed_stamp)
+                .unwrap()
+        );
+        assert_eq!(
+            lookup.authorization_digest(&name("foreign"), &principal, stamp),
+            Err(Error::Scope)
+        );
+        let blocked = PolicyStamp {
+            fingerprint: [0; 32],
+            ..stamp
+        };
+        assert_eq!(
+            lookup.authorization_digest(tenant, &principal, blocked),
+            Err(Error::InvalidManifest)
+        );
+    }
 
     #[test]
     fn historical_disposition_recovery_requires_the_exact_stamp_and_evidence() {
