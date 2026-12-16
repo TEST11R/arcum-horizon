@@ -1,7 +1,7 @@
 //! Same-table policy-stamp fence and regional nonce receipt.
 //! Storage primitive only: a trusted policy producer must own all writes.
 //! Do not use receipts to disclose a preflight result or enable execution.
-use super::{material, Receipt, ReceiptState};
+use super::{material, PreparedAdvisory, Receipt, ReceiptState};
 use crate::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
@@ -73,6 +73,36 @@ fn submit_while(
         return Err(Error::MutationUnknown);
     }
     Ok(result)
+}
+
+/// Trusted time and independent Auth/placement checks for one submission.
+pub struct AdviceObservation<'a> {
+    pub clock: &'a dyn Fn() -> Option<u64>,
+    pub allowed: &'a dyn Fn() -> bool,
+}
+
+fn freshness_guard(
+    admitted: u64,
+    deadline: u64,
+    control: AdviceObservation<'_>,
+) -> impl Fn() -> bool + '_ {
+    let last = std::cell::Cell::new(admitted);
+    let closed = std::cell::Cell::new(false);
+    move || {
+        if closed.get() {
+            return false;
+        }
+        let ok = (control.allowed)()
+            && (control.clock)().is_some_and(|now| {
+                if now >= deadline || now < last.get() {
+                    return false;
+                }
+                last.set(now);
+                true
+            });
+        closed.set(!ok);
+        ok
+    }
 }
 
 impl Fence {
@@ -199,6 +229,23 @@ impl Fence {
                     .submit(id, &Operation::Commit { changes: &changes }),
             )
         })
+    }
+
+    /// Write only a prepared regional outcome while the independently
+    /// resolved policy stamp and its original 45-second deadline still
+    /// permit the attempt. A missed deadline never grants a second attempt.
+    pub fn record_advisory_while(
+        &self,
+        id: [u8; 16],
+        row: NonZeroU64,
+        current: &Snapshot,
+        stamp_used: PolicyStamp,
+        prepared: &PreparedAdvisory<'_>,
+        control: AdviceObservation<'_>,
+    ) -> Result<u64, Error> {
+        let receipt = prepared.receipt();
+        let guard = freshness_guard(receipt.admitted_at_seconds, prepared.deadline(), control);
+        self.record_checked_while(id, row, current, stamp_used, receipt, &guard)
     }
 
     /// Equality here is historical storage evidence. NotFound does not prove
@@ -419,6 +466,45 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_attempt_cannot_outlive_its_original_deadline_or_revive() {
+        use std::cell::Cell;
+        let now = Cell::new(Some(143));
+        let permit = Cell::new(true);
+        let clock = || now.get();
+        let allowed = || permit.get();
+        let build = || {
+            freshness_guard(
+                142,
+                145,
+                AdviceObservation {
+                    clock: &clock,
+                    allowed: &allowed,
+                },
+            )
+        };
+        let check = build();
+        assert!(check());
+        now.set(Some(145));
+        assert!(!check());
+        now.set(Some(144));
+        assert!(!check());
+        let check = build();
+        assert!(check());
+        now.set(Some(143));
+        assert!(!check());
+        now.set(Some(144));
+        assert!(!check());
+        let check = build();
+        permit.set(false);
+        assert!(!check());
+        permit.set(true);
+        assert!(!check());
+        let check = build();
+        now.set(None);
+        assert!(!check());
+    }
 
     #[test]
     fn guarded_nonce_update_never_repeats_or_releases_late_success() {

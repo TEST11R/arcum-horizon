@@ -112,6 +112,12 @@ pub struct RecordedIntent {
 }
 
 impl RecordedIntent {
+    pub fn expires_before(&self) -> Result<u64, Denial> {
+        self.created_at_seconds
+            .checked_add(INTENT_TTL)
+            .ok_or(Denial::IntentTime)
+    }
+
     /// Validate durable values without promoting an ineligible intent.
     /// Historic invalid values cannot become current session or clock facts.
     pub fn check_shape(&self) -> Result<(), Denial> {
@@ -259,10 +265,7 @@ pub fn evaluate_policy(
         return Err(Denial::IntentBinding);
     }
     intent.check_shape()?;
-    let end = intent
-        .created_at_seconds
-        .checked_add(INTENT_TTL)
-        .ok_or(Denial::IntentTime)?;
+    let end = intent.expires_before()?;
     if now_seconds == 0
         || now_seconds < intent.created_at_seconds.saturating_sub(CLOCK_SKEW)
         || now_seconds >= end

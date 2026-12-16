@@ -44,6 +44,7 @@ pub struct Receipt<'a> {
 /// transport, dispatch, or disclosure.
 pub struct PreparedAdvisory<'a> {
     receipt: Receipt<'a>,
+    deadline: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +68,7 @@ pub fn prepare_advisory<'a>(
         return Err(AdvisoryPreparationError::InvalidTime);
     }
     let app = snapshot.current_app_key;
+    let original_intent = snapshot.intent;
     let decision = match evaluate_policy(intent, authenticated_region_key, snapshot, now) {
         Ok(_) => RecordedDecision::PolicyEligibleAdvisory,
         Err(Denial::WorkerNotReady) => RecordedDecision::WorkerNotReady,
@@ -76,6 +78,12 @@ pub fn prepare_advisory<'a>(
         Denial::ApplicationIdentity,
     ))?;
     Ok(PreparedAdvisory {
+        deadline: original_intent
+            .ok_or(AdvisoryPreparationError::Policy(
+                Denial::MissingOrLegacyIntent,
+            ))?
+            .expires_before()
+            .map_err(AdvisoryPreparationError::Policy)?,
         receipt: Receipt {
             admission_nonce,
             intent,
@@ -90,6 +98,10 @@ pub fn prepare_advisory<'a>(
 impl PreparedAdvisory<'_> {
     /// Exact receipt for reconciliation. Seeing a prepared receipt does not
     /// establish a native write, and a historical match does not reissue it.
+    pub(crate) fn deadline(&self) -> u64 {
+        self.deadline
+    }
+
     pub fn receipt(&self) -> &Receipt<'_> {
         &self.receipt
     }
