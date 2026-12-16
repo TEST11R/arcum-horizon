@@ -5,7 +5,10 @@ use horizon_auth::{Proofs, PublishDecision, WithdrawDecision};
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey};
 pub use horizon_store::nonce::ReceiptState;
 use horizon_store::{
-    publication::{BatchEntry, Publication, Target, MAX_PUBLICATIONS},
+    publication::{
+        BatchEntry, Publication, RevisionTarget, RevisionWrite, Target, MAX_FENCED_PUBLICATIONS,
+        MAX_PUBLICATIONS,
+    },
     Manifest,
 };
 use ring::{
@@ -75,6 +78,14 @@ pub struct BatchItem<'a> {
     pub signature: &'a [u8; 64],
     pub proofs: Proofs<'a>,
     pub rows: PublicationRows,
+}
+
+/// Signed envelope and allocator rows for the optional deployment fence.
+pub struct FencedBatch<'a> {
+    pub envelope: &'a BatchEnvelope<'a>,
+    pub signature: &'a [u8; 64],
+    pub create_revision: Option<NonZeroU64>,
+    pub revision_receipt: NonZeroU64,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -243,8 +254,45 @@ impl Catalogue {
         token: &str,
         items: &[BatchItem<'_>],
     ) -> Result<BatchCommitted, Error> {
-        let publications = verify_batch(&self.tenant, publisher, items, now()?)?;
-        let ids = allocate_batch_ids(items.len())?;
+        self.publish_batch(publisher, token, items, None)
+    }
+
+    /// Add a signed monotonic fence for exactly these metadata updates.
+    /// Native revision and receipt changes share the same atomic commit.
+    pub fn publish_fenced_batch(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        items: &[BatchItem<'_>],
+        fence: &FencedBatch<'_>,
+    ) -> Result<BatchCommitted, Error> {
+        self.publish_batch(publisher, token, items, Some(fence))
+    }
+
+    fn publish_batch(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        items: &[BatchItem<'_>],
+        fence: Option<&FencedBatch<'_>>,
+    ) -> Result<BatchCommitted, Error> {
+        let observed = now()?;
+        let publications = verify_batch(&self.tenant, publisher, items, observed)?;
+        let revision = if let Some(fence) = fence {
+            if items.len() > MAX_FENCED_PUBLICATIONS || !fence.envelope.live_at(observed) {
+                return Err(Error::Denied);
+            }
+            let announcements: Vec<_> = items.iter().map(|item| item.announcement).collect();
+            Some(
+                fence
+                    .envelope
+                    .verify(&self.tenant, publisher, fence.signature, &announcements)?,
+            )
+        } else {
+            None
+        };
+        let ids = allocate_batch_ids(items.len(), fence.is_some())?;
+        let base = 4 * items.len();
         let mut permits = Vec::with_capacity(items.len());
         let mut current_rows = Vec::with_capacity(items.len());
         for (i, item) in items.iter().enumerate() {
@@ -290,13 +338,47 @@ impl Catalogue {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let existing = if let Some(revision) = &revision {
+            self.store
+                .read_app_revision(ids[base + 1], ids[base + 2], revision.app)
+                .map_err(storage_error)?
+        } else {
+            None
+        };
         for (item, permit) in items.iter().zip(&permits) {
             require_live(|| Ok(permit.is_unexpired() && item.announcement.live_at(now()?)))?;
         }
-        let generation = self
-            .store
-            .commit_publication_batch(ids[4 * items.len()], &entries)
-            .map_err(storage_error)?;
+        let generation = if let (Some(fence), Some(revision)) = (fence, &revision) {
+            require_live(|| Ok(fence.envelope.live_at(now()?)))?;
+            let target = match (fence.create_revision, existing.as_ref()) {
+                (Some(row), None) => RevisionTarget::Create(row),
+                (None, Some(row)) => RevisionTarget::Advance(row),
+                _ => return Err(Error::RevisionConflict),
+            };
+            self.store
+                .commit_fenced_batch(
+                    ids[base],
+                    &entries,
+                    &RevisionWrite {
+                        target,
+                        receipt_row: fence.revision_receipt,
+                        revision,
+                    },
+                )
+                .map_err(storage_error)?
+        } else {
+            self.store
+                .commit_publication_batch(ids[base], &entries)
+                .map_err(storage_error)?
+        };
+        if let Some(revision) = &revision {
+            confirm_receipt(
+                self.store
+                    .inspect_batch_revision(ids[base + 3], ids[base + 4], revision),
+                generation,
+                revision.revision,
+            )?;
+        }
         for (i, publication) in publications.iter().enumerate() {
             confirm_receipt(
                 self.store
@@ -482,12 +564,13 @@ fn verify_batch<'a>(
     Ok(publications)
 }
 
-fn allocate_batch_ids(entries: usize) -> Result<Vec<[u8; 16]>, Error> {
+fn allocate_batch_ids(entries: usize, fenced: bool) -> Result<Vec<[u8; 16]>, Error> {
     if !(1..=MAX_PUBLICATIONS).contains(&entries) {
         return Err(Error::Denied);
     }
-    let mut ids = Vec::with_capacity(entries * 4 + 1);
-    for _ in 0..entries * 4 + 1 {
+    let count = entries * 4 + if fenced { 5 } else { 1 };
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(|_| Error::Unavailable)?;
         if id == [0; 16] || ids.contains(&id) {
@@ -699,8 +782,14 @@ mod tests {
             verify_batch(&owner, &publisher, &[first(), second(3, "p3")], 145),
             Err(Error::Denied)
         ));
-        assert_eq!(allocate_batch_ids(MAX_PUBLICATIONS).unwrap().len(), 33);
-        assert_eq!(allocate_batch_ids(MAX_PUBLICATIONS + 1), Err(Error::Denied));
+        assert_eq!(
+            allocate_batch_ids(MAX_PUBLICATIONS, false).unwrap().len(),
+            33
+        );
+        assert_eq!(
+            allocate_batch_ids(MAX_PUBLICATIONS + 1, false),
+            Err(Error::Denied)
+        );
     }
 
     #[test]
