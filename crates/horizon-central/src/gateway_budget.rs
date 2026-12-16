@@ -94,9 +94,23 @@ impl Drop for BudgetSlot {
 }
 
 impl GatewayBudget {
+    /// Reserve one local accounting slot only after exact checked native
+    /// publication. The slot must remain alive during any later operation.
+    pub fn admit_checked(
+        &self,
+        request: &crate::gateway_ingress::PublishedRequest<'_>,
+        now_ms: u64,
+    ) -> Result<BudgetSlot, Error> {
+        let (publication, _, _) = request.selection(now_ms).map_err(|_| Error::Policy)?;
+        self.account(publication.manifest(), now_ms)
+    }
+
     /// Local accounting under caller-provided manifest shape only. Route
     /// attestation and request checks are independent prerequisites.
-    pub fn account(&self, manifest: &RouteManifest, now_ms: u64) -> Result<BudgetSlot, Error> {
+    fn account(&self, manifest: &RouteManifest, now_ms: u64) -> Result<BudgetSlot, Error> {
+        if now_ms == 0 {
+            return Err(Error::Clock);
+        }
         let digest = manifest.digest().map_err(|_| Error::Configuration)?;
         let route = &manifest.route;
         let scope = Scope {
@@ -123,6 +137,9 @@ impl GatewayBudget {
         };
         {
             let mut state = bucket.lock().map_err(|_| Error::Unavailable)?;
+            if now_ms < state.rate.latest_ms {
+                return Err(Error::Clock);
+            }
             if route.revision < state.latest_revision
                 || (route.revision == state.latest_revision && digest != state.digest)
             {
