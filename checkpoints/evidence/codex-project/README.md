@@ -664,3 +664,18 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: verify independently authorized retirement and readback through real Auth and native services in an authorized lab, and continue authenticated Mini handoff and process isolation. Never replay unknown writes. Formal acceptance 0/11.
+
+## Independently authorized worker enrollment
+
+Canonical head `f1fc1ec715998bd627d06116e4327c71fb5298bf`, implementation `74f848edac1c5b24fc1c6d401c97009d8e04bbbc`. The workforce layer adds a separate `mcp.horizon.workforce.worker.enroll` Auth action for the exact identity digest. Enrollment inserts into an operator-reserved native row and uses distinct request IDs and independent active-placement observations before and after the write. A lost or late reply or changed placement remains mutation-unknown. A separately authorized `worker.read` operation reconciles exact identity as absent, enrolled or enrolled-and-retired without another write. Enrollment itself does not approve a package, execute work, confer a destination permit or atomically fence the separate zone table. No Auth policy or grant was changed. GRID pin `c79369139058319d808599322df94fa7bd1aa439`, Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`, all exit 0:
+
+- `rustfmt --edition 2021 crates/horizon-auth/src/lib.rs` and `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml`.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 23 tests passed.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — passed.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 8 tests passed, including distinct workforce actions.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 72 store tests and four isolated GRID engine tests passed, strict client Clippy. No listener.
+- `git diff --check` — passed.
+
+Next builder: provision the independent Auth scopes through their owner and verify signed decisions, native enrollment/readback and concurrent retirement in an authorized lab. Continue authenticated Mini handoff and worker process isolation without replaying uncertain writes or bypassing upstream gates. Formal acceptance remains 0/11.
