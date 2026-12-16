@@ -1,0 +1,3 @@
+check	exit	observed
+managed Sentinel verifier	0	24 library and 3 lab CLI tests, strict Clippy and real signed kernel sampling fixture
+Central read fixture	0	71 library and 1 CLI tests, strict Clippy and 42 isolated TLS cases; signed bytes under unsafe paths refused

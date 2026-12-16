@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-082
+# Current checkpoint: HZ-083
 
-See [HZ-082](HZ-082.md) and [evidence](evidence/HZ-082/results.tsv).
-In-memory backfill separates audit and mutation request IDs.
-No live native data path or deployment qualification; acceptance 0/11.
+See [HZ-083](HZ-083.md) and [evidence](evidence/HZ-083/results.tsv).
+Managed deployment and Sentinel lab share protected signed release loading.
+No native data path or deployment qualification; acceptance 0/11.

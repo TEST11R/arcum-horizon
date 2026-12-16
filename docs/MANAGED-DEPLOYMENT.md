@@ -189,7 +189,10 @@ replace the signed release or libssdb authority checks, and do not
 make an untrusted or shared writable state directory safe.
 
 
-The qualification entry point requires collector process state to be
+The disposable qualification entry point loads its Central base manifest
+and signature through the same protected record check as deployment.
+Valid signatures do not waive the root-controlled path requirements.
+It requires collector process state to be
 disjoint from SSDB state in both directions. Before either phase uses the
 native client, it checks the descriptor's exact application and seed
 binding without reading the seed. It then verifies that the actual opened

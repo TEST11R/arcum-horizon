@@ -63,12 +63,7 @@ impl ReleasePaths<'_> {
     }
 
     fn check(self, release_key: &[u8; 32], sequence: u64) -> Result<CheckedPackages, OpenError> {
-        let release = read_release(
-            open_controlled(self.manifest)?,
-            open_controlled(self.signature)?,
-            release_key,
-            sequence,
-        )?;
+        let release = open_verified_release(self.manifest, self.signature, release_key, sequence)?;
         let ssdb = PackageBinary::open(self.ssdb_binary, &release, PackageRole::Ssdb)?;
         let auth = PackageBinary::open(self.auth_binary, &release, PackageRole::Auth)?;
         Ok(CheckedPackages {
@@ -327,6 +322,22 @@ pub(crate) fn record<const N: usize>(mut reader: impl Read) -> io::Result<[u8; N
     Ok(value)
 }
 
+/// Load a signed Central base record without opening packages or state.
+/// Both files obey the same Linux path policy as managed deployment.
+pub fn open_verified_release(
+    manifest: &Path,
+    signature: &Path,
+    release_key: &[u8; 32],
+    sequence: u64,
+) -> Result<VerifiedRelease, OpenError> {
+    read_release(
+        open_controlled(manifest)?,
+        open_controlled(signature)?,
+        release_key,
+        sequence,
+    )
+}
+
 fn read_release(
     manifest: impl Read,
     signature: impl Read,
@@ -464,6 +475,32 @@ mod tests {
             Err(supervisor::Error::ActionOutcomeUnknown(_))
         ));
         assert!(supervisor.plan(Goal::Run, 1).is_empty());
+    }
+
+    #[test]
+    fn even_valid_signed_records_do_not_waive_protected_path_custody() {
+        use std::{
+            fs,
+            os::unix::fs::{DirBuilderExt, PermissionsExt},
+        };
+        let [id, _] = crate::fresh_ids().unwrap();
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "hz-release-records-{:032x}",
+            u128::from_ne_bytes(id)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let (manifest, signature, key) = crate::release::fixture_release(23, [5; 32], [6; 32]);
+        let payload = root.join("manifest");
+        let proof = root.join("signature");
+        fs::write(&payload, manifest).unwrap();
+        fs::write(&proof, signature).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o720)).unwrap();
+        assert!(read_release(&manifest[..], &signature[..], &key, 23).is_ok());
+        assert!(matches!(
+            open_verified_release(&payload, &proof, &key, 23),
+            Err(OpenError::Io(_))
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

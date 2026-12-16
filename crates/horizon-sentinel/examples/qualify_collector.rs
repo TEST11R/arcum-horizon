@@ -2,12 +2,12 @@
 use horizon_central::{
     collector_package::{CollectorPackage, CollectorPaths},
     components::NativeLabPaths,
-    release::{VerifiedRelease, MANIFEST_LEN},
+    deployment::open_verified_release,
 };
 use horizon_core::catalogue::{Name, ZoneKey};
 use horizon_sentinel::qualification::Lab;
 use horizon_store::evidence::Binding;
-use std::{fs::File, io::Read, num::NonZeroU64, path::Path, process::ExitCode};
+use std::{num::NonZeroU64, path::Path, process::ExitCode};
 
 const ACK: &str = "--write-disposable-ledger";
 
@@ -45,13 +45,13 @@ fn run(args: &[String]) -> Result<(), String> {
     if receipt_rows[0] == receipt_rows[1] {
         return Err("receipt rows must differ".into());
     }
-    let base = VerifiedRelease::verify(
-        &record::<MANIFEST_LEN>(Path::new(base))?,
-        &record::<64>(Path::new(base_sig))?,
+    let base = open_verified_release(
+        Path::new(base),
+        Path::new(base_sig),
         &hex(base_key)?,
         number(base_seq)?.get(),
     )
-    .map_err(|_| "signed Central base admission failed")?;
+    .map_err(|_| "protected signed Central base admission failed")?;
     let mut collector = CollectorPackage::open(
         &base,
         CollectorPaths {
@@ -102,28 +102,6 @@ fn number(value: &str) -> Result<NonZeroU64, String> {
     value.parse().map_err(|_| "expected nonzero integer".into())
 }
 
-fn record<const N: usize>(path: &Path) -> Result<[u8; N], String> {
-    let mut bytes = [0; N];
-    let mut file = File::open(path).map_err(|_| "unavailable base release record")?;
-    if !file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() == N as u64)
-    {
-        return Err("wrong base release record type or size".into());
-    }
-    file.read_exact(&mut bytes)
-        .map_err(|_| "short base release record")?;
-    let mut extra = [0; 1];
-    if file
-        .read(&mut extra)
-        .map_err(|_| "unreadable record tail")?
-        != 0
-    {
-        return Err("oversized base release record".into());
-    }
-    Ok(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,7 +144,10 @@ mod tests {
         .collect();
         assert_eq!(run(&args).unwrap_err(), "receipt rows must differ");
         args[19] = "10".into();
-        assert_eq!(run(&args).unwrap_err(), "unavailable base release record");
+        assert_eq!(
+            run(&args).unwrap_err(),
+            "protected signed Central base admission failed"
+        );
         args.remove(10); // SSDB_DEPLOYMENT is not inferred from the enrollment.
         assert!(run(&args).unwrap_err().contains(ACK));
     }
