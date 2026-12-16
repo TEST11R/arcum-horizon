@@ -65,3 +65,37 @@ reconciliation and service restart. Never retry an unknown write.
 The engine test uses synthetic data and orderly transaction reopen.
 No client row I/O, process crash, live Auth or Sentinel integration,
 cutover, deployment or formal gate closure was demonstrated. Score 0/11.
+
+## Cross-process interruption and uncertain outcomes
+
+Parent `10d6f039b84e9c019050120027acf71a5cc5e96e`.
+Implementation `8c68edc1f15044fab0207f76de8ae1cc91ba627f`.
+Same GRID, CLI, toolchain and environment as above. Commands below each exited 0.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+sh scripts/test-ssdb-catalogue.sh --compile-only >../guard.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../exit.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../exit-final.log 2>&1
+git diff --check
+sh -n scripts/test-ssdb-catalogue.sh
+rustfmt --edition 2021 --check crates/horizon-store/src/migration_audit.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+git diff --cached --check
+```
+
+Final run passed 60 Horizon tests, strict Clippy and three GRID tests.
+The two intentional contender exits (71) confirmed Busy. The two writer
+exits (72) skipped destructors before or after commit on separate Racks.
+Reopen found both NULLs or both committed markers respectively, with
+matching values, versions and valid indexes. No mutation was replayed.
+The Horizon guard was exercised with injected results. This does not
+simulate transport delivery or a crash during the commit syscall.
+
+### Continuation prompt
+
+Keep this work on the Codex branch. Check remote heads and retain the
+pinned tools. Exercise the actual signed client in an authorized lab
+when available, including receipt families, lost responses, and service
+restart. Never bypass socket restrictions or enable cutover. No deployment.
+No formal acceptance change (0/11).

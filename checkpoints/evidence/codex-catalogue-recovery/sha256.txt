@@ -8,3 +8,6 @@ fe1d82db44aa83241caf07ce7fd0854e2fd0e765bd0cf989b97c1c276adfceac  ../populated.l
 24da565bfb5a987d640ed57f4517d8dfd318ac890992cbbb7501944a58d5b7aa  ../final-schema.log
 14453093d21d17fabd450db0c7eb1e92faab0cade456a13b1afd8ef0d6ce09b5  ../inputs.log
 8b53fbc3b57f2d620bb851bb01408adba8d1ffcfd448d38345c8716c1821a3d8  ../core.log
+9c382b109863cc4a0a5fc3681a018d149b3c68f8b3aebdafd9abb5fd803eee4c  ../guard.log
+481f5e7477ca21a54ebdc0928b480aea0a971bd3c7d9ae10a5e02e3310458100  ../exit.log
+b2228acc1a5eeba9e547dc52ecebcca3c572abb87f857137bd381ab95b6b1b09  ../exit-final.log
