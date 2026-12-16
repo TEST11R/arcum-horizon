@@ -398,6 +398,32 @@ mod tests {
     }
 
     #[test]
+    fn acknowledgement_alone_never_reports_a_confirmed_publication() {
+        assert_eq!(
+            confirm_receipt(Ok(ReceiptState::Exact), 12, 3),
+            Ok(Committed {
+                generation: 12,
+                revision: 3
+            })
+        );
+        for outcome in [
+            Ok(ReceiptState::NotFound),
+            Ok(ReceiptState::Conflicting),
+            Err(horizon_store::Error::Unavailable),
+        ] {
+            assert_eq!(
+                confirm_receipt(outcome, 12, 3),
+                Err(Error::ReceiptUnconfirmed)
+            );
+        }
+        let ids = publication_ids().unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            assert_ne!(*id, [0; 16]);
+            assert!(!ids[..i].contains(id));
+        }
+    }
+
+    #[test]
     fn revision_fence_and_unknown_result_do_not_invite_retries() {
         assert!(is_next(2, 3));
         for (current, requested) in [(2, 2), (2, 4), (0, 1), (i64::MAX, i64::MIN)] {

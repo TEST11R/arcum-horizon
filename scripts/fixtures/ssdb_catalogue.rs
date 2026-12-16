@@ -101,12 +101,20 @@ fn run() -> Result<(), Error> {
                     ReceiptState::Conflicting
                 );
             }
+            let first_id = if action == "publication-atomic" {
+                207
+            } else {
+                211
+            };
             assert_eq!(
-                store.inspect_publication([207; 16], [208; 16], &entry)?,
+                store.inspect_publication([first_id; 16], [first_id + 1; 16], &entry)?,
                 ReceiptState::Exact
             );
             assert_eq!(
-                store.read([209; 16], [210; 16], &key)?.unwrap().revision(),
+                store
+                    .read([first_id + 2; 16], [first_id + 3; 16], &key)?
+                    .unwrap()
+                    .revision(),
                 1
             );
             println!("{action}-metadata-and-receipt-exact");
