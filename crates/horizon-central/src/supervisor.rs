@@ -26,6 +26,10 @@ pub enum ShutdownProgress {
     WaitingForExit,
     UnconfirmedStop(Component, Instance),
     UnresolvedProcess(Component),
+    /// Deployment-local checks could not establish exclusive endpoint custody.
+    UnresolvedEndpoint(Component),
+    /// The state scope no longer names the directories admitted at startup.
+    ScopeUnavailable,
     Complete,
 }
 

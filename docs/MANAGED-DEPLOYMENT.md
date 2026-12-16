@@ -446,3 +446,8 @@ snapshot is one local poll, not a durable record or proof of startup.
 manifest digest and sequence. It can report readiness of the running
 SSDB/Auth pair only. An unknown child or missing scope cannot be ready,
 and this result never qualifies Sentinel or the Horizon application.
+
+Tracked child exits alone no longer give a signed deployment a
+completed shutdown status. Both locked scopes must still match,
+the stop helper must have exited, and reserved endpoints must be
+unoccupied. An unresolved endpoint is reported without removing it.

@@ -409,12 +409,16 @@ impl SignedDeployment {
     }
 
     pub fn shutdown_progress(&mut self, now_ms: u64) -> ShutdownProgress {
-        let _ = self.check_scope();
+        let scope_current = self.check_scope().is_ok();
         let progress = self.supervisor.shutdown_progress(now_ms);
         let helper_pending = self.ssdb.stop_helper_pending();
-        if helper_pending && matches!(progress, ShutdownProgress::Complete) {
-            return ShutdownProgress::UnresolvedProcess(Component::Ssdb);
-        }
+        let progress = complete_in_scope(
+            progress,
+            helper_pending,
+            scope_current,
+            || self.auth.require_workload_endpoint_absent().is_ok(),
+            || self.ssdb.check_launch_paths().is_ok(),
+        );
         if matches!(progress, ShutdownProgress::StopEligible(Component::Ssdb, _))
             && self.scope.validate_ssdb().is_err()
         {
@@ -501,6 +505,31 @@ fn scoped_probe<T, E>(
     let result = probe(supervisor);
     validate_or_close(scope, supervisor).map_err(denied)?;
     result
+}
+
+fn complete_in_scope(
+    progress: ShutdownProgress,
+    helper_pending: bool,
+    scope_current: bool,
+    auth_clear: impl FnOnce() -> bool,
+    ssdb_clear: impl FnOnce() -> bool,
+) -> ShutdownProgress {
+    if progress != ShutdownProgress::Complete {
+        return progress;
+    }
+    if helper_pending {
+        return ShutdownProgress::UnresolvedProcess(Component::Ssdb);
+    }
+    if !scope_current {
+        return ShutdownProgress::ScopeUnavailable;
+    }
+    if !auth_clear() {
+        return ShutdownProgress::UnresolvedEndpoint(Component::Auth);
+    }
+    if !ssdb_clear() {
+        return ShutdownProgress::UnresolvedEndpoint(Component::Ssdb);
+    }
+    ShutdownProgress::Complete
 }
 
 fn base_availability(
@@ -680,6 +709,59 @@ mod tests {
             chosen.check_auth_client(),
             Err(OpenError::InvalidPolicy)
         ));
+    }
+
+    #[test]
+    fn shutdown_completion_requires_scope_and_unoccupied_endpoints() {
+        use ShutdownProgress::*;
+        assert_eq!(
+            complete_in_scope(
+                WaitingForExit,
+                false,
+                true,
+                || panic!("child still tracked"),
+                || panic!("child still tracked")
+            ),
+            WaitingForExit
+        );
+        assert_eq!(
+            complete_in_scope(
+                Complete,
+                true,
+                true,
+                || panic!("helper pending"),
+                || panic!("helper pending")
+            ),
+            UnresolvedProcess(Component::Ssdb)
+        );
+        assert_eq!(
+            complete_in_scope(
+                Complete,
+                false,
+                false,
+                || panic!("lost scope"),
+                || panic!("lost scope")
+            ),
+            ScopeUnavailable
+        );
+        assert_eq!(
+            complete_in_scope(
+                Complete,
+                false,
+                true,
+                || false,
+                || panic!("Auth must be resolved first")
+            ),
+            UnresolvedEndpoint(Component::Auth)
+        );
+        assert_eq!(
+            complete_in_scope(Complete, false, true, || true, || false),
+            UnresolvedEndpoint(Component::Ssdb)
+        );
+        assert_eq!(
+            complete_in_scope(Complete, false, true, || true, || true),
+            Complete
+        );
     }
 
     #[test]
