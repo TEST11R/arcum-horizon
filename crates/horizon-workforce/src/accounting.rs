@@ -210,9 +210,49 @@ pub fn receipt(
     Ok(result)
 }
 
+/// Historical readback after an uncertain assignment or revocation. A missing
+/// receipt is unresolved and never authorizes resubmission of the mutation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reconciliation {
+    Unresolved,
+    Recorded,
+    Revoked,
+}
+
+fn classify_receipt(receipt: Option<Receipt>) -> Reconciliation {
+    match receipt {
+        None => Reconciliation::Unresolved,
+        Some(Receipt::Recorded) => Reconciliation::Recorded,
+        Some(Receipt::Revoked) => Reconciliation::Revoked,
+    }
+}
+
+/// Uses the same independently authorized read as `receipt`. The result is
+/// historical accounting evidence and grants no permission to dispatch work.
+pub fn reconcile(
+    registry: &Registry,
+    ids: [[u8; 16]; 2],
+    reference: &Reference<'_>,
+    credentials: Credentials<'_>,
+) -> Result<Reconciliation, Error> {
+    receipt(registry, ids, reference, credentials).map(classify_receipt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_and_revoked_receipts_never_appear_recorded() {
+        assert_eq!(classify_receipt(None), Reconciliation::Unresolved);
+        assert_eq!(
+            classify_receipt(Some(Receipt::Recorded)),
+            Reconciliation::Recorded
+        );
+        assert_eq!(
+            classify_receipt(Some(Receipt::Revoked)),
+            Reconciliation::Revoked
+        );
+    }
     #[test]
     fn lost_or_expired_reply_needs_readback() {
         assert_eq!(
