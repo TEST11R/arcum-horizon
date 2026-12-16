@@ -104,3 +104,21 @@ conflicting. No result grants permission to replay or proves that the
 former revision is still active. Retain receipts until an explicitly
 reviewed safe retention policy exists. This is per-service atomicity,
 not whole-snapshot replacement.
+
+### Atomic publication deltas
+
+A local Central caller can submit one to eight individually signed service
+updates for one exact application deployment as a single metadata delta.
+All entries are validated before writes, each gets its own current exact
+Auth publication decision and distinct proofs, and all decisions and signed
+windows are checked again immediately before the native commit. Each
+update carries its own app-scoped nonce receipt. The resulting transaction
+contains at most 16 strictly ordered rows and never splits into chunks.
+
+Central confirms this batch only when every receipt matches. An
+unconfirmed receipt does not suggest retrying the batch or any item;
+inspect the original signed entries read-only instead. The application
+enrollment must be provisioned with native request/size budgets sufficient
+for the chosen batch; there is no automatic budget expansion. Omitted
+services are unaffected. This is not an app-wide snapshot or an
+execution grant.

@@ -1,0 +1,6 @@
+command	exit	result
+sh scripts/build-local.sh	0	24 core tests and offline build
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh	0	32 Central tests; 1 ignored native fixture; strict Clippy and 12 Auth TLS contract cases
+SSDB_SOURCE=<SSDB> sh scripts/test-ssdb-catalogue.sh --compile-only	0	27 storage tests and strict Clippy; two-service rollback fixture compiled
+sh -n scripts/test-ssdb-catalogue.sh	0	shell syntax verified
+live Auth-to-SSDB batch publication and rollback	NOT RUN	approved disposable socket-capable lab unavailable
