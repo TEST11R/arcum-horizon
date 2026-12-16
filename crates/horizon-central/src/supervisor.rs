@@ -46,6 +46,7 @@ pub struct Supervisor {
     slots: [Slot; 4],
     last_exit: [Option<(Instance, ExitStatus)>; 4],
     shutting_down: bool,
+    clock_floor_ms: u64,
 }
 
 impl Supervisor {
@@ -57,6 +58,7 @@ impl Supervisor {
             slots: std::array::from_fn(|_| Slot::Stopped),
             last_exit: [None; 4],
             shutting_down: false,
+            clock_floor_ms: 0,
         }
     }
 
@@ -78,6 +80,7 @@ impl Supervisor {
         if !self.shutting_down {
             return ShutdownProgress::NotRequested;
         }
+        let now_ms = self.advance_clock(now_ms);
         let found = self.observe_at(now_ms);
         if let Some(component) = Component::ALL
             .into_iter()
@@ -112,11 +115,13 @@ impl Supervisor {
 
     /// Return only local readiness evidence; never infer readiness from a PID.
     pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
+        let now_ms = self.advance_clock(now_ms);
         let found = self.observe_at(now_ms);
         self.managed.status(&found, now_ms)
     }
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
+        let now_ms = self.advance_clock(now_ms);
         let found = self.observe_at(now_ms);
         if self.shutting_down && goal == Goal::Run {
             return Vec::new();
@@ -203,6 +208,9 @@ impl Supervisor {
         if self.shutting_down {
             return Err(Error::NotAllowed);
         }
+        if probe.measured_at_ms < self.clock_floor_ms {
+            return Err(Error::StaleInstance);
+        }
         let mut found = self.observe();
         if found[component as usize].process != Process::Owned(probe.instance) {
             return Err(Error::StaleInstance);
@@ -223,6 +231,7 @@ impl Supervisor {
         }) {
             return Err(Error::NotAllowed);
         }
+        self.clock_floor_ms = probe.measured_at_ms;
         owned.last_probe_ms = Some(probe.measured_at_ms);
         owned.probe = Some(probe);
         found[component as usize].probe = Some(probe);
@@ -282,6 +291,11 @@ impl Supervisor {
                 }
             }
         }
+    }
+
+    fn advance_clock(&mut self, now_ms: u64) -> u64 {
+        self.clock_floor_ms = self.clock_floor_ms.max(now_ms);
+        self.clock_floor_ms
     }
 
     fn observe_at(&mut self, now_ms: u64) -> [Observation; 4] {
@@ -473,6 +487,28 @@ mod tests {
             assert!(Instant::now() < deadline, "owned fixture did not exit");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn backward_poll_and_delayed_probe_cannot_restore_expired_readiness() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        let ssdb = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut s, Component::Ssdb, ssdb, 10).unwrap();
+        assert_eq!(s.status(10)[0], Status::Ready);
+        assert_eq!(s.status(1000)[0], Status::AwaitingFreshProbe);
+        assert_eq!(s.status(11)[0], Status::AwaitingFreshProbe);
+        assert!(s.plan(Goal::Run, 11).is_empty());
+        assert!(matches!(
+            positive(&mut s, Component::Ssdb, ssdb, 12),
+            Err(Error::StaleInstance)
+        ));
+        positive(&mut s, Component::Ssdb, ssdb, 1000).unwrap();
+        assert_eq!(s.status(1000)[0], Status::Ready);
+        s.request_stop(Component::Ssdb, ssdb, 1000, close_pipe)
+            .unwrap();
+        until_reaped(&mut s, Component::Ssdb, ssdb);
     }
 
     #[test]
