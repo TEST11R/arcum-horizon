@@ -25,6 +25,10 @@ use std::{
 mod batch_envelope;
 pub use batch_envelope::BatchEnvelope;
 
+#[path = "announcement_mixed.rs"]
+mod mixed_delta;
+pub use mixed_delta::MixedBatchItem;
+
 #[path = "announcement_withdrawal_batch.rs"]
 mod withdrawal_batch;
 pub use withdrawal_batch::WithdrawalBatchItem;
