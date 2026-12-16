@@ -1,52 +1,52 @@
-# Current checkpoint: HZ-146
+# Current checkpoint: HZ-147
 
-See [HZ-146](HZ-146.md) and [evidence](evidence/HZ-146/results.tsv).
+See [HZ-147](HZ-147.md) and [evidence](evidence/HZ-147/results.tsv).
 No deployment; formal acceptance 0/11.
 
-Codex continuation evidence for workforce receipt reconciliation is in [the project evidence](evidence/codex-project/README.md#workforce-receipt-reconciliation-after-hz-141). Canonical checkpoint remains HZ-146.
+Codex continuation evidence for workforce receipt reconciliation is in [the project evidence](evidence/codex-project/README.md#workforce-receipt-reconciliation-after-hz-141). Canonical checkpoint remains HZ-147.
 
-Codex placement-read authorization evidence is in [the project evidence](evidence/codex-project/README.md#workforce-placement-authorization-observations-after-hz-142). Canonical checkpoint remains HZ-146.
+Codex placement-read authorization evidence is in [the project evidence](evidence/codex-project/README.md#workforce-placement-authorization-observations-after-hz-142). Canonical checkpoint remains HZ-147.
 
-Codex expiry test evidence is in [the project evidence](evidence/codex-project/README.md#placement-expiry-during-reads-after-hz-143). Canonical checkpoint remains HZ-146.
+Codex expiry test evidence is in [the project evidence](evidence/codex-project/README.md#placement-expiry-during-reads-after-hz-143). Canonical checkpoint remains HZ-147.
 
-Codex native revocation evidence is in [the project evidence](evidence/codex-project/README.md#native-approval-revocation-and-stale-assignment). Canonical checkpoint remains HZ-146.
+Codex native revocation evidence is in [the project evidence](evidence/codex-project/README.md#native-approval-revocation-and-stale-assignment). Canonical checkpoint remains HZ-147.
 
-Codex HZ-144 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-144-integration-with-codex-branch). Canonical checkpoint remains HZ-146.
+Codex HZ-144 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-144-integration-with-codex-branch). Canonical checkpoint remains HZ-147.
 
-Codex HZ-145 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-145-integration-and-workforce-accounting-time). Canonical checkpoint remains HZ-146.
+Codex HZ-145 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-145-integration-and-workforce-accounting-time). Canonical checkpoint remains HZ-147.
 
-Codex workforce freshness evidence is in [the project evidence](evidence/codex-project/README.md#workforce-freshness-denial-after-hz-146). Canonical checkpoint remains HZ-146.
+Codex workforce freshness evidence is in [the project evidence](evidence/codex-project/README.md#workforce-freshness-denial-after-hz-146). Canonical checkpoint remains HZ-147.
 
-Codex receipt interpretation evidence is in [the project evidence](evidence/codex-project/README.md#receipt-interpretation-for-uncertain-operations). Canonical checkpoint remains HZ-146.
+Codex receipt interpretation evidence is in [the project evidence](evidence/codex-project/README.md#receipt-interpretation-for-uncertain-operations). Canonical checkpoint remains HZ-147.
 
-Codex revocation and receipt continuity evidence is in [the project evidence](evidence/codex-project/README.md#revocation-and-receipt-authorization-continuity). Canonical checkpoint remains HZ-146.
+Codex revocation and receipt continuity evidence is in [the project evidence](evidence/codex-project/README.md#revocation-and-receipt-authorization-continuity). Canonical checkpoint remains HZ-147.
 
-Codex heartbeat readback evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-heartbeat-readback). Canonical checkpoint remains HZ-146.
+Codex heartbeat readback evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-heartbeat-readback). Canonical checkpoint remains HZ-147.
 
-Codex native heartbeat interleaving evidence is in [the project evidence](evidence/codex-project/README.md#native-heartbeat-and-assignment-interleaving). Canonical checkpoint remains HZ-146.
+Codex native heartbeat interleaving evidence is in [the project evidence](evidence/codex-project/README.md#native-heartbeat-and-assignment-interleaving). Canonical checkpoint remains HZ-147.
 
-Codex exact heartbeat read authorization evidence is in [the project evidence](evidence/codex-project/README.md#exact-heartbeat-read-authorization). Canonical checkpoint remains HZ-146.
+Codex exact heartbeat read authorization evidence is in [the project evidence](evidence/codex-project/README.md#exact-heartbeat-read-authorization). Canonical checkpoint remains HZ-147.
 
-Codex heartbeat resource evidence is in [the project evidence](evidence/codex-project/README.md#reconstructible-heartbeat-read-resource). Canonical checkpoint remains HZ-146.
+Codex heartbeat resource evidence is in [the project evidence](evidence/codex-project/README.md#reconstructible-heartbeat-read-resource). Canonical checkpoint remains HZ-147.
 
-Codex heartbeat enrollment isolation evidence is in [the project evidence](evidence/codex-project/README.md#heartbeat-read-resource-enrollment-isolation). Canonical checkpoint remains HZ-146.
+Codex heartbeat enrollment isolation evidence is in [the project evidence](evidence/codex-project/README.md#heartbeat-read-resource-enrollment-isolation). Canonical checkpoint remains HZ-147.
 
-Codex H01 license screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-v37-archive-licensing-metadata-screening). Canonical checkpoint remains HZ-146.
+Codex H01 license screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-v37-archive-licensing-metadata-screening). Canonical checkpoint remains HZ-147.
 
-Codex limited archive secret-pattern screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-limited-archive-secret-pattern-screening). Canonical checkpoint remains HZ-146.
+Codex limited archive secret-pattern screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-limited-archive-secret-pattern-screening). Canonical checkpoint remains HZ-147.
 
-Codex dependency license metadata evidence is in [the project evidence](evidence/codex-project/README.md#h01-workforce-dependency-license-metadata). Canonical checkpoint remains HZ-146.
+Codex dependency license metadata evidence is in [the project evidence](evidence/codex-project/README.md#h01-workforce-dependency-license-metadata). Canonical checkpoint remains HZ-147.
 
-Codex Mini and GRID license-source evidence is in [the project evidence](evidence/codex-project/README.md#h01-mini-and-grid-license-source-observations). Canonical checkpoint remains HZ-146.
+Codex Mini and GRID license-source evidence is in [the project evidence](evidence/codex-project/README.md#h01-mini-and-grid-license-source-observations). Canonical checkpoint remains HZ-147.
 
-Codex combined offline verification is in [the project evidence](evidence/codex-project/README.md#combined-offline-verification-at-6a9fba4). Canonical checkpoint remains HZ-146.
+Codex combined offline verification is in [the project evidence](evidence/codex-project/README.md#combined-offline-verification-at-6a9fba4). Canonical checkpoint remains HZ-147.
 
-Codex workforce scope isolation evidence is in [the project evidence](evidence/codex-project/README.md#workforce-accounting-scope-isolation). Canonical checkpoint remains HZ-146.
+Codex workforce scope isolation evidence is in [the project evidence](evidence/codex-project/README.md#workforce-accounting-scope-isolation). Canonical checkpoint remains HZ-147.
 
-Codex pinned native client transaction-limit evidence is in [the project evidence](evidence/codex-project/README.md#pinned-native-client-transaction-limit). Canonical checkpoint remains HZ-146.
+Codex pinned native client transaction-limit evidence is in [the project evidence](evidence/codex-project/README.md#pinned-native-client-transaction-limit). Canonical checkpoint remains HZ-147.
 
-Codex native expected-version encoding evidence is in [the project evidence](evidence/codex-project/README.md#native-expected-row-version-encoding). Canonical checkpoint remains HZ-146.
+Codex native expected-version encoding evidence is in [the project evidence](evidence/codex-project/README.md#native-expected-row-version-encoding). Canonical checkpoint remains HZ-147.
 
-Codex rejected-backfill request ID evidence is in [the project evidence](evidence/codex-project/README.md#rejected-backfill-request-identifiers). Canonical checkpoint remains HZ-146.
+Codex rejected-backfill request ID evidence is in [the project evidence](evidence/codex-project/README.md#rejected-backfill-request-identifiers). Canonical checkpoint remains HZ-147.
 
-Codex candidate audit ID history evidence is in [the project evidence](evidence/codex-project/README.md#candidate-audit-request-history). Canonical checkpoint remains HZ-146.
+Codex candidate audit ID history evidence is in [the project evidence](evidence/codex-project/README.md#candidate-audit-request-history). Canonical checkpoint remains HZ-147.
