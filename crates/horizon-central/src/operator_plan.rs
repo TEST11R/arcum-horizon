@@ -34,10 +34,11 @@ pub struct CatalogueExpectation {
 
 /// Local Auth settings, kept outside the non-secret release plan.
 pub struct OperatorAuthSettings<'a> {
-    pub bind: std::net::SocketAddrV4,
-    pub trust_domain: &'a str,
-    pub client: horizon_auth::Client,
-    pub max_probe_age_ms: u64,
+    bind: std::net::SocketAddrV4,
+    trust_domain: &'a str,
+    client: horizon_auth::Client,
+    max_probe_age_ms: u64,
+    base_manifest: [u8; 32],
 }
 
 const MAX_CA_BYTES: usize = 16_384;
@@ -45,6 +46,8 @@ const MAX_CA_BYTES: usize = 16_384;
 /// Independently enrolled TLS settings. These values are public pins, not
 /// a bearer credential; a challenge supplies scoped credentials separately.
 pub struct LocalAuthPin<'a> {
+    /// Pin this TLS configuration to the exact authorized Central base.
+    pub base_manifest: &'a [u8; 32],
     pub bind: std::net::SocketAddrV4,
     pub trust_domain: &'a str,
     pub tls_origin: &'a str,
@@ -61,7 +64,7 @@ pub fn auth_from_pinned_ca(
 ) -> Result<OperatorAuthSettings<'_>, TrustedPlanError> {
     crate::components::validate_auth_network(pin.bind, pin.trust_domain)
         .map_err(|_| TrustedPlanError::AuthPolicy)?;
-    if !(1..=60_000).contains(&pin.max_probe_age_ms) {
+    if !(1..=60_000).contains(&pin.max_probe_age_ms) || *pin.base_manifest == [0; 32] {
         return Err(TrustedPlanError::AuthPolicy);
     }
     let trust = Name::parse(pin.trust_domain).map_err(|_| TrustedPlanError::AuthPolicy)?;
@@ -74,6 +77,7 @@ pub fn auth_from_pinned_ca(
         trust_domain: pin.trust_domain,
         client,
         max_probe_age_ms: pin.max_probe_age_ms,
+        base_manifest: *pin.base_manifest,
     })
 }
 
@@ -122,6 +126,7 @@ impl TrustedOperatorPlan {
     ) -> Result<crate::operator::OperatorSession, TrustedPlanError> {
         use crate::deployment::{DeploymentPaths, OperatorPolicy};
         let (release_sequence, release_key, expected_digest) = self.0.release_pins();
+        match_auth_base(expected_digest, &auth.base_manifest)?;
         let canary = self.0.open_catalogue_canary(expectation)?;
         crate::operator::OperatorSession::open_pinned(
             DeploymentPaths {
@@ -146,6 +151,13 @@ impl TrustedOperatorPlan {
         )
         .map_err(TrustedPlanError::Preflight)
     }
+}
+
+fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), TrustedPlanError> {
+    if expected != configured || *expected == [0; 32] {
+        return Err(TrustedPlanError::AuthPolicy);
+    }
+    Ok(())
 }
 
 fn read_bounded(reader: impl Read) -> Result<OperatorPlan, TrustedPlanError> {
@@ -341,6 +353,19 @@ mod tests {
         assert!(read_bounded(&draft.as_bytes()[..draft.len() - 1]).is_err());
         assert!(read_bounded(&[0xff, 0xfe][..]).is_err());
         assert!(read_bounded(io::repeat(b'A')).is_err());
+    }
+
+    #[test]
+    fn auth_origin_pin_cannot_move_to_another_signed_base() {
+        assert!(match_auth_base(&[4; 32], &[4; 32]).is_ok());
+        assert!(matches!(
+            match_auth_base(&[4; 32], &[5; 32]),
+            Err(TrustedPlanError::AuthPolicy)
+        ));
+        assert!(matches!(
+            match_auth_base(&[0; 32], &[0; 32]),
+            Err(TrustedPlanError::AuthPolicy)
+        ));
     }
 
     #[test]

@@ -517,3 +517,29 @@ canonical root-controlled path. It checks exact SHA-256, caps the read at
 16 KiB, validates the loopback bind policy, and constructs only the
 normal HTTPS client with that CA and expected audience. It never
 installs trust globally or falls back to public roots.
+
+For a plan-owned session, construct `OperatorAuthSettings` through
+`auth_from_pinned_ca` and independently pin the same base manifest
+digest in `LocalAuthPin`. Settings from a different base are refused
+before opening the catalogue. Neither the release plan nor its Auth
+settings contain a bearer token or signing key.
+
+Example `HZOPLAN1` field order (replace uppercase placeholders with
+the real lowercase hex values; finish the file with a newline):
+
+```text
+HZOPLAN1
+sequence=5
+release_key=PUBLIC_SIGNER_64_HEX
+manifest_sha256=BASE_MANIFEST_64_HEX
+manifest=/opt/horizon/base.manifest
+signature=/opt/horizon/base.signature
+ssdb_binary=/opt/horizon/ssdb
+auth_binary=/opt/horizon/arcum-auth
+ssdb_state=/var/lib/horizon-ssdb
+auth_state=/var/lib/horizon-auth
+auth_connection=/var/lib/horizon-ssdb/apps/auth/connection
+catalogue_connection=/var/lib/horizon-ssdb/apps/catalogue/connection
+tenant=example
+layout=classic
+```
