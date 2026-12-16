@@ -1,0 +1,39 @@
+#!/bin/sh
+# Negative startup proof for a separately built, pinned Arcum Auth binary.
+# This script creates only disposable state and never supplies a working store.
+set -eu
+[ "$#" -eq 0 ] || { echo "usage: test-native-auth-refusal.sh" >&2; exit 2; }
+auth=$(realpath "${AUTH_BIN:?set AUTH_BIN to the verified Arcum Auth executable}")
+[ -f "$auth" ] && [ -x "$auth" ]
+test "$(sha256sum < "$auth" | cut -d ' ' -f1)" = "${AUTH_SHA256:?supply the independently verified Auth binary digest}"
+umask 077
+work=$(mktemp -d /tmp/hz-auth-refusal.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+refuse() {
+    label=$1
+    connection=$2
+    diagnosis=$3
+    state="$work/$label"
+    mkdir "$state"
+    status=0
+    env -i ARCUM_BIND=127.0.0.1:0 ARCUM_DATA="$state" \
+        ARCUM_TRUST_DOMAIN=arcum.local ARCUM_ISSUER=https://arcum.local \
+        ARCUM_WORKLOAD_SOCKET="$state/workload.sock" ARCUM_SSDB_CONNECTION="$connection" \
+        timeout -k 1s 5s "$auth" >"$work/$label.stdout" 2>"$work/$label.stderr" || status=$?
+    if [ "$status" -ne 1 ] || ! grep -Fxq "$diagnosis" "$work/$label.stderr"; then
+        printf 'Auth %s did not report the expected refusal (exit %s)\n' "$label" "$status" >&2
+        return 1
+    fi
+    # Auth may create its disposable signing state before it opens the rack;
+    # it must not fall back to the air-gap rack or open its workload socket.
+    test ! -e "$state/rack.json"
+    test ! -e "$state/workload.sock"
+    printf 'auth-native-refusal-%s\n' "$label"
+}
+
+unusable='arcum-auth: unavailable: the SSDB connection file is not usable'
+refuse absent "$work/absent.connection" "$unusable"
+echo "HZ-AUTH-NATIVE-REFUSAL-PASS (negative startup only; no Auth listener)"
