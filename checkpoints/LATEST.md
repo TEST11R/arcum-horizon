@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-093
+# Current checkpoint: HZ-094
 
-See [HZ-093](HZ-093.md) and [evidence](evidence/HZ-093/results.tsv).
-Discard readiness if state custody changes during a probe.
+See [HZ-094](HZ-094.md) and [evidence](evidence/HZ-094/results.tsv).
+Keep the operator-selected Auth TLS client for all managed probes.
 No deployment; formal acceptance 0/11.

@@ -9,7 +9,11 @@ use crate::{
     release::{PackageRole, ReleaseError, VerifiedRelease, MANIFEST_LEN},
     supervisor::{self, Supervisor},
 };
-use horizon_core::managed::{Action, Component, Goal, Instance, Managed, Status};
+use horizon_auth::{Client, Proofs};
+use horizon_core::{
+    catalogue::{Name, ServiceKey},
+    managed::{Action, Component, Goal, Instance, Managed, Status},
+};
 use std::{
     io::{self, Read},
     net::SocketAddrV4,
@@ -89,6 +93,26 @@ pub struct OperatorPolicy<'a> {
     pub max_probe_age_ms: u64,
     pub auth_bind: SocketAddrV4,
     pub auth_trust_domain: &'a str,
+    /// Dedicated operator client for this release's private TLS origin,
+    /// audience and CA. No probe can override it once the scope is open.
+    pub auth_canary_client: Client,
+}
+
+/// Exact authorization under the already selected dedicated Auth client.
+pub struct AuthChallenge<'a> {
+    pub token: &'a str,
+    pub principal: &'a Name,
+    pub key: &'a ServiceKey,
+    pub proofs: Proofs<'a>,
+}
+
+impl OperatorPolicy<'_> {
+    fn check_auth_client(&self) -> Result<(), OpenError> {
+        if self.auth_canary_client.trust_domain().as_str() != self.auth_trust_domain {
+            return Err(OpenError::InvalidPolicy);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -113,6 +137,7 @@ pub struct SignedDeployment {
     supervisor: Supervisor,
     ssdb: Ssdb,
     auth: Auth,
+    auth_canary_client: Client,
     scope: Scope,
 }
 
@@ -125,6 +150,7 @@ impl SignedDeployment {
         paths: DeploymentPaths<'_>,
         policy: OperatorPolicy<'_>,
     ) -> Result<Self, OpenError> {
+        policy.check_auth_client()?;
         let CheckedPackages {
             release,
             ssdb: ssdb_binary,
@@ -158,6 +184,7 @@ impl SignedDeployment {
             supervisor: Supervisor::for_confirmed_empty_scope(managed),
             ssdb,
             auth,
+            auth_canary_client: policy.auth_canary_client,
             scope,
         })
     }
@@ -251,15 +278,25 @@ impl SignedDeployment {
         &mut self,
         instance: Instance,
         measured_at_ms: u64,
-        canary: AuthReadiness<'_>,
+        challenge: AuthChallenge<'_>,
     ) -> Result<(), AuthProbeError> {
         scoped_probe(
             &self.scope,
             &mut self.supervisor,
             AuthProbeError::Supervisor,
             |supervisor| {
-                self.auth
-                    .probe_readiness(supervisor, instance, measured_at_ms, canary)
+                self.auth.probe_readiness(
+                    supervisor,
+                    instance,
+                    measured_at_ms,
+                    AuthReadiness {
+                        client: &self.auth_canary_client,
+                        token: challenge.token,
+                        principal: challenge.principal,
+                        key: challenge.key,
+                        proofs: challenge.proofs,
+                    },
+                )
             },
         )
     }
@@ -468,7 +505,25 @@ mod tests {
             max_probe_age_ms: 500,
             auth_bind: "127.0.0.1:8080".parse().unwrap(),
             auth_trust_domain: "arcum.local",
+            auth_canary_client: Client::new(
+                "https://auth.example.invalid",
+                "https://horizon.example.invalid",
+                Name::parse("arcum.local").unwrap(),
+            )
+            .unwrap(),
         }
+    }
+
+    #[test]
+    fn independently_selected_auth_client_must_match_managed_trust_domain() {
+        let key = [1; 32];
+        let mut chosen = policy(&key);
+        assert!(chosen.check_auth_client().is_ok());
+        chosen.auth_trust_domain = "different.local";
+        assert!(matches!(
+            chosen.check_auth_client(),
+            Err(OpenError::InvalidPolicy)
+        ));
     }
 
     #[test]

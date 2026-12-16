@@ -308,3 +308,12 @@ If either lock's path no longer names its directory, discard the probe
 result and close the supervisor to new readiness and launches. This does
 not cancel I/O already in progress or establish protection against a
 malicious same-account operator.
+
+The managed deployment takes ownership of the operator's dedicated Auth
+TLS client when opening the signed scope. That client retains its original
+origin, audience and trust roots. The per-probe challenge carries only the
+identity and authorization inputs; it cannot replace the client. A mismatch
+between its trust domain and managed Auth configuration is refused before
+opening package files. The operator must still configure the private TLS
+origin to reach the intended Auth instance; this does not attest the proxy
+or prove that binding in the sandbox.
