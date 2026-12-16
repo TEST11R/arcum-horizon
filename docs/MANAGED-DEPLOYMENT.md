@@ -701,3 +701,10 @@ Offline observation resolves the sandbox selector against its exact
 digest-named slot and re-verifies the owner-only modes and signed bytes.
 A missing, altered or substituted slot, or a replaced selector root,
 does not yield an installed-package observation. It is not live readiness.
+
+The full sandbox rehearsal initializes from one verified installed slot,
+switches to a distinct verified installed release, reopens the selector,
+and uses a separately pinned rollback to select the original slot.
+After a write, selected bytes are observed again. An observation failure
+after publication is not reported as a refusal that can be blindly
+retried. The fixture executes no binary and does not update production.

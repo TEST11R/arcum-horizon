@@ -233,6 +233,8 @@ pub enum SelectorError {
     /// Rename completed; consult the observed record before trying again.
     SyncUnknown(std::io::Error),
     Installed(crate::release_staging::Error),
+    Transition(TransitionError),
+    ObservationUnknown,
 }
 
 const SELECTOR_NAME: &str = "sandbox-selection.record";
@@ -313,6 +315,61 @@ impl SandboxSelector {
         .map_err(SelectorError::Installed)?;
         self.require_original_directory()?;
         Ok(base)
+    }
+
+    /// Initialize from a fresh verified installed slot, not a stage copy.
+    pub fn initialize_installed(
+        &mut self,
+        target: BasePin<'_>,
+    ) -> Result<Selection, SelectorError> {
+        self.require_original_directory()?;
+        let target = crate::release_staging::verify_sandbox_slot(
+            &self.path,
+            target.signer,
+            target.sequence,
+            target.manifest,
+        )
+        .map_err(SelectorError::Installed)?;
+        self.require_original_directory()?;
+        let written = self.initialize(target.release())?;
+        self.confirm_written(written)
+    }
+
+    /// Select only verified installed source and target slots. A failed
+    /// observation after the write is distinct from a refused transition.
+    pub fn select_installed(
+        &mut self,
+        expected_generation: u64,
+        target: BasePin<'_>,
+        rollback: Option<RollbackPin>,
+    ) -> Result<Selection, SelectorError> {
+        let current = self.observe_selected_base()?;
+        let next = crate::release_staging::verify_sandbox_slot(
+            &self.path,
+            target.signer,
+            target.sequence,
+            target.manifest,
+        )
+        .map_err(SelectorError::Installed)?;
+        let transition = compare(current.release(), next.release(), rollback)
+            .map_err(SelectorError::Transition)?;
+        self.require_original_directory()?;
+        let written = self.select(expected_generation, &transition)?;
+        self.confirm_written(written)
+    }
+
+    fn confirm_written(&self, written: Selection) -> Result<Selection, SelectorError> {
+        let candidate = self.observe_selected_base().ok();
+        if self.inspect().ok() != Some(written)
+            || !candidate.is_some_and(|base| {
+                base.release().manifest_digest() == written.manifest
+                    && base.release().sequence() == written.current_sequence
+                    && base.release().authority() == written.authority
+            })
+        {
+            return Err(SelectorError::ObservationUnknown);
+        }
+        Ok(written)
     }
 
     pub fn initialize(&mut self, release: &VerifiedRelease) -> Result<Selection, SelectorError> {

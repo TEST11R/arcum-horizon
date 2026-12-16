@@ -338,6 +338,105 @@ mod tests {
     }
 
     #[test]
+    fn installed_slots_switch_reopen_and_rollback_without_launching() {
+        use crate::release_transition::{BasePin, RollbackPin, SandboxSelector, SelectorError};
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-install-{id:032x}"));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
+        let signer: &[u8; 32] = key.public_key().as_ref().try_into().unwrap();
+        let make_slot = |sequence, tag| {
+            let source = root.join(format!("signed-{sequence}"));
+            fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+            let p = FILES.map(|name| source.join(name));
+            let ssdb = [0x7f, b'E', b'L', b'F', tag];
+            let auth = [0x7f, b'E', b'L', b'F', tag + 1];
+            let manifest = unsigned_manifest(
+                sequence,
+                Sha256::digest(ssdb).into(),
+                Sha256::digest(auth).into(),
+            )
+            .unwrap();
+            for (i, (file, bytes)) in p
+                .iter()
+                .zip([
+                    manifest.as_slice(),
+                    key.sign(&manifest).as_ref(),
+                    &ssdb,
+                    &auth,
+                ])
+                .enumerate()
+            {
+                let mode = if i < 2 { 0o600 } else { 0o700 };
+                OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(mode)
+                    .open(file)
+                    .unwrap()
+                    .write_all(bytes)
+                    .unwrap();
+            }
+            let digest = Sha256::digest(manifest).into();
+            let staged = stage_base(paths(&p), &root, signer, sequence, digest).unwrap();
+            place_sandbox_slot(staged.directory(), &root, signer, sequence, digest).unwrap();
+            BasePin {
+                signer,
+                sequence,
+                manifest: digest,
+            }
+        };
+        let first = make_slot(4, 10);
+        let next = make_slot(5, 20);
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        assert!(matches!(
+            selector.initialize_installed(BasePin {
+                manifest: [0xcc; 32],
+                ..first
+            }),
+            Err(SelectorError::Installed(_))
+        ));
+        assert_eq!(
+            selector.initialize_installed(first).unwrap().generation(),
+            1
+        );
+        assert_eq!(
+            selector
+                .select_installed(1, next, None)
+                .unwrap()
+                .generation(),
+            2
+        );
+        drop(selector);
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        let selected = selector.observe_selected_base().unwrap();
+        assert_eq!(selected.release().manifest_digest(), next.manifest);
+        let rollback = RollbackPin {
+            current_manifest: next.manifest,
+            target_manifest: first.manifest,
+            minimum_sequence: 4,
+        };
+        assert_eq!(
+            selector
+                .select_installed(2, first, Some(rollback))
+                .unwrap()
+                .generation(),
+            3
+        );
+        assert_eq!(
+            selector
+                .observe_selected_base()
+                .unwrap()
+                .release()
+                .manifest_digest(),
+            first.manifest
+        );
+        assert!(!root.join("current").exists());
+        drop(selector);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn stages_matching_signed_bytes_without_activation_and_refuses_wrong_pin() {
         let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
         let root = std::env::temp_dir().join(format!("hz-staging-{id:032x}"));
