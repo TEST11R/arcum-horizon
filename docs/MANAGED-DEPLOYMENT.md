@@ -451,3 +451,10 @@ Tracked child exits alone no longer give a signed deployment a
 completed shutdown status. Both locked scopes must still match,
 the stop helper must have exited, and reserved endpoints must be
 unoccupied. An unresolved endpoint is reported without removing it.
+
+The signed deployment no longer exposes the raw stop adapters as
+separate operator calls. Begin shutdown, inspect the current progress,
+then approve the exact eligible component and invocation through
+`advance_shutdown`. Not-requested and unresolved states cannot
+dispatch a stop. This does not change the lower-level local supervisor
+used by component implementations.

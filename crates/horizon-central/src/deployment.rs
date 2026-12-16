@@ -286,7 +286,7 @@ impl SignedDeployment {
         }
     }
 
-    pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
+    fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
         let _ = self.check_scope();
         let helper_pending = self.ssdb.stop_helper_pending();
         self.supervisor
@@ -445,7 +445,7 @@ impl SignedDeployment {
 
     /// Send SIGTERM only to the tracked Auth invocation after its dependents
     /// stop. It must be observed separately; this does not drain requests.
-    pub fn request_auth_termination(
+    fn request_auth_termination(
         &mut self,
         instance: Instance,
         now_ms: u64,
@@ -465,7 +465,7 @@ impl SignedDeployment {
     /// Requests only SSDB's canonical stop. The supervisor refuses until
     /// the owned Auth process is confirmed stopped. The pinned Auth binary
     /// does not yet expose a qualified graceful shutdown adapter.
-    pub fn request_ssdb_stop(
+    fn request_ssdb_stop(
         &mut self,
         instance: Instance,
         now_ms: u64,
@@ -917,6 +917,9 @@ mod tests {
             ..old
         };
         for progress in [
+            ShutdownProgress::NotRequested,
+            ShutdownProgress::ScopeUnavailable,
+            ShutdownProgress::UnresolvedEndpoint(Component::Auth),
             ShutdownProgress::StopEligible(Component::Ssdb, old),
             ShutdownProgress::StopEligible(Component::Auth, new),
             ShutdownProgress::WaitingForExit,
