@@ -49,4 +49,10 @@ deployment="$work/ssdb"
 vault=$("$ssdb" enroll "$deployment" sealed vault)
 test "$vault" = "$deployment/apps/sealed/connection"
 refuse vault-profile "$vault"     'arcum-auth: refused: a VAULT profile is not an ordinary auth rack; credentials stay sealed'
+private=$("$ssdb" enroll "$deployment" primary private)
+test "$private" = "$deployment/apps/primary/connection"
+# Simulate custody loss only for this disposable enrollment. No valid
+# private signing path is ever supplied to the Auth process by this test.
+mv -- "$deployment/apps/primary/seed" "$work/withheld-seed"
+refuse signing-seed-missing "$private" "$unusable"
 echo "HZ-AUTH-NATIVE-REFUSAL-PASS (negative startup only; no Auth listener)"
