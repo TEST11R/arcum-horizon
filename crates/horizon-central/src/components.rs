@@ -257,6 +257,24 @@ fn check_managed_socket(deployment: &Path, socket: &Path) -> io::Result<()> {
     }
 }
 
+// Never unlink an occupied managed endpoint to make room for a child.
+fn require_absent_endpoint(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => Err(invalid("managed endpoint path is already occupied")),
+    }
+}
+
+fn require_ssdb_endpoints_absent(deployment: &Path) -> io::Result<()> {
+    let apps = private(&deployment.join("apps"), true)?;
+    for entry in fs::read_dir(apps)? {
+        let app = private(&entry?.path(), true)?;
+        require_absent_endpoint(&app.join("nsoe.sock"))?;
+    }
+    Ok(())
+}
+
 // Provisioning allows a missing socket. A live canary does not, and
 // should not report success against a replaced endpoint.
 fn managed_socket_identity(deployment: &Path, socket: &Path) -> Option<(u64, u64)> {
@@ -374,6 +392,7 @@ impl Ssdb {
         if self.stop_helper_pending() {
             return Err(supervisor::Error::NotAllowed);
         }
+        require_ssdb_endpoints_absent(&self.state).map_err(|_| supervisor::Error::NotAllowed)?;
         let instance = supervisor.start_owned(Component::Ssdb, now_ms, |_, instance| {
             self.command(instance, "serve")?.spawn()
         })?;
@@ -1056,6 +1075,18 @@ mod tests {
 
         assert!(auth.check_ssdb_canary(&canary(&private)).is_err());
         assert!(!sibling.with_file_name("nsoe.sock").exists());
+        assert!(require_ssdb_endpoints_absent(ssdb_state).is_ok());
+        let occupied = sibling.with_file_name("nsoe.sock");
+        fs::write(&occupied, b"preserve me").unwrap();
+        assert!(require_ssdb_endpoints_absent(ssdb_state).is_err());
+        assert_eq!(fs::read(&occupied).unwrap(), b"preserve me");
+        fs::remove_file(&occupied).unwrap();
+        std::os::unix::fs::symlink(ssdb_state.join("missing"), &occupied).unwrap();
+        assert!(require_ssdb_endpoints_absent(ssdb_state).is_err());
+        assert!(fs::symlink_metadata(&occupied).unwrap().is_symlink());
+        fs::remove_file(&occupied).unwrap();
+        assert!(require_ssdb_endpoints_absent(ssdb_state).is_ok());
+
         let absent = read_via_current_ssdb_socket(
             ssdb_state,
             &sibling.with_file_name("nsoe.sock"),

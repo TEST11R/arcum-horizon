@@ -416,3 +416,8 @@ enrollments before either component is launched. A stale, missing,
 public, shared or crossed descriptor is a refusal before spawn, not
 an ambiguous process outcome. This is local provisioning validation
 and does not replace the live catalogue and Auth canaries.
+
+The managed SSDB adapter refuses to launch while any enrolled app's socket
+pathname is occupied. It leaves existing files and dangling links in place.
+The check does not prove the absence of outside processes or replace
+the operator's confirmation of exclusive custody.
