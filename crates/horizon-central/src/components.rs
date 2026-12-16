@@ -875,7 +875,7 @@ pub(crate) fn terminate_owned(child: &mut std::process::Child) -> io::Result<()>
     Ok(())
 }
 
-fn validate_auth_network(bind: SocketAddrV4, trust_domain: &str) -> io::Result<()> {
+pub(crate) fn validate_auth_network(bind: SocketAddrV4, trust_domain: &str) -> io::Result<()> {
     use std::net::Ipv4Addr;
     if *bind.ip() != Ipv4Addr::LOCALHOST
         || bind.port() == 0

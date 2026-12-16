@@ -21,6 +21,8 @@ pub enum TrustedPlanError {
     Preflight(crate::deployment::OpenError),
     CanaryScope,
     Canary(horizon_store::Error),
+    AuthPolicy,
+    CaPin,
 }
 
 /// Exact expectation held by the operator, not data returned by a canary.
@@ -36,6 +38,57 @@ pub struct OperatorAuthSettings<'a> {
     pub trust_domain: &'a str,
     pub client: horizon_auth::Client,
     pub max_probe_age_ms: u64,
+}
+
+const MAX_CA_BYTES: usize = 16_384;
+
+/// Independently enrolled TLS settings. These values are public pins, not
+/// a bearer credential; a challenge supplies scoped credentials separately.
+pub struct LocalAuthPin<'a> {
+    pub bind: std::net::SocketAddrV4,
+    pub trust_domain: &'a str,
+    pub tls_origin: &'a str,
+    pub audience: &'a str,
+    pub ca_pem: &'a Path,
+    pub ca_digest: &'a [u8; 32],
+    pub max_probe_age_ms: u64,
+}
+
+/// Build an Auth client only after verifying the exact protected CA. This
+/// constructor does not call the network, relax TLS, or fall back to roots.
+pub fn auth_from_pinned_ca(
+    pin: LocalAuthPin<'_>,
+) -> Result<OperatorAuthSettings<'_>, TrustedPlanError> {
+    crate::components::validate_auth_network(pin.bind, pin.trust_domain)
+        .map_err(|_| TrustedPlanError::AuthPolicy)?;
+    if !(1..=60_000).contains(&pin.max_probe_age_ms) {
+        return Err(TrustedPlanError::AuthPolicy);
+    }
+    let trust = Name::parse(pin.trust_domain).map_err(|_| TrustedPlanError::AuthPolicy)?;
+    let file = crate::components::open_controlled(pin.ca_pem).map_err(TrustedPlanError::Io)?;
+    let ca = read_pinned_ca(file, pin.ca_digest)?;
+    let client = horizon_auth::Client::with_ca(pin.tls_origin, pin.audience, trust, &ca)
+        .map_err(|_| TrustedPlanError::AuthPolicy)?;
+    Ok(OperatorAuthSettings {
+        bind: pin.bind,
+        trust_domain: pin.trust_domain,
+        client,
+        max_probe_age_ms: pin.max_probe_age_ms,
+    })
+}
+
+fn read_pinned_ca(reader: impl Read, expected: &[u8; 32]) -> Result<Vec<u8>, TrustedPlanError> {
+    use sha2::{Digest, Sha256};
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_CA_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    let actual: [u8; 32] = Sha256::digest(&bytes).into();
+    if bytes.is_empty() || bytes.len() > MAX_CA_BYTES || &actual != expected {
+        return Err(TrustedPlanError::CaPin);
+    }
+    Ok(bytes)
 }
 
 /// File custody is distinct from syntactic admission or service readiness.
@@ -288,6 +341,26 @@ mod tests {
         assert!(read_bounded(&draft.as_bytes()[..draft.len() - 1]).is_err());
         assert!(read_bounded(&[0xff, 0xfe][..]).is_err());
         assert!(read_bounded(io::repeat(b'A')).is_err());
+    }
+
+    #[test]
+    fn ca_reader_requires_exact_bytes_and_has_a_hard_cap() {
+        use sha2::{Digest, Sha256};
+        let material = b"disposable bytes, not a certificate";
+        let hash: [u8; 32] = Sha256::digest(material).into();
+        assert_eq!(read_pinned_ca(&material[..], &hash).unwrap(), material);
+        assert!(matches!(
+            read_pinned_ca(&material[..], &[1; 32]),
+            Err(TrustedPlanError::CaPin)
+        ));
+        assert!(matches!(
+            read_pinned_ca(io::repeat(b'X'), &hash),
+            Err(TrustedPlanError::CaPin)
+        ));
+        assert!(matches!(
+            read_pinned_ca(&b""[..], &hash),
+            Err(TrustedPlanError::CaPin)
+        ));
     }
 
     #[test]

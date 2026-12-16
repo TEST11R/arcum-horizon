@@ -511,3 +511,9 @@ trusted plan and an independently recorded catalogue expectation. The
 expectation's tenant must match the plan before any native descriptor
 is opened. The exact planned manifest digest is checked on the verified
 package handles again. This opens custody, not a child or listener.
+
+The local Auth client constructor accepts an independently pinned CA on a
+canonical root-controlled path. It checks exact SHA-256, caps the read at
+16 KiB, validates the loopback bind policy, and constructs only the
+normal HTTPS client with that CA and expected audience. It never
+installs trust globally or falls back to public roots.
