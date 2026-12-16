@@ -301,3 +301,10 @@ Pass `None` to `advance_shutdown` to observe without sending a signal.
 Apply a stop only by selecting the exact component and invocation shown
 by shutdown progress. If that invocation exits or a different component
 becomes eligible, the old approval cannot authorize the next stop.
+
+Managed native and Auth probes check that both locked state directories
+still name the same private directories before and after the operation.
+If either lock's path no longer names its directory, discard the probe
+result and close the supervisor to new readiness and launches. This does
+not cancel I/O already in progress or establish protection against a
+malicious same-account operator.

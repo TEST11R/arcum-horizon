@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-092
+# Current checkpoint: HZ-093
 
-See [HZ-092](HZ-092.md) and [evidence](evidence/HZ-092/results.tsv).
-Bind stop consent to the exact owned invocation.
+See [HZ-093](HZ-093.md) and [evidence](evidence/HZ-093/results.tsv).
+Discard readiness if state custody changes during a probe.
 No deployment; formal acceptance 0/11.

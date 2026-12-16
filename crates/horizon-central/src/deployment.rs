@@ -231,9 +231,15 @@ impl SignedDeployment {
         measured_at_ms: u64,
         canary: &NativeCanary,
     ) -> Result<(), SsdbProbeError> {
-        self.check_scope().map_err(SsdbProbeError::Supervisor)?;
-        self.ssdb
-            .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
+        scoped_probe(
+            &self.scope,
+            &mut self.supervisor,
+            SsdbProbeError::Supervisor,
+            |supervisor| {
+                self.ssdb
+                    .probe_readiness(supervisor, instance, measured_at_ms, canary)
+            },
+        )
     }
 
     pub fn start_auth(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
@@ -247,9 +253,15 @@ impl SignedDeployment {
         measured_at_ms: u64,
         canary: AuthReadiness<'_>,
     ) -> Result<(), AuthProbeError> {
-        self.check_scope().map_err(AuthProbeError::Supervisor)?;
-        self.auth
-            .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
+        scoped_probe(
+            &self.scope,
+            &mut self.supervisor,
+            AuthProbeError::Supervisor,
+            |supervisor| {
+                self.auth
+                    .probe_readiness(supervisor, instance, measured_at_ms, canary)
+            },
+        )
     }
 
     /// Close this in-memory deployment to new launches and probes. This
@@ -327,12 +339,30 @@ impl SignedDeployment {
     // concurrent owner renaming an ancestor. A failed check revokes readiness
     // permanently for this supervisor but never loses tracked child handles.
     fn check_scope(&mut self) -> Result<(), supervisor::Error> {
-        if self.scope.validate().is_ok() {
-            return Ok(());
-        }
-        self.supervisor.begin_shutdown();
-        Err(supervisor::Error::NotAllowed)
+        validate_or_close(&self.scope, &mut self.supervisor)
     }
+}
+
+fn validate_or_close(scope: &Scope, supervisor: &mut Supervisor) -> Result<(), supervisor::Error> {
+    if scope.validate().is_ok() {
+        return Ok(());
+    }
+    supervisor.begin_shutdown();
+    Err(supervisor::Error::NotAllowed)
+}
+
+/// A probe can run long enough for an operator to move a state directory.
+/// Never return success (or leave accepted readiness) after loss of custody.
+fn scoped_probe<T, E>(
+    scope: &Scope,
+    supervisor: &mut Supervisor,
+    denied: impl Fn(supervisor::Error) -> E,
+    probe: impl FnOnce(&mut Supervisor) -> Result<T, E>,
+) -> Result<T, E> {
+    validate_or_close(scope, supervisor).map_err(&denied)?;
+    let result = probe(supervisor);
+    validate_or_close(scope, supervisor).map_err(denied)?;
+    result
 }
 
 fn require_launch_offer(
@@ -546,6 +576,52 @@ mod tests {
                 ShutdownAdvance::Observed(progress)
             );
         }
+    }
+
+    #[test]
+    fn probe_result_cannot_escape_a_replaced_locked_scope() {
+        use std::{fs, os::unix::fs::DirBuilderExt};
+        let id = crate::fresh_ids().unwrap()[0];
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("hz-probe-scope-{:032x}", u128::from_ne_bytes(id)));
+        let create = |p: &Path| fs::DirBuilder::new().mode(0o700).create(p).unwrap();
+        create(&root);
+        let ssdb = root.join("ssdb");
+        let auth = root.join("auth");
+        create(&ssdb);
+        create(&auth);
+        let scope = Scope::acquire(&ssdb, &auth).unwrap();
+        let managed = Managed::for_ssdb_auth([5; 32], [6; 32], 50).unwrap();
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed);
+        assert_eq!(
+            scoped_probe(&scope, &mut supervisor, |error| error, |_| Ok(5)).unwrap(),
+            5
+        );
+        let outcome = scoped_probe(
+            &scope,
+            &mut supervisor,
+            |error| error,
+            |_| {
+                fs::rename(&auth, root.join("auth.previous")).unwrap();
+                create(&auth);
+                Ok(7)
+            },
+        );
+        assert!(matches!(outcome, Err(supervisor::Error::NotAllowed)));
+        assert_eq!(supervisor.shutdown_progress(1), ShutdownProgress::Complete);
+        assert!(supervisor.plan(Goal::Run, 1).is_empty());
+        assert!(matches!(
+            scoped_probe(
+                &scope,
+                &mut supervisor,
+                |error| error,
+                |_| -> Result<(), _> { panic!("lost custody must block probe before I/O") }
+            ),
+            Err(supervisor::Error::NotAllowed)
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
