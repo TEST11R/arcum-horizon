@@ -327,7 +327,10 @@ batch with up to 16 existing rows. A batch fills only NULL markers, preserves
 the original six fields exactly, and uses the latest candidate row versions.
 Correct existing markers are skipped; conflicting markers or changed logical
 content fail closed. Use the trusted, separately enrolled write authority and
-a fresh request ID. Any response consumes that prepared batch. On lost or
+a fresh request ID. Candidate reads must not reuse the in-memory source
+audit IDs, and a prepared commit cannot reuse either of its audit's IDs.
+Allocate fresh IDs for every operation; this is not a durable replay ledger.
+Any response consumes that prepared batch. On lost or
 rejected results, take fresh full evidence; never replay an old commit. After
 all NULL rows are filled, independently compare full before/after contents and
 observe reopen. These checks do not authorize cutover, and the sandbox run

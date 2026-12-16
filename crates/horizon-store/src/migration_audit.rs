@@ -80,6 +80,7 @@ impl LegacyCatalogueAudit {
             tenant: self.tenant.clone(),
             binding,
             source,
+            source_audit_ids: *ids,
         })
     }
 }
@@ -89,6 +90,7 @@ pub struct LegacySnapshot {
     pub(crate) tenant: Name,
     pub(crate) binding: AuditBinding,
     pub(crate) source: Captured,
+    source_audit_ids: [[u8; 16]; AUDIT_REQUESTS],
 }
 
 /// Diagnostic evidence only; there is no production cutover API in this module.
@@ -139,7 +141,11 @@ impl BackfillBatch<'_> {
     /// Consumes the batch regardless of outcome. On any error, especially a
     /// lost reply, reconcile with a fresh full preview; never replay this batch.
     pub fn submit(self, request_id: [u8; 16]) -> Result<u64, Error> {
-        if request_id == [0; 16] || self.audit_ids.contains(&request_id) {
+        if !fresh_commit_id(
+            request_id,
+            &self._exclusive_snapshot.source_audit_ids,
+            &self.audit_ids,
+        ) {
             return Err(Error::Rejected);
         }
         let fields = self
@@ -166,6 +172,16 @@ impl BackfillBatch<'_> {
         }
         Ok(committed)
     }
+}
+
+fn fresh_commit_id(
+    request_id: [u8; 16],
+    source_ids: &[[u8; 16]; AUDIT_REQUESTS],
+    candidate_ids: &[[u8; 16]; AUDIT_REQUESTS],
+) -> bool {
+    request_id != [0; 16]
+        && !source_ids.contains(&request_id)
+        && !candidate_ids.contains(&request_id)
 }
 
 fn first_chunk(
@@ -273,6 +289,10 @@ impl LegacySnapshot {
         candidate_endpoint: impl AsRef<Path>,
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<(Session, Captured), Error> {
+        // The same private Rack replay scope spans the source and candidate.
+        if !all_fresh(ids) || ids.iter().any(|id| self.source_audit_ids.contains(id)) {
+            return Err(Error::Rejected);
+        }
         let session = open_private_table(candidate_endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
         let binding = audit_binding(&session)?;
         if binding.rack != self.binding.rack
@@ -435,6 +455,10 @@ fn count_native(
 /// Verified snapshot mechanics, independent of the operator's source
 /// descriptor. A page alone cannot establish that a row-restricted
 /// enrollment saw every row. Cross-check native counts at the same generation.
+fn all_fresh(ids: &[[u8; 16]; AUDIT_REQUESTS]) -> bool {
+    !ids.contains(&[0; 16]) && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+}
+
 fn capture(
     tenant: &Name,
     ids: &[[u8; 16]; AUDIT_REQUESTS],
@@ -442,7 +466,7 @@ fn capture(
     mut count: impl FnMut([u8; 16], bool) -> Result<(u64, u16), Error>,
     mut page: impl FnMut([u8; 16], Option<u64>) -> Result<ProjectedPage, Error>,
 ) -> Result<Captured, Error> {
-    if ids.contains(&[0; 16]) || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+    if !all_fresh(ids) {
         return Err(Error::Rejected);
     }
     if !allowed() {
@@ -797,11 +821,47 @@ mod tests {
                 schema_revision: 7,
             },
             source,
+            source_audit_ids: ids(),
         };
         assert_eq!(
             baseline.verify_backfill("/dev/null/never-open", &ids()),
             Err(Error::Schema)
         );
+    }
+
+    #[test]
+    fn backfill_separates_source_candidate_and_mutation_ids() {
+        let source_ids = ids();
+        let candidate_ids = source_ids.map(|mut id| {
+            id[0] ^= 0x80;
+            id
+        });
+        let baseline = LegacySnapshot {
+            tenant: tenant(),
+            binding: AuditBinding {
+                rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+                schema_revision: 7,
+            },
+            source: Captured {
+                generation: 8,
+                rows: vec![service(true)],
+                counts: AuditCounts {
+                    active: 1,
+                    ..AuditCounts::default()
+                },
+            },
+            source_audit_ids: source_ids,
+        };
+        let mut reused = candidate_ids;
+        reused[3] = source_ids[5];
+        assert_eq!(
+            baseline.preview_backfill("/dev/null/never-open", &reused),
+            Err(Error::Rejected)
+        );
+        for id in [[0; 16], source_ids[0], candidate_ids[0]] {
+            assert!(!fresh_commit_id(id, &source_ids, &candidate_ids));
+        }
+        assert!(fresh_commit_id([0xff; 16], &source_ids, &candidate_ids));
     }
 
     #[test]

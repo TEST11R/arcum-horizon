@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-081
+# Current checkpoint: HZ-082
 
-See [HZ-081](HZ-081.md) and [evidence](evidence/HZ-081/results.tsv).
-Read-only migration audits withhold completed results after revocation.
+See [HZ-082](HZ-082.md) and [evidence](evidence/HZ-082/results.tsv).
+In-memory backfill separates audit and mutation request IDs.
 No live native data path or deployment qualification; acceptance 0/11.

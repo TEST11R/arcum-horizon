@@ -1,0 +1,2 @@
+check	exit	observed
+sh scripts/test-ssdb-catalogue.sh --compile-only	0	56 store tests; strict Clippy; source overlap before open and separate commit ID verified
