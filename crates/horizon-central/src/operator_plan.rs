@@ -26,6 +26,8 @@ pub enum TrustedPlanError {
     AuthPolicy,
     AuthProfileSyntax,
     CaPin,
+    BackupScope,
+    Backup(crate::backup_preflight::Error),
 }
 
 /// Exact expectation held by the operator, not data returned by a canary.
@@ -208,6 +210,41 @@ impl TrustedOperatorPlan {
             auth,
             expectation,
         })
+    }
+
+    /// Compare an independently pinned backup with the exact signed base and
+    /// stopped source schema. Separate custody checks are observations and
+    /// do not give the caller a lock or authority for a later restore.
+    pub fn backup_preflight(
+        &self,
+        pin_path: &Path,
+    ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+        use crate::backup_preflight::{verify_private_backup, BackupExpectation};
+        let file = crate::components::open_controlled(pin_path).map_err(TrustedPlanError::Io)?;
+        let expected = BackupExpectation::read(file).map_err(TrustedPlanError::Backup)?;
+        let membership = self.0.layout == NativeCatalogueLayout::Membership;
+        if expected.tenant != self.0.tenant
+            || expected.manifest != self.0.manifest_digest
+            || expected.schema.membership_layout != membership
+        {
+            return Err(TrustedPlanError::BackupScope);
+        }
+        self.preflight()?;
+        let source = || {
+            self.0
+                .native()
+                .catalogue_witness()
+                .map_err(TrustedPlanError::Preflight)
+        };
+        if !expected.matches_source(&source()?) {
+            return Err(TrustedPlanError::BackupScope);
+        }
+        let verified = verify_private_backup(&expected.artifact, expected.pin)
+            .map_err(TrustedPlanError::Backup)?;
+        if !expected.matches_source(&source()?) {
+            return Err(TrustedPlanError::BackupScope);
+        }
+        Ok(verified)
     }
 
     /// Operator explicitly confirms exclusive empty custody. Nothing is
@@ -563,7 +600,7 @@ impl OperatorPlan {
     }
 }
 
-fn path(raw: &str) -> Result<PathBuf, PlanError> {
+pub(crate) fn path(raw: &str) -> Result<PathBuf, PlanError> {
     let p = Path::new(raw);
     let normalized: PathBuf = p.components().collect();
     if !p.is_absolute()
@@ -577,7 +614,7 @@ fn path(raw: &str) -> Result<PathBuf, PlanError> {
     Ok(normalized)
 }
 
-fn hex32(raw: &str) -> Result<[u8; 32], PlanError> {
+pub(crate) fn hex32(raw: &str) -> Result<[u8; 32], PlanError> {
     let wire = raw.as_bytes();
     if wire.len() != 64 {
         return Err(PlanError::Syntax);

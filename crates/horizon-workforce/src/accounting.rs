@@ -81,6 +81,10 @@ fn authorize(
         .map_err(|_| Error::Authorization)
 }
 
+fn native_time(now: Duration) -> Result<i64, Error> {
+    i64::try_from(now.as_secs()).map_err(|_| Error::Clock)
+}
+
 fn outcome(result: Result<Receipt, horizon_store::Error>, valid: bool) -> Result<Receipt, Error> {
     match result {
         Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
@@ -162,7 +166,7 @@ pub fn assign(
     let result = registry.account_while(
         attempt,
         &reference.item,
-        now.as_secs() as i64,
+        native_time(now)?,
         operation,
         &allowed,
     );
@@ -180,7 +184,7 @@ pub fn revoke(
 ) -> Result<Receipt, Error> {
     attempt.validate().map_err(|_| Error::InvalidRecord)?;
     let decision = authorize(credentials, reference, WorkforceAction::Revoke)?;
-    let now = i64::try_from(wall()?.as_secs()).map_err(|_| Error::Clock)?;
+    let now = native_time(wall()?)?;
     let result = registry.account_while(
         attempt,
         &reference.item,
@@ -251,6 +255,17 @@ mod tests {
         assert_eq!(
             classify_receipt(Some(Receipt::Revoked)),
             Reconciliation::Revoked
+        );
+    }
+    #[test]
+    fn native_accounting_time_rejects_overflow() {
+        assert_eq!(
+            native_time(Duration::from_secs(i64::MAX as u64)),
+            Ok(i64::MAX)
+        );
+        assert_eq!(
+            native_time(Duration::from_secs(i64::MAX as u64 + 1)),
+            Err(Error::Clock)
         );
     }
     #[test]
