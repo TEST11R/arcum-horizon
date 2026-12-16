@@ -452,4 +452,34 @@ mod tests {
         )
         .is_err());
     }
+    #[test]
+    fn readback_snapshot_never_outlives_domain_or_recency_window() {
+        let mut config = manifest();
+        config.route.expires_at_ms = 5_000;
+        let signer = signer();
+        let key = signer.public_key().as_ref().try_into().unwrap();
+        let signature = signer.sign(&config.approval_record().unwrap());
+        let approved = ApprovedManifest::verify(&config, &key, signature.as_ref()).unwrap();
+        let route = &config.route;
+        let identity = RouteKey {
+            method: route.request.method,
+            path: route.request.path.clone(),
+        };
+        let candidate = GatewayFence::reserve(
+            route.request.host.clone(),
+            route.owner.clone(),
+            1,
+            1_500,
+            10,
+        )
+        .unwrap()
+        .publish(identity, 1, approved.digest(), 10)
+        .unwrap();
+        let observed = approved.at_fence(&candidate, 300).unwrap();
+        assert!(observed.gateway_snapshot(299).is_err());
+        assert!(observed.gateway_snapshot(1_300).is_ok());
+        assert!(observed.gateway_snapshot(1_301).is_err());
+        let newer = approved.at_fence(&candidate, 1_400).unwrap();
+        assert!(newer.gateway_snapshot(1_500).is_err());
+    }
 }

@@ -1,0 +1,14 @@
+stage	command	exit	result
+sync	authenticated branch head and exact local tree	0	parent 9fd350b5b66bc2bc8de68ed879f0a3c41122c36f; tree 1aafd72e6899d25bb5bf558ec830d173b8d5d99c
+initial-lint	strict Sentinel stage 2	101	nonminimal Boolean freshness predicate corrected and rerun
+scratch-recovery	first interrupted validation runs	101	scratch tmpfs filled; removed only published waves build artifacts, kept source and logs, and reran
+source-contract	inspect pinned canonical Sentinel evidence admission and existing Horizon Verifier	0	06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4; tenant/node signature and process-local replay, not app health by itself
+intermediate-1	pinned Sentinel compatibility runner through strict Clippy	0	compiled and linted exact stage; SHA256 81dd67cd6c693f272db6115352d4eb1b58bfe1dc405b56834a23ce7f1137fcec
+intermediate-2	pinned Sentinel compatibility runner through strict Clippy	0	compiled and linted exact stage; SHA256 cc7a1a6d120fa01901a6af6f69ace7d5b916e3025c5bd0f98970d385a52dd852
+intermediate-3	pinned Sentinel compatibility runner through strict Clippy	0	compiled and linted exact stage; SHA256 f90ca38598f56758f59b01a4b259b01b517da44d22f4256a4e8e4841400b98de
+intermediate-4	pinned Sentinel compatibility runner through strict Clippy	0	compiled and linted exact stage; SHA256 00ebd8511259e2f2d07a75d781e98ae71bf60e5291ee0bdd62cdcc8c6f1cb911
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	56 tests, 1 descriptor ignored, strict Clippy, and 34 synthetic Auth TLS cases; SHA256 b173a22966185b7e13c7e78d83b45da3cba438cd88c7f4237f23054c2bf7c206
+core	sh scripts/build-local.sh	0	33 tests and offline workspace build; SHA256 f07653f2eeb0651b25d8c3f58feed349ad5212a33f96ba36e253f316ec07c5e8
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	24 Rust tests, strict Clippy and a signed local collector pipe; application readiness fixtures supply synthetic signed samples; SHA256 74103ad44d52e6f363e79a7e196d1c20017146f050355bdf747b93cf74510e04
+syntax	rustfmt --check; git diff --check	0	modified Rust and patches validated
+live	not run	n/a	sandbox only; no real application probe, native registry, public transport, or deployment; 0/11 formal acceptance

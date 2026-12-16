@@ -231,3 +231,136 @@ pub struct GatewayAdvice {
     pub exposure: horizon_central::gateway_manifest::Exposure,
     pub limits: horizon_central::gateway_manifest::Limits,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Placement;
+    use horizon_core::catalogue::{AppKey, Name, ZoneKey};
+    use sentinel_core::{IdentityMaterial, TenantId};
+    use sentinel_verify::{canonical_message, EvidenceError, EvidenceHeader};
+
+    struct Fixture {
+        binding: ProbeBinding,
+        signer: IdentityMaterial,
+        verifier: crate::Verifier,
+        header: EvidenceHeader,
+    }
+
+    fn fixture() -> Fixture {
+        let name = |value: &str| Name::parse(value).unwrap();
+        let zone = ZoneKey {
+            tenant: name("tenant-a"),
+            zone: name("eu"),
+        };
+        let service = ServiceKey {
+            app: AppKey {
+                zone: zone.clone(),
+                app: name("shop"),
+                deployment: name("one"),
+            },
+            service: name("items"),
+        };
+        let node = NodeId([1; 16]);
+        let tenant = TenantId([2; 16]);
+        let signer = IdentityMaterial::generate(node, tenant, 3);
+        let binding = ProbeBinding::new(
+            service,
+            4,
+            [8; 32],
+            ProbeProducer {
+                node,
+                key: signer.enrollment.public_key,
+                generation: 3,
+            },
+            1_000,
+        )
+        .unwrap();
+        let verifier = crate::Verifier::new(
+            &zone.tenant.clone(),
+            tenant,
+            vec![Placement {
+                zone,
+                enrollment: signer.enrollment.clone(),
+            }],
+            1_000,
+        )
+        .unwrap();
+        let header = EvidenceHeader {
+            node,
+            tenant,
+            sequence: 1,
+            nonce: [4; 16],
+            observed_unix_ms: 100,
+        };
+        Fixture {
+            binding,
+            signer,
+            verifier,
+            header,
+        }
+    }
+
+    #[test]
+    fn exact_sentinel_frame_produces_current_health_but_never_replays() {
+        let Fixture {
+            binding,
+            signer,
+            mut verifier,
+            header,
+        } = fixture();
+        let payload = binding.payload(true);
+        let signature = signer.sign(&canonical_message(&header, &payload));
+        {
+            let evidence =
+                verify(&mut verifier, &binding, header, &payload, &signature, 120).unwrap();
+            let sample = evidence.for_manifest([8; 32], 130).unwrap();
+            assert!(sample.ready);
+            assert_eq!(sample.service, &binding.service);
+            assert_eq!(sample.service_revision, 4);
+            assert_eq!(sample.observed_at_ms, 100);
+            assert_eq!(
+                evidence.for_manifest([9; 32], 130).err(),
+                Some(Error::WrongManifest)
+            );
+            assert_eq!(
+                evidence.for_manifest([8; 32], 1_101).err(),
+                Some(Error::Stale)
+            );
+        }
+        assert_eq!(
+            verify(&mut verifier, &binding, header, &payload, &signature, 130).err(),
+            Some(Error::Verification(crate::Denial::Sentinel(
+                EvidenceError::Replay
+            )))
+        );
+    }
+
+    #[test]
+    fn signed_host_metrics_wrong_generation_and_negative_service_report_do_not_promote() {
+        let Fixture {
+            mut binding,
+            signer,
+            mut verifier,
+            header,
+        } = fixture();
+        let metric = b"memory=1";
+        let signature = signer.sign(&canonical_message(&header, metric));
+        assert_eq!(
+            verify(&mut verifier, &binding, header, metric, &signature, 120).err(),
+            Some(Error::WrongPayload)
+        );
+        binding.producer.generation += 1;
+        let payload = binding.payload(true);
+        let signature = signer.sign(&canonical_message(&header, &payload));
+        assert_eq!(
+            verify(&mut verifier, &binding, header, &payload, &signature, 120).err(),
+            Some(Error::WrongProducer)
+        );
+        binding.producer.generation -= 1;
+        let payload = binding.payload(false);
+        let signature = signer.sign(&canonical_message(&header, &payload));
+        let report = verify(&mut verifier, &binding, header, &payload, &signature, 120).unwrap();
+        assert!(!report.for_manifest([8; 32], 130).unwrap().ready);
+    }
+}

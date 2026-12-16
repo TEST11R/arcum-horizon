@@ -165,3 +165,22 @@ native fence. Revoked or expired fences and stale configuration commitments
 deny matching. This checked metadata is not an execution grant or a cached
 authorization. Signed Sentinel readiness, actual transport/ingress
 authentication, and real native readback are separate open work.
+
+### Exact Sentinel readiness input (HZ-052)
+
+An independently enrolled Sentinel producer can provide a bounded HTTP
+service-readiness observation in the existing canonical signed evidence
+frame. The payload binds tenant, zone, application, deployment, service,
+service revision and full approved configuration digest. Local producer
+configuration also restricts exact enrolled node/key/generation and age.
+No host-memory report, other service, earlier enrollment, replay, or signed
+negative result becomes a healthy route.
+
+The managed composition can evaluate a candidate from a recent native
+publication readback plus these narrow Sentinel observations. The
+publication's domain expiry and route expiry are checked again, and its
+readback window is only one second. This is local advisory policy,
+not a transfer token, durable replay guard, actual HTTP probe producer,
+revocation fence for downstream transfer, or permission to forward.
+The application, trusted transport and runtime resource limits remain
+separate. No connection to a provider or public listener was created.

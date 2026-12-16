@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-051
+# Current checkpoint: HZ-052
 
-See [HZ-051](HZ-051.md) and [test evidence](evidence/HZ-051/results.tsv).
-Private route publication requires exact authorization and signed full
-configuration; readback must match the current native commitment.
-Live transport, native runtime verification and formal acceptance remain open (0/11).
+See [HZ-052](HZ-052.md) and [test evidence](evidence/HZ-052/results.tsv).
+The local gateway candidate policy can use exact current Sentinel
+application-readiness evidence. Live application probing, forwarding,
+native runtime verification and formal acceptance (0/11) remain open.
