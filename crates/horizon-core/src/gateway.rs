@@ -51,6 +51,76 @@ impl PublicHost {
     }
 }
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct PublicPath(String);
+
+impl PublicPath {
+    /// This is one exact origin-form path, not a URL parser or a prefix.
+    /// Query policy belongs to a later HTTP adapter. Ambiguous spellings
+    /// are denied instead of decoded or normalized by multiple components.
+    pub fn parse(value: &str) -> Result<Self, InputError> {
+        if value == "/" {
+            return Ok(Self(value.to_owned()));
+        }
+        let path = value.strip_prefix('/').ok_or(InputError::Path)?;
+        if value.len() > 1024
+            || path.split('/').any(|part| {
+                part.is_empty()
+                    || matches!(part, "." | "..")
+                    || !part.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
+                    })
+            })
+        {
+            return Err(InputError::Path);
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum PublicMethod {
+    Get,
+    Head,
+    Options,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl PublicMethod {
+    pub fn parse(value: &str) -> Result<Self, InputError> {
+        Ok(match value {
+            "GET" => Self::Get,
+            "HEAD" => Self::Head,
+            "OPTIONS" => Self::Options,
+            "POST" => Self::Post,
+            "PUT" => Self::Put,
+            "PATCH" => Self::Patch,
+            "DELETE" => Self::Delete,
+            _ => return Err(InputError::Method),
+        })
+    }
+
+    pub fn read_candidate_only(self) -> bool {
+        matches!(self, Self::Get | Self::Head | Self::Options)
+    }
+}
+
+/// Exact route lookup coordinates, including the method. HEAD or OPTIONS
+/// never inherit GET bindings.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct RequestKey {
+    pub host: PublicHost,
+    pub path: PublicPath,
+    pub method: PublicMethod,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +159,39 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+    #[test]
+    fn request_paths_and_methods_are_exact_and_unambiguous() {
+        assert_eq!(PublicPath::parse("/").unwrap().as_str(), "/");
+        assert_eq!(
+            PublicPath::parse("/v1/Books-01").unwrap().as_str(),
+            "/v1/Books-01"
+        );
+        for invalid in [
+            "",
+            "*",
+            "https://a.test/x",
+            "/a/",
+            "//a",
+            "/a/./b",
+            "/a/../b",
+            "/a%2fb",
+            "/a?b",
+            "/a#b",
+            "/a\\b",
+            "/bücher",
+            "/a b",
+        ] {
+            assert_eq!(
+                PublicPath::parse(invalid),
+                Err(InputError::Path),
+                "{invalid}"
+            );
+        }
+        assert_ne!(PublicMethod::parse("GET"), PublicMethod::parse("HEAD"));
+        assert_eq!(PublicMethod::parse("TRACE"), Err(InputError::Method));
+        assert_eq!(PublicMethod::parse("CONNECT"), Err(InputError::Method));
+        assert_eq!(PublicMethod::parse("get"), Err(InputError::Method));
+        assert!(!PublicMethod::Put.read_candidate_only());
     }
 }
