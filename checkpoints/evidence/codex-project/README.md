@@ -704,3 +704,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 The first scripted edit exited 1 because its source-text assertion did not match formatted code. The shell continued to run the existing offline tests, which passed, then `git commit` exited 1 because there were no changes. The corrected edit and test above passed. Next builder: verify signed Auth, native enrollment and retirement/readback in an authorized lab, and continue Mini handoff and process isolation. Formal acceptance 0/11.
+
+## Native scoped worker keys
+
+Canonical head `f1fc1ec715998bd627d06116e4327c71fb5298bf`, test commit `023b526f2188bb24cc5147a90744ee5225932ba4`. The pinned GRID engine fixture preserves a retired worker tombstone while inserting the same worker name under a different tenant key and a different zone key. Fresh reads verify both new values, the committed row version, the original tombstone and indexes. This checks native unique-index and key behavior in one private rack, not access control, process isolation or signed Auth. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0, 72 store tests and four isolated GRID engine tests passed, strict client Clippy. No listener.
+- `git diff --check` — 0.
+
+Next builder: verify actual cross-tenant Auth and native read/write denial, signed enrollment/retirement and independent reconciliation in an authorized lab. Continue authenticated Mini handoff and worker process isolation without replaying uncertain writes or bypassing upstream gates. Formal acceptance 0/11.

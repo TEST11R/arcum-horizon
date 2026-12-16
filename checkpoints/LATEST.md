@@ -72,3 +72,5 @@ Codex worker enrollment authorization evidence is in [the project evidence](evid
 Codex worker mutation outcome evidence is in [the project evidence](evidence/codex-project/README.md#worker-enrollment-and-retirement-uncertain-outcomes). Canonical checkpoint remains HZ-151.
 
 Codex native retired-identity reservation evidence is in [the project evidence](evidence/codex-project/README.md#native-retired-worker-identity-reservation). Canonical checkpoint remains HZ-151.
+
+Codex native scoped worker key evidence is in [the project evidence](evidence/codex-project/README.md#native-scoped-worker-keys). Canonical checkpoint remains HZ-151.
