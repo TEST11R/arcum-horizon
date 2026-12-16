@@ -1,0 +1,3 @@
+check	exit	observed
+Central run with regression before fix	101	busy revision accepted an earlier wall time in the local budget
+Central run after fix	0	73 library and 1 CLI tests; strict Clippy and 42 isolated TLS cases; clock rewind denied without charging Busy

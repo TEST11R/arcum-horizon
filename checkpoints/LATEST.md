@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-087
+# Current checkpoint: HZ-088
 
-See [HZ-087](HZ-087.md) and [evidence](evidence/HZ-087/results.tsv).
-Auth readiness rechecks the managed enrollment before and after the canary.
+See [HZ-088](HZ-088.md) and [evidence](evidence/HZ-088/results.tsv).
+Busy current route observations preserve the local gateway clock fence.
 No live native data path or deployment qualification; acceptance 0/11.

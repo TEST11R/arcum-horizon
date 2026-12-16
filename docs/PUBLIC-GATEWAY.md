@@ -210,6 +210,10 @@ There is no listener, HTTP forwarding, or provider configuration.
 
 ### Local admission budgets (HZ-054)
 
+A concurrency denial does not charge the rate budget. It still preserves
+the clock floor for the exact checked route revision, so freeing a slot
+cannot admit a timestamp earlier than that observation.
+
 The private gateway can account for the approved per-route concurrency and
 sliding 60-second request budget after exact checked publication. Slots are
 non-cloneable and released on completion or cancellation; the rate charge

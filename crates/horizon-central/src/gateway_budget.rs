@@ -149,6 +149,9 @@ impl GatewayBudget {
             // tighter limits deny admission. A rollout cannot reset usage.
             state.latest_revision = route.revision;
             state.digest = digest;
+            // Concurrency denial is not a rate charge, but this checked
+            // revision was already observed at this time.
+            state.rate.latest_ms = now_ms;
             if state.in_flight >= manifest.limits.in_flight {
                 return Err(Error::Busy);
             }
@@ -230,6 +233,20 @@ mod tests {
         assert_eq!(quota.account(&revised, 12).err(), Some(Error::Clock));
         assert_eq!(quota.account(&revised, 60_009).err(), Some(Error::Rate));
         assert!(quota.account(&revised, 60_010).is_ok());
+    }
+
+    #[test]
+    fn busy_new_revision_fences_rewound_clock_without_charging_rate() {
+        let quota = GatewayBudget::default();
+        let initial = fixture();
+        let slot = quota.account(&initial, 100).unwrap();
+        let mut next = initial.clone();
+        next.route.revision = 2;
+        assert_eq!(quota.account(&next, 300).err(), Some(Error::Busy));
+        drop(slot);
+        assert_eq!(quota.account(&next, 299).err(), Some(Error::Clock));
+        // The Busy denial did not consume the remaining rate admission.
+        assert!(quota.account(&next, 300).is_ok());
     }
 
     #[test]
