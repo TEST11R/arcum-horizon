@@ -54,3 +54,5 @@ Codex candidate audit ID history evidence is in [the project evidence](evidence/
 Codex HZ-147 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-147-combined-offline-integration). Canonical checkpoint remains HZ-148.
 
 Codex audit-to-commit ID isolation evidence is in [the project evidence](evidence/codex-project/README.md#earlier-audit-ids-cannot-identify-a-later-commit). Canonical checkpoint remains HZ-148.
+
+Codex HZ-148 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-148-combined-offline-integration). Canonical checkpoint remains HZ-148.
