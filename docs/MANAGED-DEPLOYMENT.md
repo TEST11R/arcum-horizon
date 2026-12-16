@@ -481,3 +481,8 @@ For shutdown, begin with a separate explicit request. The local session
 then reports progress and issues a short-lived stop offer only for the
 currently eligible owned invocation. A replacement child or another
 component cannot use that offer. Applying it still does not prove exit.
+
+An explicit operator-session close only releases the scope once shutdown
+was requested and completion is confirmed. An unknown process, unresolved
+endpoint or lost state scope returns the same session and its inspection
+rather than claiming a closed deployment. No stop is sent by close.

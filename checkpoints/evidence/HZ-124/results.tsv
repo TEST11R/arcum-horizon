@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	94 library and 1 CLI; close refusal cases, strict Clippy and 42 isolated TLS cases

@@ -2,12 +2,13 @@
 use crate::{
     components::{AuthProbeError, NativeCanary, SsdbProbeError},
     deployment::{
-        AuthChallenge, BaseInspection, DeploymentPaths, LaunchPreflight, LaunchTarget, OpenError,
-        OperatorPolicy, ShutdownAdvance, ShutdownProgress, SignedDeployment,
+        AuthChallenge, BaseAvailability, BaseInspection, DeploymentPaths, LaunchPreflight,
+        LaunchTarget, OpenError, OperatorPolicy, ShutdownAdvance, ShutdownProgress,
+        SignedDeployment,
     },
     supervisor,
 };
-use horizon_core::managed::{Component, Instance};
+use horizon_core::managed::{Component, Instance, Process};
 use std::time::{Duration, Instant};
 
 const OFFER_LIFETIME: Duration = Duration::from_secs(30);
@@ -62,6 +63,17 @@ impl<T: Copy + Eq> PendingOffer<T> {
         *slot = None;
         Ok(())
     }
+}
+
+/// An explicit close never sends a stop. If evidence is incomplete it
+/// returns the same session so the owner can keep observing it.
+pub enum CloseOutcome {
+    Closed(Box<BaseInspection>),
+    StillOpen {
+        session: Box<OperatorSession>,
+        inspection: Box<BaseInspection>,
+        progress: ShutdownProgress,
+    },
 }
 
 /// Open a fresh operator-confirmed empty scope. All lifecycle times come
@@ -133,6 +145,22 @@ impl OperatorSession {
         self.deployment.shutdown_progress(self.now_ms())
     }
 
+    /// Release the cooperative scope only after an explicitly requested
+    /// shutdown is confirmed. No child ownership is assumed from drop.
+    pub fn close(mut self) -> CloseOutcome {
+        let report = self.inspect();
+        let progress = self.shutdown_progress();
+        if can_close(&report, progress) {
+            CloseOutcome::Closed(Box::new(report))
+        } else {
+            CloseOutcome::StillOpen {
+                session: Box::new(self),
+                inspection: Box::new(report),
+                progress,
+            }
+        }
+    }
+
     pub fn offer_stop(&mut self) -> Result<StopOffer, supervisor::Error> {
         self.pending_stop = None;
         let ShutdownProgress::StopEligible(component, instance) = self.shutdown_progress() else {
@@ -176,6 +204,15 @@ impl OperatorSession {
     }
 }
 
+fn can_close(report: &BaseInspection, progress: ShutdownProgress) -> bool {
+    progress == ShutdownProgress::Complete
+        && report.availability != BaseAvailability::ScopeLost
+        && report
+            .components
+            .iter()
+            .all(|slot| slot.process == Process::Stopped)
+}
+
 fn millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }
@@ -183,6 +220,34 @@ fn millis(elapsed: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_a_snapshot_cannot_stand_in_for_observed_close() {
+        use crate::deployment::ComponentInspection;
+        use horizon_core::managed::Status;
+        let mut report = BaseInspection {
+            release_sequence: 3,
+            manifest_digest: [9; 32],
+            availability: BaseAvailability::Waiting,
+            components: Component::ALL.map(|component| ComponentInspection {
+                component,
+                status: Status::Stopped,
+                process: Process::Stopped,
+                last_observed_exit: None,
+            }),
+        };
+        assert!(!can_close(&report, ShutdownProgress::NotRequested));
+        assert!(!can_close(
+            &report,
+            ShutdownProgress::UnresolvedEndpoint(Component::Ssdb)
+        ));
+        assert!(can_close(&report, ShutdownProgress::Complete));
+        report.components[Component::Auth as usize].process = Process::Unknown;
+        assert!(!can_close(&report, ShutdownProgress::Complete));
+        report.components[Component::Auth as usize].process = Process::Stopped;
+        report.availability = BaseAvailability::ScopeLost;
+        assert!(!can_close(&report, ShutdownProgress::Complete));
+    }
 
     #[test]
     fn stop_offer_names_the_invocation_not_just_the_component() {
