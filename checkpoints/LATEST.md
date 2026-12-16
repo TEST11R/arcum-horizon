@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-032
+# Current checkpoint: HZ-033
 
-See [HZ-032](HZ-032.md) and [test evidence](evidence/HZ-032/results.tsv).
-Central can verify a signed per-service announcement, require separate
-publish authority and submit an exact native revision change. No live
-mutation or general nonce journal is qualified. Acceptance remains 0/11.
+See [HZ-033](HZ-033.md) and [test evidence](evidence/HZ-033/results.tsv).
+Publication commits the revision and nonce in one native batch and
+requires an exact receipt readback. Isolated checks passed, not live
+rollback or restart. Formal acceptance remains 0/11.

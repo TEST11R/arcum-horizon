@@ -86,9 +86,21 @@ The window admits the announcement; it is not a lifetime for the stored
 row. The metadata has no route, destination capability, tools, or public
 exposure flags.
 
-Creation requires revision one and an operator-reserved row. Revision
-requires the immediately preceding active version, and native
-compare-and-write denies a concurrent change. Exact signed replays are
-fenced by native uniqueness or revision; there is no general durable
-nonce journal yet. No multi-entry atomic replacement or deferred delivery
-is attempted. An unknown result must be reconciled, not replayed.
+Creation requires revision one and an operator-reserved service row.
+Revision requires the immediately preceding active version. Both also need
+a separate operator-reserved receipt row. The existing native
+`horizon-services` table stores the service mutation and an app-scoped
+nonce receipt in one sorted, atomic batch. The reserved receipt key space
+cannot collide with normal service keys; the same nonce is rejected even
+when reused for a different service of the same deployment. A receipt
+stores the revision and SHA-256 of the exact signed announcement bytes,
+not the signing credential or its payload.
+
+Central reports confirmation only after an independent exact receipt
+read. An uncertain write or missing/conflicting receipt is never retried
+automatically. A separately authenticated inspection can reconcile an
+expired signed announcement without writing: it returns exact, absent or
+conflicting. No result grants permission to replay or proves that the
+former revision is still active. Retain receipts until an explicitly
+reviewed safe retention policy exists. This is per-service atomicity,
+not whole-snapshot replacement.

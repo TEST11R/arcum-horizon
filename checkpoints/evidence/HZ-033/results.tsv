@@ -1,0 +1,7 @@
+command	exit	result
+rustfmt --edition 2021 (early toolchain startup)	127	formatter launched before private Rust driver installation completed; reran after verified install
+sh scripts/build-local.sh	0	24 core tests and offline build
+env -u SSDB_BIN SSDB_SOURCE=<SSDB> sh scripts/test-central-read.sh	0	31 Central tests and 1 intentionally ignored; strict Clippy and 12 Auth TLS contract cases
+SSDB_SOURCE=<SSDB> sh scripts/test-ssdb-catalogue.sh --compile-only (fresh target)	0	26 native-client tests and strict Clippy; compiled the final rollback/restart fixture
+sh -n scripts/test-ssdb-catalogue.sh	0	shell syntax accepted
+live native publication, replay rollback and restart readback	NOT RUN	no approved disposable socket-capable lab; no engine or native transaction claimed
