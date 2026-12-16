@@ -692,3 +692,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: verify actual signed Auth decisions, enrollment/retirement native transactions and independent readback in an authorized lab. Continue authenticated Mini handoff and worker process isolation under upstream gates. Formal acceptance 0/11.
+
+## Native retired worker identity reservation
+
+Canonical head `f1fc1ec715998bd627d06116e4327c71fb5298bf`, test commit `df5c8578343035c925e611017c3f2b58e48bd487`. The pinned GRID engine fixture attempts to insert a new row with the unique key of a worker retired before its first heartbeat. The engine returns its unique-index error, the replacement row remains absent, and the retired row and indexes remain intact after reopening. This is an isolated engine test, not a live Auth or client exchange. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0, 72 store tests, strict client Clippy and four isolated pinned GRID engine tests. No listener.
+- `git diff --check` — 0.
+
+The first scripted edit exited 1 because its source-text assertion did not match formatted code. The shell continued to run the existing offline tests, which passed, then `git commit` exited 1 because there were no changes. The corrected edit and test above passed. Next builder: verify signed Auth, native enrollment and retirement/readback in an authorized lab, and continue Mini handoff and process isolation. Formal acceptance 0/11.

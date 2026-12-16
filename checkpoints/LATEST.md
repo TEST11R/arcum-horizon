@@ -70,3 +70,5 @@ Codex native retirement-before-heartbeat evidence is in [the project evidence](e
 Codex worker enrollment authorization evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-worker-enrollment). Canonical checkpoint remains HZ-151.
 
 Codex worker mutation outcome evidence is in [the project evidence](evidence/codex-project/README.md#worker-enrollment-and-retirement-uncertain-outcomes). Canonical checkpoint remains HZ-151.
+
+Codex native retired-identity reservation evidence is in [the project evidence](evidence/codex-project/README.md#native-retired-worker-identity-reservation). Canonical checkpoint remains HZ-151.
