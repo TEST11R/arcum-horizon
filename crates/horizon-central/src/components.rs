@@ -384,6 +384,10 @@ impl Ssdb {
         })
     }
 
+    pub(crate) fn check_launch_paths(&self) -> io::Result<()> {
+        require_ssdb_endpoints_absent(&self.state)
+    }
+
     pub fn start(
         &mut self,
         supervisor: &mut Supervisor,
@@ -771,7 +775,7 @@ impl Auth {
         ])
     }
 
-    fn require_workload_endpoint_absent(&self) -> io::Result<()> {
+    pub(crate) fn require_workload_endpoint_absent(&self) -> io::Result<()> {
         let state = private(&self.state, true)?;
         require_absent_endpoint(&state.join("workload.sock"))
     }

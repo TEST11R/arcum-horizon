@@ -38,6 +38,16 @@ pub enum LaunchTarget {
     Auth,
 }
 
+/// Local, read-only (except fail-closed custody latches) launch diagnostic.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LaunchPreflight {
+    ScopeChanged,
+    NotOffered,
+    EnrollmentRefused,
+    EndpointUnavailable,
+    Eligible,
+}
+
 /// A trusted local operator selects these paths, not the package or a caller.
 pub struct DeploymentPaths<'a> {
     pub manifest: &'a Path,
@@ -265,6 +275,28 @@ impl SignedDeployment {
         }
     }
 
+    /// Explain a current refusal without revealing file names or starting
+    /// a process. Approval is separate and repeats the checks.
+    pub fn inspect_launch(&mut self, expected: LaunchTarget, now_ms: u64) -> LaunchPreflight {
+        if self.check_scope().is_err() {
+            return LaunchPreflight::ScopeChanged;
+        }
+        let current = self.next_launch(now_ms);
+        diagnose_launch(
+            current,
+            expected,
+            || {
+                self.auth
+                    .validate_launch_enrollments(&self.ssdb_canary)
+                    .is_ok()
+            },
+            || match expected {
+                LaunchTarget::Ssdb => self.ssdb.check_launch_paths().is_ok(),
+                LaunchTarget::Auth => self.auth.require_workload_endpoint_absent().is_ok(),
+            },
+        )
+    }
+
     /// Apply exactly the operator-selected component, never a replacement
     /// recommendation. The component adapter repeats its own checks and
     /// retains the actual invocation; success alone is not readiness.
@@ -273,13 +305,9 @@ impl SignedDeployment {
         expected: LaunchTarget,
         now_ms: u64,
     ) -> Result<Instance, supervisor::Error> {
-        require_launch_offer(self.next_launch(now_ms), expected)?;
-        // A known pre-launch refusal is not an unknown child start. Check
-        // both local enrollments before handing control to either adapter.
-        self.auth
-            .validate_launch_enrollments(&self.ssdb_canary)
-            .map_err(|_| supervisor::Error::NotAllowed)?;
-
+        if self.inspect_launch(expected, now_ms) != LaunchPreflight::Eligible {
+            return Err(supervisor::Error::NotAllowed);
+        }
         match expected {
             LaunchTarget::Ssdb => self.start_ssdb(now_ms),
             LaunchTarget::Auth => self.start_auth(now_ms),
@@ -440,6 +468,24 @@ fn scoped_probe<T, E>(
     result
 }
 
+fn diagnose_launch(
+    offered: Option<LaunchTarget>,
+    expected: LaunchTarget,
+    enrollment_ok: impl FnOnce() -> bool,
+    endpoint_ok: impl FnOnce() -> bool,
+) -> LaunchPreflight {
+    if require_launch_offer(offered, expected).is_err() {
+        return LaunchPreflight::NotOffered;
+    }
+    if !enrollment_ok() {
+        return LaunchPreflight::EnrollmentRefused;
+    }
+    if !endpoint_ok() {
+        return LaunchPreflight::EndpointUnavailable;
+    }
+    LaunchPreflight::Eligible
+}
+
 fn require_launch_offer(
     current: Option<LaunchTarget>,
     expected: LaunchTarget,
@@ -577,6 +623,37 @@ mod tests {
             chosen.check_auth_client(),
             Err(OpenError::InvalidPolicy)
         ));
+    }
+
+    #[test]
+    fn preflight_reports_decisions_without_touching_ineligible_paths() {
+        let ssdb = Some(LaunchTarget::Ssdb);
+        assert_eq!(
+            diagnose_launch(
+                ssdb,
+                LaunchTarget::Auth,
+                || panic!("wrong offer"),
+                || panic!("wrong offer")
+            ),
+            LaunchPreflight::NotOffered
+        );
+        assert_eq!(
+            diagnose_launch(
+                ssdb,
+                LaunchTarget::Ssdb,
+                || false,
+                || panic!("bad enrollment")
+            ),
+            LaunchPreflight::EnrollmentRefused
+        );
+        assert_eq!(
+            diagnose_launch(ssdb, LaunchTarget::Ssdb, || true, || false),
+            LaunchPreflight::EndpointUnavailable
+        );
+        assert_eq!(
+            diagnose_launch(ssdb, LaunchTarget::Ssdb, || true, || true),
+            LaunchPreflight::Eligible
+        );
     }
 
     #[test]

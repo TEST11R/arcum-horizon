@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	86 library and 1 CLI; diagnosis order tests, strict Clippy, 42 isolated TLS cases

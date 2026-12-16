@@ -425,3 +425,8 @@ the operator's confirmation of exclusive custody.
 Likewise, the managed Auth adapter refuses to start while its exact
 private workload socket path is occupied. The check does not touch
 the existing path or assert that an earlier instance stopped.
+
+`SignedDeployment::inspect_launch` reports the current operator-facing
+refusal category (scope, launch order, enrollment or endpoint) or
+eligibility. It starts nothing and reveals no private path. The separate
+approval call repeats that diagnosis before routing to a signed adapter.
