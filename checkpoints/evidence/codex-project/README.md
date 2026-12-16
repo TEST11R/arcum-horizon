@@ -92,3 +92,52 @@ under concurrent capacity limits. Preserve the Mini destination boundary,
 keep unknown writes unreplayed and use the pinned native tools. Live
 client reconciliation, custody and isolation remain unqualified. No
 deployment or formal acceptance (0/11).
+
+## H03 and H07 authenticated accounting
+
+Parent `eb36619d4adde6d2b71d6d6a1efd9e600abac4f7`. Implementation
+`8d8f46c2224d4c70f5b3d15cb4d57f4000c0273c`. Same pinned environment.
+Commands below exited 0 unless marked. Run from repository root in Bash.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+cargo test --locked --offline --manifest-path crates/horizon-auth/Cargo.toml --lib >../wauth.log 2>&1
+cargo tree --offline --manifest-path crates/horizon-workforce/Cargo.toml >../wauth-tree.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../wauth-work.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../wauth-lint.log 2>&1)
+sh scripts/test-ssdb-catalogue.sh --compile-only >../assignment-build.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../acct.log 2>&1) # 101 extracted verifier lacked authority argument
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../acct2.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../acct-lint.log 2>&1)
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../acct-native.log 2>&1
+cargo clippy --manifest-path crates/horizon-auth/Cargo.toml --locked --offline --all-targets -- -D warnings >../wauth-clippy.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../acct-central.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../acct-native-final.log 2>&1
+cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline >../acct-final.log 2>&1
+cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings >../acct-final-lint.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../acct-central-final.log 2>&1
+cargo fmt --check --manifest-path crates/horizon-workforce/Cargo.toml
+rustfmt --edition 2021 --check crates/horizon-auth/src/lib.rs crates/horizon-store/src/worker_approval.rs scripts/fixtures/ssdb_catalogue.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+sh -n scripts/test-central-read.sh
+sh -n scripts/test-ssdb-catalogue.sh
+git diff --cached --check
+```
+
+Auth passed eight library tests. Workforce passed nine. Catalogue passed
+67 plus four GRID tests. Central passed 86 library tests, one CLI and one
+separate descriptor test. The signed package pair and standalone Sentinel
+fixtures remain unrun. No TLS listener or native service was started.
+See [the accounting contract](../../../docs/ARCHITECTURE.md#authenticated-workforce-accounting).
+
+The storage fixture used actual GRID transactions against disposable rows
+and discarded a stale transaction without committing. Native client
+pre-I/O refusal, Rust policy tests and storage behavior were tested
+separately. They do not prove that live signed exchanges, authorization,
+concurrency or process recovery work together.
+
+### Continuation prompt
+
+Continue Central H01–H11 on the Codex branch. Check both heads. Next
+address independent workforce identity, current heartbeat evidence and
+isolation requirements with the pinned Mini contracts. Keep execution
+disabled and preserve the unknown-write rule. No deployment or acceptance
+change (0/11).

@@ -14,3 +14,5 @@ Codex follow-up — [signed partial recovery and mixed catalogue](evidence/codex
 Codex project continuation — [H01 archive and H07 workforce evidence](evidence/codex-project/README.md). Project objective H01–H11 remains active.
 
 Codex H07 — [signed worker preview and native approval evidence](evidence/codex-project/README.md#h07-signed-worker-evidence-and-private-approval-registry). No formal gate change.
+
+Codex H03/H07 — [authenticated workforce accounting](evidence/codex-project/README.md#h03-and-h07-authenticated-accounting). Formal acceptance remains 0/11.
