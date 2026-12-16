@@ -125,3 +125,31 @@ impl VerifiedDomainControl {
         Ok(())
     }
 }
+
+/// Local construction from already authenticated DNS evidence. Route grants,
+/// signed health, transport identity and application authorization remain
+/// separate requirements. Never expose this as an HTTP transition.
+pub fn admitted_snapshot(
+    domains: &[VerifiedDomainControl],
+    routes: &[horizon_core::gateway::RouteSpec],
+    now_ms: u64,
+) -> Result<horizon_core::gateway::GatewaySnapshot, Error> {
+    // Match the core snapshot ceiling before allocating anything.
+    if domains.len() > horizon_core::gateway::MAX_DOMAINS {
+        return Err(Error::InvalidSnapshot);
+    }
+    let domains = domains
+        .iter()
+        .map(|proof| {
+            proof.check_current(now_ms)?;
+            Ok(horizon_core::gateway::DomainBinding {
+                host: proof.challenge.host.clone(),
+                owner: proof.challenge.owner.clone(),
+                revision: proof.challenge.revision,
+                verified_until_ms: proof.challenge.expires_ms,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    horizon_core::gateway::GatewaySnapshot::new(&domains, routes)
+        .map_err(|_| Error::InvalidSnapshot)
+}

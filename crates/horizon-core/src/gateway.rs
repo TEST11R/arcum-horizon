@@ -156,7 +156,7 @@ pub struct RouteSpec {
     pub max_body_bytes: u32,
 }
 
-const MAX_DOMAINS: usize = 256;
+pub const MAX_DOMAINS: usize = 256;
 const MAX_ROUTES: usize = 1024;
 const MAX_REPLICAS: usize = 7;
 
