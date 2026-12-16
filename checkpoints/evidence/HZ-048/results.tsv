@@ -1,0 +1,10 @@
+stage	command	exit	result
+sync	authenticated GitHub head and local exact tree	0	parent db21e1d3333fe3723687d6b39ec5921e7c23892f; tree d6cedf8bd883601e669845c578362554f3ed54c9
+intermediate-1	isolated scripts/test-central-read.sh compatibility runner through strict Clippy	0	compiled exact stage; SHA256 b4505a0a4c65ee1aee73b020c167fab14f90b10fc6974c02dc2df16c4cc38ecb
+intermediate-2	isolated scripts/test-central-read.sh compatibility runner through strict Clippy	0	compiled exact stage; SHA256 13252c345f96143f84dcbdc4d9467479991c48b0acb225dfcd30946b67154d2b
+intermediate-3	isolated scripts/test-central-read.sh compatibility runner through strict Clippy	0	compiled exact stage; SHA256 8b518c7dda484d7bdf73dcae5637e07ee3b8d03a157b49ee455146db73834239
+intermediate-4	isolated scripts/test-central-read.sh compatibility runner through strict Clippy	0	compiled exact stage; SHA256 c3d49a5a89c033a95bba1a205f4cd9c5046e0ec78c4f85f0ca2aec336ff98c1d
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	51 tests and one descriptor ignored, strict Clippy, 27 loopback Auth TLS cases; DNS proof synthetic signatures; SHA256 71ca8000c64f57dbdf13f8ba69fe6999400ff6a50edc37a88f787d3e2ce10260
+core	sh scripts/build-local.sh	0	31 Rust tests and offline build; SHA256 3bc533e8e8c2e26c96dafab8ca9892569c028ed7ffc603a7ffb02f70cb663e55
+syntax	rustfmt --check; git diff --check	0	formatting and patch checks passed
+live	not run	n/a	no DNS action, adapter, native engine, deployment or public listener; 0/11 formal acceptance

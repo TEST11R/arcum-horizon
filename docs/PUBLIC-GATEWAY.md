@@ -81,3 +81,18 @@ Domain ownership verification, Arcum Auth, signed Sentinel facts, durable
 route publication, HTTP transport, limits at stream boundaries, and actual
 provider and application access are not wired or qualified here. Public
 egress and provider configuration remain separate and disabled.
+
+### Signed domain-control input (HZ-048)
+
+Central can now verify one exact domain challenge using an independently
+pinned Ed25519 observer key. The fixed record binds the canonical host,
+tenant owner, revision, nonce, issue time, signed observation and expiry.
+An expired, premature, changed, or mismatched observation cannot create a
+current domain binding. The challenge window is bounded to five minutes.
+The trusted local snapshot constructor checks freshness again, then applies
+the existing duplicate-owner and route isolation checks.
+
+This path consumes evidence supplied by an independent observer. It does not
+perform DNS challenges, verify provider ownership directly, publish a route,
+obtain provider credentials, or open a public listener. It does not provide a
+durable nonce ledger, route publication authority, or application access.

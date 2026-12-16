@@ -157,6 +157,10 @@ pub fn admitted_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_core::{
+        catalogue::{AppKey, Protocol, ServiceKey, ZoneKey},
+        gateway::{PublicMethod, PublicPath, RequestKey, RouteSpec, RouteState},
+    };
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
     fn name(value: &str) -> Name {
@@ -230,5 +234,64 @@ mod tests {
             .err(),
             Some(Error::InvalidRecord)
         );
+    }
+
+    fn route() -> RouteSpec {
+        let owner = name("a");
+        RouteSpec {
+            request: RequestKey {
+                host: PublicHost::parse("shop.example.test").unwrap(),
+                path: PublicPath::parse("/items").unwrap(),
+                method: PublicMethod::Get,
+            },
+            owner: owner.clone(),
+            revision: 1,
+            state: RouteState::Published,
+            expires_at_ms: 400,
+            ingress: name("edge"),
+            service_revision: 4,
+            protocol: Protocol::Http,
+            primary: ServiceKey {
+                app: AppKey {
+                    zone: ZoneKey {
+                        tenant: owner,
+                        zone: name("eu"),
+                    },
+                    app: name("shop"),
+                    deployment: name("one"),
+                },
+                service: name("items"),
+            },
+            read_replicas: vec![],
+            max_body_bytes: 8,
+        }
+    }
+    #[test]
+    fn a_fresh_domain_proof_does_not_admit_foreign_or_duplicate_routes() {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[4; 32]).unwrap();
+        let public = key.public_key().as_ref().try_into().unwrap();
+        let proof = || {
+            let challenge = challenge("shop.example.test", "a", 2, [31; 32]);
+            let record = challenge.signing_record(150).unwrap();
+            VerifiedDomainControl::verify(
+                challenge,
+                &public,
+                &record,
+                key.sign(&record).as_ref(),
+                150,
+            )
+            .unwrap()
+        };
+        let item = route();
+        let snapshot = admitted_snapshot(&[proof()], std::slice::from_ref(&item), 150).unwrap();
+        assert!(snapshot.inspect_exact(&item.request, 199).is_ok());
+        assert!(snapshot.inspect_exact(&item.request, 200).is_err());
+        assert!(admitted_snapshot(&[proof()], std::slice::from_ref(&item), 200).is_err());
+        assert!(admitted_snapshot(&[proof(), proof()], std::slice::from_ref(&item), 150).is_err());
+        let mut foreign = item.clone();
+        foreign.owner = name("b");
+        foreign.primary.app.zone.tenant = name("b");
+        assert!(admitted_snapshot(&[proof()], &[foreign], 150).is_err());
+        assert!(admitted_snapshot(&[], &[item], 150).is_err());
     }
 }

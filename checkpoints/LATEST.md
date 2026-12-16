@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-047
+# Current checkpoint: HZ-048
 
-See [HZ-047](HZ-047.md) and [test evidence](evidence/HZ-047/results.tsv).
-Exact gateway selection and fail-closed route policy are implemented
-in Rust. No listener or forwarding is configured. Runtime qualification
-and formal acceptance remain open (0/11).
+See [HZ-048](HZ-048.md) and [test evidence](evidence/HZ-048/results.tsv).
+The exact gateway policy can consume scoped, current signed domain-control
+evidence. Durable publication and runtime verification remain open.
+Formal acceptance is 0/11. No public listener has been configured.
