@@ -2,6 +2,7 @@
 import ast
 import hashlib
 import io
+import json
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -86,6 +87,59 @@ def inventory(raw):
     return "\n".join(lines) + "\n"
 
 
+CATALOGUE_MEMBER = "arcum-horizon-v37/arcum-workers-v9/research/adapters.json"
+SCREENING_FIELDS = ("name", "repo", "url", "license", "safety", "methods", "status")
+
+
+def research_rows(source, flag, expected):
+    if source.get("schema") != "arcum-research-adapters/1" or source.get(flag) is not expected:
+        raise ValueError("research envelope must be non-executable")
+    entries = source.get("entries")
+    if not isinstance(entries, list) or len(entries) != 66:
+        raise ValueError("research catalogue must have 66 entries")
+    rows = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("research entry must be an object")
+        key = entry.get("id")
+        if (not isinstance(key, str) or not re.fullmatch(r"R[0-9]{2}", key)
+                or key in rows or entry.get("enabled") is not False
+                or entry.get("verified") is not False):
+            raise ValueError("duplicate, malformed, enabled or verified research entry")
+        if any(not isinstance(entry.get(field), str) for field in SCREENING_FIELDS):
+            raise ValueError("missing research screening field")
+        if entry.get("status") != "reference-only":
+            raise ValueError("research entry must remain reference-only")
+        rows[key] = entry
+    if rows.keys() != {f"R{i:02d}" for i in range(1, 67)}:
+        raise ValueError("research IDs drifted")
+    return rows
+
+
+def compare_research(archived, canonical):
+    left = research_rows(archived, "screeningOnly", True)
+    right = research_rows(canonical, "defaultExecutable", False)
+    if any(left[key][field] != right[key][field] for key in left for field in SCREENING_FIELDS):
+        raise ValueError("research screening fields drifted")
+    return sum(left[key].get("group") != right[key].get("group") for key in left)
+
+
+def verify_research(raw, canonical):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        archived = json.loads(archive.read(CATALOGUE_MEMBER))
+    groups = compare_research(archived, canonical)
+    for change in ({"enabled": True}, {"verified": True}, {"id": "R02"},
+                   {"repo": "different"}, {"status": "operational"}):
+        edited = {**canonical, "entries": [{**canonical["entries"][0], **change}, *canonical["entries"][1:]]}
+        try:
+            compare_research(archived, edited)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("invalid research change accepted")
+    return groups
+
+
 if __name__ == "__main__":
     raw = (ROOT / "arcum-horizon-v37-source.zip").read_bytes()
     report = inventory(raw)
@@ -104,4 +158,7 @@ if __name__ == "__main__":
                     raise
             else:
                 raise SystemExit("altered archive accepted")
+        canonical = json.loads((ROOT / "catalogues/research/upstream-catalogue.json").read_bytes())
+        groups = verify_research(raw, canonical)
         print("V37-INVENTORY-PASS (static only, two archive mismatch checks)")
+        print(f"V37-RESEARCH-PARITY-PASS (66 disabled reference-only entries; {groups} label differences; five refusals)")

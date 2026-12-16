@@ -1,0 +1,2 @@
+check	exit	observation
+python3 scripts/fixtures/v37_inventory.py	0	198 archive members; 66 disabled entries; five invalid catalogue edits and two invalid archive edits refused
