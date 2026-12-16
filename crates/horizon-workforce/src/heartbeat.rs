@@ -199,7 +199,8 @@ fn classify(
     })
 }
 
-/// Independently authorize a read of the latest report for this exact worker.
+/// Independently authorize a read of the latest report for this exact pulse.
+/// The Auth resource includes the digest of the identity-bound signing payload.
 /// This does not require current placement or issue a write, execution grant,
 /// or retry. Preserve the original pulse after any uncertain submission.
 pub fn reconcile(
@@ -230,7 +231,10 @@ pub fn reconcile(
             credentials.token,
             credentials.principal,
             &worker.zone.tenant,
-            (horizon_auth::WorkforceAction::HeartbeatRead, identity),
+            (
+                horizon_auth::WorkforceAction::HeartbeatRead,
+                expected.digest,
+            ),
             credentials.proofs,
         )
         .map_err(|_| Error::Authorization)?;
