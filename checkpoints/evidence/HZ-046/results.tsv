@@ -1,0 +1,12 @@
+stage	command	exit	result
+sync	verified GitHub HZ-045 commit/tree and exact local source	0	parent 876dea0cab54771904e9685ad033b0399b397dc6; tree 7e43f47acece9454f39a601f4d23622ab21f78d1
+initial-build	offline store and Central with implicit sha2 default features	101	optional const-oid unavailable; explicitly disabled unused default features, kept previously pinned graph, reran
+intermediate-1	sh scripts/test-ssdb-catalogue.sh --compile-only	0	44 store tests and strict Clippy; SHA256 63686f07111f77ed3b9ac610fd6245a7375fd0a02a52d7a30b1d86ea51953fad
+intermediate-2	sh scripts/test-ssdb-catalogue.sh --compile-only	0	45 store tests and strict Clippy; SHA256 85d1b8fdf3aaffcd2b8d16900ab1d6cad0f8fed2e94d906d7a10c5849cc5e7df
+intermediate-3	sh scripts/test-ssdb-catalogue.sh --compile-only	0	46 store tests and strict Clippy; SHA256 b3877afd488c271ccd609919a33542f2b4c75e95d648429e49d329a9ed20784a
+store	sh scripts/test-ssdb-catalogue.sh --compile-only	0	46 Rust tests, strict Clippy, portable native reopen fixture compiled only; SHA256 d7ea1fd8e30a58592cc19b5a39d686c404f6c1923798f42cdd03bde291fad6c7
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	49 Rust tests, 1 descriptor ignored, strict Clippy, 27 loopback Auth TLS cases; SHA256 111ddf859cb106c2e32e5e114ce5c34c7823f8cea5a9919dad2700b4b8fa3b27
+core	sh scripts/build-local.sh	0	25 Rust tests and offline build; SHA256 b9c1dc39d4689fc3cf82d6a9cc60600fd70cea22bce7a465fe9be4b690f84c43
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	22 Rust tests, Clippy, formatting, pinned native dependency compatibility and independently signed local collector-pipe proof; SHA256 9769717a1b77da1f5b32535eb039b45ca1df17c2a3af84d17601e3bed3bb44ee
+syntax	rustfmt --check; sh -n; git diff --check	0	modified Rust, native runners and patches validated
+live	not run	n/a	sandbox only; no actual migration, signed startup, SSDB reopen, or serving cutover; 0/11 formal acceptance

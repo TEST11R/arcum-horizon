@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-045
+# Current checkpoint: HZ-046
 
-See [HZ-045](HZ-045.md) and [test evidence](evidence/HZ-045/results.tsv).
-Native legacy backfill code is implemented in one-shot version-checked
-batches. A legacy table cannot be opened as a fresh membership catalogue.
-Live backfill and cutover were not executed. Formal acceptance is 0/11.
+See [HZ-046](HZ-046.md) and [test evidence](evidence/HZ-046/results.tsv).
+Protected signed evidence can compare a reopened migration candidate
+without the original in-memory rows. Actual runtime qualification and
+serving cutover remain open. Formal acceptance is 0/11.

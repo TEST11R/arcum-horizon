@@ -162,3 +162,123 @@ fn now() -> Result<u64, Error> {
         .map(|value| value.as_secs())
         .map_err(|_| Error::Clock)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::release::fixture_release;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::cell::Cell;
+
+    fn baseline() -> AuditCommitment {
+        let mut wire = [0; AUDIT_COMMITMENT_LEN];
+        wire[..8].copy_from_slice(b"HZMIGC01");
+        wire[8..40].fill(17);
+        wire[40..72].fill(19);
+        wire[72..80].copy_from_slice(&23u64.to_be_bytes());
+        wire[80..88].copy_from_slice(&27u64.to_be_bytes());
+        wire[88..90].copy_from_slice(&2u16.to_be_bytes());
+        AuditCommitment::decode(&wire).unwrap()
+    }
+
+    fn release(sequence: u64) -> VerifiedRelease {
+        let (manifest, signature, key) = fixture_release(sequence, [1; 32], [2; 32]);
+        VerifiedRelease::verify(&manifest, &signature, &key, sequence).unwrap()
+    }
+
+    #[test]
+    fn signed_baseline_pins_attempt_release_and_independent_maintenance_key() {
+        let current = release(23);
+        let wrong_release = release(24);
+        let attempt = [13; 16];
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[47; 32]).unwrap();
+        let key: [u8; 32] = signer.public_key().as_ref().try_into().unwrap();
+        let policy = || OperatorPolicy {
+            key: &key,
+            attempt,
+            release: &current,
+        };
+        let signed = signing_record(&baseline(), &current, attempt, 100, 200).unwrap();
+        let signature = signer.sign(&signed);
+        let sig = signature.as_ref();
+        assert!(VerifiedMigrationBaseline::verify_at(&signed, sig, policy(), 100).is_ok());
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(&signed, sig, policy(), 200),
+            Err(Error::Expired)
+        ));
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(&signed, sig, policy(), 99),
+            Err(Error::Expired)
+        ));
+        for invalid in [
+            OperatorPolicy {
+                release: &wrong_release,
+                ..policy()
+            },
+            OperatorPolicy {
+                attempt: [14; 16],
+                ..policy()
+            },
+            OperatorPolicy {
+                key: &current.authority(),
+                ..policy()
+            },
+        ] {
+            assert!(matches!(
+                VerifiedMigrationBaseline::verify_at(&signed, sig, invalid, 100),
+                Err(Error::Scope)
+            ));
+        }
+        let wrong_key = [48; 32];
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(
+                &signed,
+                sig,
+                OperatorPolicy {
+                    key: &wrong_key,
+                    ..policy()
+                },
+                100
+            ),
+            Err(Error::Signature)
+        ));
+        let mut edited = signed;
+        edited[SOURCE_OFFSET + 12] ^= 1;
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(&edited, sig, policy(), 100),
+            Err(Error::Signature)
+        ));
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(
+                &[signed.as_slice(), &[0]].concat(),
+                sig,
+                policy(),
+                100
+            ),
+            Err(Error::InvalidRecord)
+        ));
+        assert!(signing_record(&baseline(), &current, attempt, 100, 100 + MAX_WINDOW + 1).is_err());
+    }
+
+    #[test]
+    fn candidate_result_is_not_disclosed_when_maintenance_window_expired() {
+        let proof = VerifiedMigrationBaseline {
+            audit: baseline(),
+            issued_at: 100,
+            expires_at: 200,
+        };
+        let time = Cell::new(199);
+        let clock = || Ok(time.get());
+        let result = proof.within_window(clock, || {
+            time.set(200);
+            Ok("not disclosed")
+        });
+        assert!(matches!(result, Err(Error::Expired)));
+        assert!(matches!(
+            proof.within_window(clock, || -> Result<(), Error> {
+                panic!("must not open candidate after expiry")
+            }),
+            Err(Error::Expired)
+        ));
+    }
+}

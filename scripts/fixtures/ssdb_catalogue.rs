@@ -4,6 +4,7 @@ use horizon_core::advisory::{
 };
 use horizon_core::catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey, ZoneKey};
 use horizon_store::migration_audit::{LegacyCatalogueAudit, AUDIT_REQUESTS};
+use horizon_store::migration_evidence::AuditCommitment;
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
     publication::{
@@ -724,6 +725,7 @@ fn backfill_handshake(endpoint: &str, tenant: Name) -> Result<(), Error> {
         Ok(())
     };
     let mut baseline = LegacyCatalogueAudit::open(tenant.clone(), endpoint)?.snapshot(&ids(150))?;
+    let saved = baseline.commitment()?.encode();
     phase("migrated", "backfill-source-observed")?;
     assert_eq!(
         baseline.preview_backfill(endpoint, &ids(50))?.pending_rows,
@@ -742,8 +744,11 @@ fn backfill_handshake(endpoint: &str, tenant: Name) -> Result<(), Error> {
         baseline.preview_backfill(endpoint, &ids(175))?.pending_rows,
         0
     );
+    // Recovery depends only on the portable commitment, not the raw source.
+    drop(baseline);
     phase("reopened", "backfill-native-commit-observed")?;
-    let verified = baseline.verify_backfill(endpoint, &ids(200))?;
+    let verified =
+        AuditCommitment::decode(&saved)?.verify_candidate(&tenant, endpoint, &ids(200))?;
     assert_eq!(verified.counts.active, 1);
     assert_eq!(verified.counts.tombstones, 1);
     assert!(matches!(

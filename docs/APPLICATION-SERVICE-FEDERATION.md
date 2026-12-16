@@ -332,3 +332,26 @@ rejected results, take fresh full evidence; never replay an old commit. After
 all NULL rows are filled, independently compare full before/after contents and
 observe reopen. These checks do not authorize cutover, and the sandbox run
 did not exercise a real engine.
+
+### Portable migration evidence (HZ-046)
+
+A complete legacy audit can emit a fixed SHA-256 commitment instead of retaining
+its raw rows. It binds the tenant, private Rack identity/epoch, native table,
+schema revision, generation, row count, and canonical ordered row contents.
+The digest covers the six logical fields and stable row IDs; native CAS
+versions and the new tag may change during the migration. The required tag
+on every candidate row is derived and checked separately.
+
+The operator can keep the commitment in a protected signed checkpoint.
+Central's reader independently pins a maintenance signer (not the deployment
+release key), the exact attempt, and the signed release digest. A bounded
+window is checked before the candidate is opened and again before releasing
+the comparison. A wrong Rack, changed or missing row, unfinished tag, wrong
+signature, mismatched release, or expired window denies reconciliation.
+
+This permits an exact **read-only comparison** after re-opening; it does not
+prove a process restarted, resume commits after a crash, write the checkpoint
+file automatically, or turn a backfilled catalogue into a serving catalogue.
+Keep the signed record outside the database it describes. Basic signature,
+scope, expiry and content checks were exercised locally; real engine startup
+and recovery require qualification.
