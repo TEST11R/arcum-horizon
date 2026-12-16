@@ -670,3 +670,9 @@ Before comparing candidates against the current installed base,
 then reopens and verifies the inert staged copy. A prior staging result
 cannot stand in for this fresh byte check. It returns only the exact
 from/to comparison, not a deployment or upgrade receipt.
+
+The offline selector encodes a fixed-length record with a compare-and-swap
+generation, selected sequence and manifest, and previous high-water
+sequence. An approved downgrade preserves that high water. A later
+ordinary upgrade cannot replay an already-seen version, even if it is
+newer than the currently rolled-back version.
