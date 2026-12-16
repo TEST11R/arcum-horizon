@@ -36,4 +36,9 @@ refuse() {
 
 unusable='arcum-auth: unavailable: the SSDB connection file is not usable'
 refuse absent "$work/absent.connection" "$unusable"
+cat >"$work/partial.connection" <<'DESCRIPTOR'
+SSDBCONN1
+profile=private
+DESCRIPTOR
+refuse partial-descriptor "$work/partial.connection" "$unusable"
 echo "HZ-AUTH-NATIVE-REFUSAL-PASS (negative startup only; no Auth listener)"
