@@ -37,3 +37,13 @@ Actual legacy SQL table names identified in selected files include workers, appl
 Historical archive README reports 15 focused v3.7 cases (actual regional TLS control, replay, revoked/reissued grants, app suspension, legacy rows, expiry and offline worker). Test source is present. No historical tests or native tests executed here.
 
 H01 archive availability and initial inventory are now addressed. Full per-module behavior mapping, license/secret review, native dependency compatibility and actual local source verification remain open. H01 is not qualified; do not close any milestone on this inventory alone.
+
+### Regional intent validation (HZ-058)
+
+The Rust kernel and its native codecs now share exact tenant and binding
+checks for recorded intents and nonce receipts. As a native hardening rule,
+all-zero placeholder IDs and keys or missing timestamps are invalid, not
+accepted legacy values. The composed codec regression uses the original
+45-second cutoff and shows that a decoded row does not outlive revocation
+or a rotated application key. This is local proof of predicates only; the
+native runtime and origin of its current snapshots remain unqualified.

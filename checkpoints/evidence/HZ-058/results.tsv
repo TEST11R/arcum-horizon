@@ -1,0 +1,10 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and local object tree	0	739faa33044772074e49ee85d2b3f86f933b5c5d; 34e5f5f21cecbd946d34d3d7087c6188c700952d
+archive	sha256sum -c; git hash-object; ZIP CRC test; static source inspection	0	exact v3.7; 198 CRCs; no archive code executed
+toolchain	official Rust distribution manifest and component hash checks	0	rustc 1.89.0; cargo, rustfmt, clippy and target std verified
+stage1	sh scripts/build-local.sh	0	34 core tests; SHA256 857e60175e42aa89adbc60b0a7a0e41781c193fcffb845f423e5637aa0e093a6
+core	sh scripts/build-local.sh; cargo clippy --workspace --all-targets --locked --offline -- -D warnings	0	35 core tests; SHA256 d8e00f42f97fb9931449c87b77d58b1bce2cfb22331069f4a7d1a25975595c88; Clippy b42daa893760b1a9e45e25606584f4a9c8f78d0ca15f21fbea43feee7df87c38
+stage3	sh scripts/test-ssdb-catalogue.sh --compile-only	0	48 storage tests with official libssdb and strict Clippy; SHA256 7ed210628d3ff0fd09f88810593e979194441513d360b77ed18e607c199ee7f7
+storage	sh scripts/test-ssdb-catalogue.sh --compile-only	0	50 storage tests with official libssdb and strict Clippy; SHA256 0ac85b1ea7b936d4e2391c35df268fd11927dc39d98bd607a75396a71e730e35
+checks	rustfmt --check; git diff --cached --check	0	changed files formatted and staged patch clean
+live	not run	n/a	no engine launch or native records changed; no transport, deployment or formal gate closure (0/11)

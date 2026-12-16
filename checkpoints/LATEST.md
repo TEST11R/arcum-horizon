@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-057
+# Current checkpoint: HZ-058
 
-See [HZ-057](HZ-057.md) and [test evidence](evidence/HZ-057/results.tsv).
-Gateway request, route and readiness evidence have monotonic reuse limits.
-After accounting, changed or expired readiness cannot leave as advice.
-No forwarding or deployment. Formal acceptance remains 0/11.
+See [HZ-058](HZ-058.md) and [test evidence](evidence/HZ-058/results.tsv).
+Regional intent policy and native record codecs share fail-closed structural
+checks. Stored or receipt evidence is not permission to execute.
+No native engine, network forwarding or deployment. Formal acceptance: 0/11.

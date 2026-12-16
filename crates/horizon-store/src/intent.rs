@@ -302,6 +302,68 @@ mod tests {
     }
 
     #[test]
+    fn decoded_record_never_substitutes_for_current_regional_authority() {
+        use horizon_core::{
+            advisory::{
+                evaluate, CurrentGrant, CurrentService, CurrentWorker, Denial, RegionalSnapshot,
+            },
+            catalogue::Protocol,
+        };
+        use std::collections::BTreeSet;
+
+        let mut original = recorded();
+        original.eligible = true;
+        let b = &original.binding;
+        let app = &b.scope.service.app;
+        let index = key(&n("a"), app, b.intent_nonce).unwrap();
+        let values = owned(encode(&index, &original).unwrap());
+        let stored = decode(app, b.intent_nonce, &index, &values).unwrap();
+        let ops = BTreeSet::from([b.scope.operation.clone()]);
+        let regional_key = [0xad; 32];
+        let current = || RegionalSnapshot {
+            current_app_key: Some(original.app_key),
+            destination: &b.scope.destination,
+            current_region_key: Some(regional_key),
+            intent: Some(&stored),
+            service: Some(CurrentService {
+                key: &b.scope.service,
+                operations: &ops,
+                protocol: Protocol::Http,
+                revision: b.catalogue_revision,
+                max_payload_bytes: 64,
+            }),
+            grant: Some(CurrentGrant {
+                scope: &b.scope,
+                revision: b.grant_revision,
+                active: true,
+            }),
+            worker: Some(CurrentWorker {
+                scope: &b.scope,
+                workflow_revision: b.workflow_revision,
+                worker: &b.worker,
+                ready: true,
+            }),
+        };
+        assert!(evaluate(b, regional_key, current(), 58).is_ok());
+        assert_eq!(
+            evaluate(b, regional_key, current(), 59),
+            Err(Denial::IntentTime)
+        );
+        let mut revoked = current();
+        revoked.grant.as_mut().unwrap().active = false;
+        assert_eq!(
+            evaluate(b, regional_key, revoked, 58),
+            Err(Denial::GrantChanged)
+        );
+        let mut rotated = current();
+        rotated.current_app_key = Some([0xbc; 32]);
+        assert_eq!(
+            evaluate(b, regional_key, rotated, 58),
+            Err(Denial::IntentBinding)
+        );
+    }
+
+    #[test]
     fn legacy_partial_rows_and_corrupt_values_fail_closed() {
         let mut r = recorded();
         let b = &r.binding;
