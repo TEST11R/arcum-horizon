@@ -637,3 +637,18 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: provision the new scoped action through the Auth owner and verify actual signed Auth, native retirement, concurrency and reconciliation in an authorized lab. Continue authenticated Central-to-Mini handoff and worker process isolation under upstream release gates. Formal acceptance 0/11.
+
+## HZ-151 and authorized retirement readback
+
+Canonical parent `f1fc1ec715998bd627d06116e4327c71fb5298bf`, merge/implementation `a2bad0e9ea0894ed6a0e66cc19f2dc7181978d1e`. HZ-151 rehearses an offline selector with exclusive writer and atomic replacement, without service activation. The workforce layer adds independently authorized `mcp.horizon.workforce.worker.read` for read-only retirement reconciliation. An exact matching tombstone confirms retirement. Missing or still-active rows remain unresolved; a foreign identity is rejected. No heartbeat is needed and no mutation is retried. No Auth policy or grant was changed. GRID pin `c79369139058319d808599322df94fa7bd1aa439`, Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`, all exit 0:
+
+- `rustfmt --edition 2021 crates/horizon-auth/src/lib.rs` and `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml`.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 22 tests passed.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — passed.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 8 tests passed, including independent workforce actions.
+- `sh scripts/test-central-read.sh --offline-only` — 115 main library tests passed, 3 ignored, 1 CLI and selected offline native fixture passed, strict Clippy. No listener.
+- `git diff --cached --check` — passed.
+
+Next builder: provision scoped worker read and retirement policy through Auth ownership and verify signed Auth, native readback and concurrency in an authorized lab. Continue authenticated Mini handoff and worker process isolation without replay or bypassing upstream gates. Formal acceptance 0/11.
