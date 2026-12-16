@@ -219,6 +219,130 @@ pub fn compare(
     })
 }
 
+/// A filesystem rehearsal under an explicitly chosen private sandbox
+/// directory. Nothing in the runtime consumes this selector.
+pub struct SandboxSelector {
+    root: std::fs::File,
+}
+
+#[derive(Debug)]
+pub enum SelectorError {
+    Io(std::io::Error),
+    Policy(SelectionError),
+    /// Rename completed; consult the observed record before trying again.
+    SyncUnknown(std::io::Error),
+}
+
+const SELECTOR_NAME: &str = "sandbox-selection.record";
+
+impl SandboxSelector {
+    pub fn open(path: &std::path::Path) -> Result<Self, SelectorError> {
+        use rustix::fs::{flock, open, FlockOperation, Mode, OFlags};
+        use std::os::unix::fs::MetadataExt;
+        let path = crate::components::private(path, true).map_err(SelectorError::Io)?;
+        let root = std::fs::File::from(
+            open(
+                path,
+                OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(std::io::Error::from)
+            .map_err(SelectorError::Io)?,
+        );
+        let md = root.metadata().map_err(SelectorError::Io)?;
+        if md.uid() != rustix::process::geteuid().as_raw() || md.mode() & 0o077 != 0 {
+            return Err(SelectorError::Policy(SelectionError::Record));
+        }
+        flock(&root, FlockOperation::NonBlockingLockExclusive)
+            .map_err(std::io::Error::from)
+            .map_err(SelectorError::Io)?;
+        Ok(Self { root })
+    }
+
+    pub fn inspect(&self) -> Result<Selection, SelectorError> {
+        use rustix::fs::{openat, Mode, OFlags};
+        use std::os::unix::fs::MetadataExt;
+        let file = std::fs::File::from(
+            openat(
+                &self.root,
+                SELECTOR_NAME,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(std::io::Error::from)
+            .map_err(SelectorError::Io)?,
+        );
+        let md = file.metadata().map_err(SelectorError::Io)?;
+        if !md.is_file()
+            || md.uid() != rustix::process::geteuid().as_raw()
+            || md.mode() & 0o077 != 0
+            || md.nlink() != 1
+        {
+            return Err(SelectorError::Policy(SelectionError::Record));
+        }
+        let record = crate::deployment::record::<SELECTION_LEN>(file).map_err(SelectorError::Io)?;
+        Selection::parse(&record).map_err(SelectorError::Policy)
+    }
+
+    pub fn initialize(&mut self, release: &VerifiedRelease) -> Result<Selection, SelectorError> {
+        self.write(Selection::initial(release), true)
+    }
+
+    pub fn select(
+        &mut self,
+        generation: u64,
+        transition: &Transition,
+    ) -> Result<Selection, SelectorError> {
+        let next = self
+            .inspect()?
+            .advance(generation, transition)
+            .map_err(SelectorError::Policy)?;
+        self.write(next, false)
+    }
+
+    fn write(&self, next: Selection, first: bool) -> Result<Selection, SelectorError> {
+        use rustix::fs::{
+            openat, renameat, renameat_with, unlinkat, AtFlags, Mode, OFlags, RenameFlags,
+        };
+        use std::io::Write;
+        let id = crate::fresh_ids()
+            .map_err(|_| SelectorError::Io(std::io::Error::other("random unavailable")))?[0];
+        let temp = format!(".hz-pending-{:032x}", u128::from_ne_bytes(id));
+        let mut file = std::fs::File::from(
+            openat(
+                &self.root,
+                &temp,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(std::io::Error::from)
+            .map_err(SelectorError::Io)?,
+        );
+        let mut commit = || -> std::io::Result<()> {
+            file.write_all(&next.encode())?;
+            file.sync_all()?;
+            if first {
+                renameat_with(
+                    &self.root,
+                    &temp,
+                    &self.root,
+                    SELECTOR_NAME,
+                    RenameFlags::NOREPLACE,
+                )?;
+            } else {
+                renameat(&self.root, &temp, &self.root, SELECTOR_NAME)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = commit() {
+            let _ = unlinkat(&self.root, &temp, AtFlags::empty());
+            return Err(SelectorError::Io(error));
+        }
+        self.root.sync_all().map_err(SelectorError::SyncUnknown)?;
+        Ok(next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +359,48 @@ mod tests {
             seq,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sandbox_selection_reopens_exact_state_and_rejects_competing_writer() {
+        use std::os::unix::fs::DirBuilderExt;
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-selector-{id:032x}"));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let old = signed(4, 1, 4);
+        let new = signed(5, 1, 5);
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        assert!(SandboxSelector::open(&root).is_err());
+        assert_eq!(selector.initialize(&old).unwrap().generation(), 1);
+        assert!(selector.initialize(&new).is_err());
+        let upgrade = compare(&old, &new, None).unwrap();
+        assert!(matches!(
+            selector.select(0, &upgrade),
+            Err(SelectorError::Policy(SelectionError::Stale))
+        ));
+        let selected = selector.select(1, &upgrade).unwrap();
+        drop(selector);
+        let mut reopened = SandboxSelector::open(&root).unwrap();
+        assert_eq!(reopened.inspect().unwrap(), selected);
+        let pin = RollbackPin {
+            current_manifest: new.manifest_digest(),
+            target_manifest: old.manifest_digest(),
+            minimum_sequence: 4,
+        };
+        let rolled_back = reopened
+            .select(2, &compare(&new, &old, Some(pin)).unwrap())
+            .unwrap();
+        assert_eq!(rolled_back.highest_sequence, 5);
+        assert!(matches!(
+            reopened.select(3, &upgrade),
+            Err(SelectorError::Policy(SelectionError::Replay))
+        ));
+        drop(reopened);
+        assert!(!root.join("current").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

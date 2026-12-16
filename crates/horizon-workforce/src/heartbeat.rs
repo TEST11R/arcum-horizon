@@ -218,6 +218,64 @@ pub fn retire(
     }
 }
 
+/// A missing or active row cannot prove an uncertain retirement failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementReadback {
+    Unresolved,
+    Retired,
+}
+
+fn classify_retirement(
+    identity: [u8; 32],
+    row: Option<([u8; 32], bool)>,
+) -> Result<RetirementReadback, Error> {
+    match row {
+        None => Ok(RetirementReadback::Unresolved),
+        Some((actual, _)) if actual != identity => Err(Error::WorkerIdentity),
+        Some((_, true)) => Ok(RetirementReadback::Retired),
+        Some((_, false)) => Ok(RetirementReadback::Unresolved),
+    }
+}
+
+/// Separately authorized readback after an uncertain retirement. No heartbeat
+/// is required, no write is issued, and unresolved does not authorize retry.
+pub fn reconcile_retirement(
+    registry: &Registry,
+    ids: [[u8; 16]; 2],
+    credentials: Credentials<'_>,
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+) -> Result<RetirementReadback, Error> {
+    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
+        return Err(Error::InvalidRecord);
+    }
+    let identity = identity(enrollment, worker)?;
+    let decision = credentials
+        .client
+        .workforce_authorize(
+            credentials.token,
+            credentials.principal,
+            &worker.zone.tenant,
+            (horizon_auth::WorkforceAction::WorkerRead, identity),
+            credentials.proofs,
+        )
+        .map_err(|_| Error::Authorization)?;
+    let guard = LiveGuard::new(wall()?);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
+    let entry = registry
+        .worker_while(ids, worker.zone, worker.id, &allowed)
+        .map_err(|_| Error::Storage)?;
+    if !allowed() {
+        return Err(Error::Authorization);
+    }
+    classify_retirement(
+        identity,
+        entry
+            .as_ref()
+            .map(|entry| (entry.identity(), entry.retired())),
+    )
+}
+
 /// The latest native report can establish only an exact observed heartbeat.
 /// A later report has overwritten the old one and leaves its outcome unknown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -328,6 +386,26 @@ pub(crate) fn expected(
 #[cfg(test)]
 mod readback_tests {
     use super::*;
+    #[test]
+    fn retirement_readback_only_confirms_matching_tombstone() {
+        let identity = [1; 32];
+        assert_eq!(
+            classify_retirement(identity, None),
+            Ok(RetirementReadback::Unresolved)
+        );
+        assert_eq!(
+            classify_retirement(identity, Some((identity, false))),
+            Ok(RetirementReadback::Unresolved)
+        );
+        assert_eq!(
+            classify_retirement(identity, Some((identity, true))),
+            Ok(RetirementReadback::Retired)
+        );
+        assert_eq!(
+            classify_retirement(identity, Some(([2; 32], true))),
+            Err(Error::WorkerIdentity)
+        );
+    }
     #[test]
     fn retirement_rejects_foreign_or_already_retired_worker() {
         assert!(retirement_matches([1; 32], [1; 32], false));
