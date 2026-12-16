@@ -528,3 +528,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: continue H07/H08 authenticated Mini handoff and native recovery. Preserve expected row versions, read-only before/after audits, the 16-row cap and unknown outcomes. Live Auth, worker isolation and actual native service exchanges remain unverified. Formal acceptance 0/11.
+
+## Rejected backfill request identifiers
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation `354808ae4893790faf73f3b492bd0a148ecd86ec`. The migration snapshot retains the ID of a submitted native backfill request after a definite rejection. A later retry or audit cannot reuse that ID; a separately prepared attempt with a fresh ID remains possible. Unknown writes still permanently restrict that snapshot to read-only diagnostics. The change does not enable cutover. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/migration_audit.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0, 72 store tests, strict client Clippy and four individual pinned GRID engine tests passed without serving.
+- `git diff --check` — 0.
+
+Next builder: continue native recovery and H07/H08 authenticated Mini integration. Preserve fresh request IDs, the 16-row cap, exact versions, read-only before/after audit and unknown outcome handling. Live native services and Auth exchange remain unverified. Formal acceptance 0/11.

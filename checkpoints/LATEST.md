@@ -46,3 +46,5 @@ Codex workforce scope isolation evidence is in [the project evidence](evidence/c
 Codex pinned native client transaction-limit evidence is in [the project evidence](evidence/codex-project/README.md#pinned-native-client-transaction-limit). Canonical checkpoint remains HZ-146.
 
 Codex native expected-version encoding evidence is in [the project evidence](evidence/codex-project/README.md#native-expected-row-version-encoding). Canonical checkpoint remains HZ-146.
+
+Codex rejected-backfill request ID evidence is in [the project evidence](evidence/codex-project/README.md#rejected-backfill-request-identifiers). Canonical checkpoint remains HZ-146.
