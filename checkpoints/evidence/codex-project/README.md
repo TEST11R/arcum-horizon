@@ -237,3 +237,15 @@ Commands run from repository root after `source /workspace/env`:
 - `git diff --cached --check` — 0.
 
 Next builder: continue authenticated Central-to-Mini handoff, worker isolation and revocation denial. Verify real Auth/native exchanges and concurrency only in a permitted lab. Retain receipt reconciliation without mutation replay and the upstream ANP and ZERO release gates. Formal acceptance 0/11.
+
+## Native approval revocation and stale assignment
+
+Canonical head `d264f178308f47536190d9784c68b9f90831002c`, test commit `2b5c8b40b6918bd780437acd5079847d2b43500e`. The offline pinned SSDB-GRID engine test stages capacity and receipt updates after an approval is withdrawn, then attempts to use the stale approval row version. The native conflict aborts the uncommitted transaction. A fresh read confirms the withdrawn approval remains, capacity has its original version, and no staged receipt exists. This is a deterministic transaction interleaving, not a live concurrent service or end-to-end Auth test. GRID source `c79369139058319d808599322df94fa7bd1aa439`; Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0. Strict client Clippy and 70 store tests passed, along with four isolated engine tests including this revocation interleaving. No serving or listener.
+- `git diff --check` — 0.
+
+Next builder: continue authenticated Central-to-Mini handoff and worker isolation with the pinned upstream contracts. Exercise signed Auth decisions, live cross-process revocation and receipt reconciliation in an authorized lab. Do not replay uncertain writes or enable unqualified ANP or ZERO. Formal acceptance remains 0/11.
