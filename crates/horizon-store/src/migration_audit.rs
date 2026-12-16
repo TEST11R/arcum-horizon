@@ -209,6 +209,11 @@ impl LegacySnapshot {
         candidate_endpoint: impl AsRef<Path>,
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<MigrationComparison, Error> {
+        // Counts and a newer descriptor cannot establish whether an empty
+        // candidate has a usable membership marker column.
+        if self.source.rows.is_empty() {
+            return Err(Error::Schema);
+        }
         let (_, candidate) = self.read_candidate(candidate_endpoint, ids)?;
         compare_backfill(&self.tenant, &self.source, &candidate)
     }
@@ -710,6 +715,35 @@ mod tests {
             assert!(matches!(result, Err(Error::Rejected)));
             assert_eq!(spent.get(), budget);
         }
+    }
+
+    #[test]
+    fn an_empty_local_baseline_cannot_complete_backfill_or_open_a_candidate() {
+        let source = Captured {
+            generation: 8,
+            rows: vec![],
+            counts: AuditCounts::default(),
+        };
+        let candidate = Captured {
+            generation: 9,
+            rows: vec![],
+            counts: AuditCounts::default(),
+        };
+        let tenant = tenant();
+        // An empty planning result is still a valid no-work diagnostic.
+        assert_eq!(pending_backfill(&tenant, &source, &candidate), Ok(vec![]));
+        let baseline = LegacySnapshot {
+            tenant,
+            binding: AuditBinding {
+                rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+                schema_revision: 7,
+            },
+            source,
+        };
+        assert_eq!(
+            baseline.verify_backfill("/dev/null/never-open", &ids()),
+            Err(Error::Schema)
+        );
     }
 
     #[test]
