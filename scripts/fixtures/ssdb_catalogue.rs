@@ -35,6 +35,89 @@ fn run() -> Result<(), Error> {
         },
         service: name("items"),
     };
+    if action == "approval-boundary" || action == "approval-wrong-table" {
+        use horizon_core::workforce::{Scope, Workload};
+        use horizon_store::worker_approval::Registry;
+        let registry = Registry::open(key.app.zone.tenant.clone(), &endpoint);
+        if action == "approval-wrong-table" {
+            assert!(matches!(registry, Err(Error::Schema)));
+            return Ok(());
+        }
+        let registry = registry?;
+        let mut scope = Scope {
+            app: key.app,
+            worker: name("worker"),
+            workload: Workload::Request,
+            capability: key.service,
+            package: [4; 32],
+            external: false,
+        };
+        assert!(matches!(
+            registry.read([[1; 16]; 2], &scope),
+            Err(Error::Rejected)
+        ));
+        assert_eq!(
+            registry.register([0; 16], NonZeroU64::MIN, &scope, [1; 32]),
+            Err(Error::Rejected)
+        );
+        use horizon_store::worker_approval::assignment::{Assignment, Attempt, OperationKind};
+        let item = Assignment {
+            scope: &scope,
+            lease: &name("first"),
+            commitment: [3; 32],
+            expires: 150,
+        };
+        let attempt = Attempt {
+            ids: std::array::from_fn(|i| [i as u8 + 1; 16]),
+            new_capacity_row: NonZeroU64::MIN,
+            new_receipt_row: NonZeroU64::new(2).unwrap(),
+        };
+        assert_eq!(
+            registry.account_while(
+                attempt,
+                &item,
+                100,
+                OperationKind::Assign {
+                    revision: 1,
+                    approval: [1; 32],
+                    limit: 1,
+                    expected_worker: horizon_store::worker_approval::worker::ExpectedWorker {
+                        identity: [5; 32],
+                        signed_at: 99
+                    }
+                },
+                &|| false
+            ),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            registry.receipt_while([[1; 16], [2; 16]], &item, &|| false),
+            Err(Error::Rejected)
+        );
+        assert!(matches!(
+            registry.worker_while([[1; 16], [2; 16]], &scope.app.zone, &scope.worker, &|| {
+                false
+            }),
+            Err(Error::Rejected)
+        ));
+        assert_eq!(
+            registry.enroll_worker(
+                [0; 16],
+                NonZeroU64::MIN,
+                &scope.app.zone,
+                &scope.worker,
+                [5; 32]
+            ),
+            Err(Error::Rejected)
+        );
+        scope.app.zone.tenant = name("other");
+        assert!(matches!(
+            registry.read([[1; 16], [2; 16]], &scope),
+            Err(Error::Scope)
+        ));
+        println!("worker-approval-descriptor-and-pre-io-denials");
+        return Ok(());
+    }
     if action == "schema-legacy-shape" || action == "schema-migrated-shape" {
         let tenant = key.app.zone.tenant;
         let session = Session::open(&endpoint).map_err(|_| Error::Unavailable)?;

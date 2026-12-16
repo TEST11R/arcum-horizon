@@ -7,3 +7,4 @@ pub mod gateway;
 pub mod gateway_fence;
 pub mod managed;
 pub mod policy;
+pub mod workforce;

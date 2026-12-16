@@ -1,0 +1,187 @@
+//! Signed worker liveness for Central. The operator supplies enrollment
+//! metadata independently of the report. No worker is launched here.
+use super::*;
+use horizon_core::catalogue::Zone;
+use horizon_store::worker_approval::{
+    worker::{ExpectedWorker, Report},
+    Registry,
+};
+use mh_workload::WorkerId;
+use std::cell::Cell;
+
+#[derive(Clone, Copy)]
+pub struct Enrollment<'a> {
+    pub zone: &'a Zone,
+    pub worker: &'a WorkerId,
+    pub principal: &'a Name,
+    pub public_key: &'a [u8; 32],
+}
+
+#[derive(Clone, Copy)]
+pub struct Pulse {
+    pub sequence: i64,
+    pub signed_at: u64,
+    pub load: u8,
+}
+
+/// Stable native identity. Changes require a separately approved enrollment.
+/// The supplied Zone must be current and independently resolved by Central.
+pub fn identity(enrollment: &Enrollment<'_>, worker: &Worker<'_>) -> Result<[u8; 32], Error> {
+    let def = worker.definition;
+    if enrollment.worker.as_str() != worker.id.as_str()
+        || &enrollment.zone.key != worker.zone
+        || *enrollment.public_key == [0; 32]
+        || def.artifact_digest == [0; 32]
+        || def.key.family != Family::Arcum
+        || worker.declared.is_empty()
+        || !worker.declared.is_subset(&def.capabilities)
+        || worker.declared.len() > u16::MAX as usize
+        || worker.workloads.is_empty()
+        || worker.workloads.iter().any(|w| !w.compatible(def.rank))
+    {
+        return Err(Error::WorkerIdentity);
+    }
+    let mut bytes = b"HZWRKR01".to_vec();
+    for name in [
+        &worker.zone.tenant,
+        &worker.zone.zone,
+        &enrollment.zone.zero_id,
+        &enrollment.zone.mini_id,
+        worker.id,
+        enrollment.principal,
+        &def.key.kind,
+        &def.key.version,
+    ] {
+        field(&mut bytes, name.as_str());
+    }
+    field(&mut bytes, def.rank.label());
+    bytes.extend_from_slice(enrollment.public_key);
+    bytes.extend_from_slice(&def.artifact_digest);
+    bytes.extend_from_slice(&(worker.declared.len() as u16).to_be_bytes());
+    for name in worker.declared {
+        field(&mut bytes, name.as_str());
+    }
+    bytes.push(worker.workloads.len() as u8);
+    for workload in worker.workloads {
+        field(&mut bytes, workload.legacy_label());
+    }
+    Ok(digest(&SHA256, &bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 length"))
+}
+
+/// Fixed domain separates this proof from owner, package and session signatures.
+/// The strictly increasing native per-worker sequence is the one-use nonce.
+pub fn signing_payload(identity: [u8; 32], pulse: Pulse) -> Result<[u8; 57], Error> {
+    if identity == [0; 32] || pulse.sequence < 1 || pulse.signed_at == 0 || pulse.load > 100 {
+        return Err(Error::InvalidRecord);
+    }
+    let mut bytes = [0; 57];
+    bytes[..8].copy_from_slice(b"HZWHBT01");
+    bytes[8..40].copy_from_slice(&identity);
+    bytes[40..48].copy_from_slice(&pulse.sequence.to_be_bytes());
+    bytes[48..56].copy_from_slice(&pulse.signed_at.to_be_bytes());
+    bytes[56] = pulse.load;
+    Ok(bytes)
+}
+
+fn fresh(now: Duration, pulse: Pulse) -> bool {
+    now.checked_sub(Duration::from_secs(pulse.signed_at))
+        .is_some_and(|age| age <= Duration::from_secs(90))
+}
+
+pub(crate) fn verify(
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+    principal: &Name,
+    pulse: Pulse,
+    signature: &[u8],
+    now: Duration,
+) -> Result<([u8; 32], Report), Error> {
+    if principal != enrollment.principal || !fresh(now, pulse) {
+        return Err(Error::WorkerIdentity);
+    }
+    let id = identity(enrollment, worker)?;
+    let payload = signing_payload(id, pulse)?;
+    UnparsedPublicKey::new(&ED25519, enrollment.public_key)
+        .verify(&payload, signature)
+        .map_err(|_| Error::WorkerIdentity)?;
+    Ok((
+        id,
+        Report {
+            sequence: pulse.sequence,
+            signed_at: pulse.signed_at,
+            load: pulse.load,
+            digest: digest(&SHA256, &payload)
+                .as_ref()
+                .try_into()
+                .expect("SHA-256 length"),
+        },
+    ))
+}
+
+/// Use three fresh request IDs for locate, read and versioned update.
+/// After uncertainty inspect the stored report using new read IDs only.
+pub fn record(
+    registry: &Registry,
+    ids: [[u8; 16]; 3],
+    credentials: Credentials<'_>,
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+    signed: (Pulse, &[u8]),
+    placement: &placement::PlacementChecks<'_>,
+) -> Result<u64, Error> {
+    placement.validate(&ids)?;
+    let (pulse, signature) = signed;
+    let before = wall()?;
+    let (id, report) = verify(
+        enrollment,
+        worker,
+        credentials.principal,
+        pulse,
+        signature,
+        before,
+    )?;
+    let decision = credentials
+        .client
+        .workforce_authorize(
+            credentials.token,
+            credentials.principal,
+            &worker.zone.tenant,
+            (horizon_auth::WorkforceAction::Heartbeat, id),
+            credentials.proofs,
+        )
+        .map_err(|_| Error::Authorization)?;
+    let last = Cell::new(before);
+    let allowed = || {
+        decision.is_unexpired()
+            && wall().is_ok_and(|now| now >= last.replace(now) && fresh(now, pulse))
+    };
+    let before_placement = placement.before(enrollment.zone)?;
+    let entry = registry
+        .worker_while([ids[0], ids[1]], worker.zone, worker.id, &allowed)
+        .map_err(|_| Error::Storage)?
+        .ok_or(Error::WorkerIdentity)?;
+    match registry.record_heartbeat(ids[2], entry, id, report, &allowed) {
+        Ok(version) if allowed() => {
+            let unchanged = placement.unchanged(enrollment.zone, &before_placement);
+            placement::finish(version, unchanged && allowed(), true)
+        }
+        Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
+        Err(_) => Err(Error::Storage),
+    }
+}
+
+pub(crate) fn expected(
+    authority: &Authority<'_>,
+    worker: &Worker<'_>,
+) -> Result<ExpectedWorker, Error> {
+    if authority.owner_key == authority.enrollment.public_key {
+        return Err(Error::WorkerIdentity);
+    }
+    Ok(ExpectedWorker {
+        identity: identity(&authority.enrollment, worker)?,
+        signed_at: worker.heartbeat.ok_or(Error::WorkerIdentity)?,
+    })
+}

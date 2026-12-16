@@ -1,0 +1,194 @@
+# Central project continuation
+
+Codex branch `codex/catalogue-recovery-proof`. Parent
+`1d0ad8caf66d2ae13806b24aa113e021190f0df1`. Canonical HZ-108
+`39fd8b68d70ba2cd383814cafea9cc24ab250fa8` integrated at
+`8619fe1c23fbda0c289ae3dbe2f9f82c18863e8b`. H01 inventory
+`8a34bdff3b9ab30efdeb8af972f592e3a62237c5`. H07 policy
+`0b4bf29872775a0df2cc5bdac1024ade74398704`. Subsequent canonical
+HZ-110 input `16e16ad9ff0706c074915376f065c7f34eeac548`.
+
+Same [pinned CLI and Rust environment](../codex-catalogue-recovery/README.md).
+From repository root, each command exited 0.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+git merge --no-commit --no-ff 39fd8b68d70ba2cd383814cafea9cc24ab250fa8
+sh scripts/test-central-read.sh --offline-only >../sync108.log 2>&1
+python3 scripts/fixtures/v37_inventory.py --print > docs/v37-inventory.tsv
+python3 scripts/fixtures/v37_inventory.py
+sha256sum arcum-horizon-v37-source.zip docs/v37-inventory.tsv ../sync108.log
+git hash-object arcum-horizon-v37-source.zip
+sh scripts/build-local.sh >../workforce.log 2>&1
+cargo clippy --workspace --locked --offline --all-targets -- -D warnings >../workforce-clippy.log 2>&1
+sh scripts/build-local.sh >../workforce-final.log 2>&1
+cargo clippy --workspace --locked --offline --all-targets -- -D warnings >../workforce-clippy-final.log 2>&1
+rustfmt --edition 2021 --check crates/horizon-core/src/workforce.rs
+sh scripts/test-central-read.sh --offline-only >../central108.log 2>&1
+git fetch origin dev/hz-002-native-catalogue
+git merge --no-commit --no-ff 16e16ad9ff0706c074915376f065c7f34eeac548
+sh scripts/test-central-read.sh --offline-only >../central110.log 2>&1
+git diff --cached --check
+```
+
+H01 verified the original archive, all 198 members and two tamper denials.
+See [review limitations](../../../docs/V37-SOURCE-INVENTORY.md). H07 core
+passed 29 + 10 tests including all rank combinations. No worker assignment
+or execution was attempted. No listener, deployment or acceptance change.
+
+## Continuation prompt
+
+Continue H01 through H11 on this isolated branch. Recheck remote heads,
+keep Dot's lifecycle work separate, and preserve the existing migration
+safeguards. Connect H07 eligibility to scoped, verified worker package
+and owner evidence. Keep research disabled and do not grant execution.
+All 11 formal gates remain open.
+
+## H07 signed worker evidence and private approval registry
+
+Parent `c3dd8db38cf4217a03f57b32e2cb1a57f6f01a28`, implementation
+`a8515f95d6b4ebaa8969106377ac265601e78387`. HZ-110 unchanged. Same
+sandbox, toolchain, SSDB pin and CLI as earlier. Commands in Bash from
+the repository root, exit 0 unless marked. Intermediate worker-only runs
+preceded the official client dependency and final combined checks.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+git clone -q https://github.com/TEST11R/mini-horizon.git ../mini # 128 HTTP 503
+git clone -q --no-checkout https://github.com/TEST11R/mini-horizon.git ../mini
+git -C ../mini checkout -q 2366bee760597e47dd683b11d387522b5d18d7a5
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///workspace/mini.insteadOf GIT_CONFIG_VALUE_0=https://github.com/TEST11R/mini-horizon CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --manifest-path crates/horizon-workforce/Cargo.toml >../worker-build.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-tests.log 2>&1) # 101 redundant Clone/Copy derivation on non-Copy denial
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-tests2.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../worker-lint.log 2>&1)
+cargo tree --offline --manifest-path crates/horizon-workforce/Cargo.toml >../worker-tree.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --compile-only >../fence.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../worker-recovery.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-combined.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../worker-combined-lint.log 2>&1)
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../worker-final.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../worker-final-lint.log 2>&1 && cargo fmt --check)
+sh scripts/test-central-read.sh --offline-only >../central-worker.log 2>&1
+rustfmt --edition 2021 --check crates/horizon-store/src/worker_approval.rs scripts/fixtures/ssdb_catalogue.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+sh -n scripts/test-ssdb-catalogue.sh
+git diff --cached --check
+```
+
+Six workforce tests passed with synthetic bytes, ephemeral Mini ML-DSA-65
+signatures, independent test owner signatures and injected approval read
+results. The locked combined graph passed with zeroize 1.8.2 after the
+preliminary standalone build selected 1.9.2. See the [architecture
+notes](../../../docs/ARCHITECTURE.md#signed-worker-preview-and-native-approval-revision).
+The catalogue lane passed 63 Rust tests plus four GRID tests including
+physical approval schema, unique identity, revocation, stale CAS denial
+and reopen. The official client checked private enrollment and pre-I/O
+denials. Central passed 86 library cases, one CLI and the separately run
+Auth descriptor case. Signed package pair and standalone Sentinel CLI
+fixtures remain unrun. No actual client row exchange or worker execution.
+
+### Continuation prompt
+
+Check both heads. Continue project work H01–H11, including H07 exact
+Auth binding and atomic assignment, idempotent revocation and receipts
+under concurrent capacity limits. Preserve the Mini destination boundary,
+keep unknown writes unreplayed and use the pinned native tools. Live
+client reconciliation, custody and isolation remain unqualified. No
+deployment or formal acceptance (0/11).
+
+## H03 and H07 authenticated accounting
+
+Parent `eb36619d4adde6d2b71d6d6a1efd9e600abac4f7`. Implementation
+`8d8f46c2224d4c70f5b3d15cb4d57f4000c0273c`. Same pinned environment.
+Commands below exited 0 unless marked. Run from repository root in Bash.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+cargo test --locked --offline --manifest-path crates/horizon-auth/Cargo.toml --lib >../wauth.log 2>&1
+cargo tree --offline --manifest-path crates/horizon-workforce/Cargo.toml >../wauth-tree.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../wauth-work.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../wauth-lint.log 2>&1)
+sh scripts/test-ssdb-catalogue.sh --compile-only >../assignment-build.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../acct.log 2>&1) # 101 extracted verifier lacked authority argument
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../acct2.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../acct-lint.log 2>&1)
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../acct-native.log 2>&1
+cargo clippy --manifest-path crates/horizon-auth/Cargo.toml --locked --offline --all-targets -- -D warnings >../wauth-clippy.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../acct-central.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../acct-native-final.log 2>&1
+cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline >../acct-final.log 2>&1
+cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings >../acct-final-lint.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../acct-central-final.log 2>&1
+cargo fmt --check --manifest-path crates/horizon-workforce/Cargo.toml
+rustfmt --edition 2021 --check crates/horizon-auth/src/lib.rs crates/horizon-store/src/worker_approval.rs scripts/fixtures/ssdb_catalogue.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+sh -n scripts/test-central-read.sh
+sh -n scripts/test-ssdb-catalogue.sh
+git diff --cached --check
+```
+
+Auth passed eight library tests. Workforce passed nine. Catalogue passed
+67 plus four GRID tests. Central passed 86 library tests, one CLI and one
+separate descriptor test. The signed package pair and standalone Sentinel
+fixtures remain unrun. No TLS listener or native service was started.
+See [the accounting contract](../../../docs/ARCHITECTURE.md#authenticated-workforce-accounting).
+
+The storage fixture used actual GRID transactions against disposable rows
+and discarded a stale transaction without committing. Native client
+pre-I/O refusal, Rust policy tests and storage behavior were tested
+separately. They do not prove that live signed exchanges, authorization,
+concurrency or process recovery work together.
+
+### Continuation prompt
+
+Continue Central H01–H11 on the Codex branch. Check both heads. Next
+address independent workforce identity, current heartbeat evidence and
+isolation requirements with the pinned Mini contracts. Keep execution
+disabled and preserve the unknown-write rule. No deployment or acceptance
+change (0/11).
+
+## H03 H07 H08 worker enrollment and heartbeat
+
+Parent `2a07050358812a9c4095290e55a1b78e8c6414bc`. Implementation
+`ce98c948c1b6fbd0261d63aa63fe000c4052947d`. Same environment and
+SSDB pin as above. Added Mini `mh-workload` from the existing immutable
+`2366bee760597e47dd683b11d387522b5d18d7a5` checkout. Reviewed the original
+archive's runtime.py signed worker action, freshness, nonce and load
+checks without running archived code. See [implementation contract](../../../docs/ARCHITECTURE.md#worker-enrollment-heartbeat-and-retirement).
+
+Commands from the repository root in Bash. All exited 0.
+
+```bash
+git fetch origin dev/hz-002-native-catalogue codex/catalogue-recovery-proof
+git -C ../mini rev-parse HEAD
+sh scripts/test-ssdb-catalogue.sh --compile-only >../heartbeat-store.log 2>&1
+cargo tree --offline --manifest-path crates/horizon-workforce/Cargo.toml >../heartbeat-tree.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../heartbeat-first.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../heartbeat-lint.log 2>&1)
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../heartbeat-grid.log 2>&1
+(cd crates/horizon-workforce && cargo test --locked --offline >../../../heartbeat-tests.log 2>&1 && cargo clippy --locked --offline --all-targets -- -D warnings >../../../heartbeat-clippy.log 2>&1)
+cargo test --locked --offline --manifest-path crates/horizon-auth/Cargo.toml --lib >../heartbeat-auth.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../heartbeat-central.log 2>&1
+sh scripts/build-local.sh >../heartbeat-core.log 2>&1
+cargo clippy --workspace --locked --offline --all-targets -- -D warnings >../heartbeat-corelint.log 2>&1
+cargo test --locked --offline --manifest-path crates/horizon-workforce/Cargo.toml >../heartbeat-final.log 2>&1
+cargo clippy --locked --offline --manifest-path crates/horizon-workforce/Cargo.toml --all-targets -- -D warnings >../heartbeat-finallint.log 2>&1
+sh scripts/test-ssdb-catalogue.sh --offline-recovery >../heartbeat-grid-final.log 2>&1
+sh scripts/test-central-read.sh --offline-only >../heartbeat-central-final.log 2>&1
+rustfmt --edition 2021 --check crates/horizon-core/src/workforce.rs crates/horizon-auth/src/lib.rs crates/horizon-store/src/worker_approval.rs scripts/fixtures/ssdb_catalogue.rs
+rustfmt --edition 2024 --check scripts/fixtures/catalogue_schema.rs
+cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml --check
+git diff --cached --check
+```
+
+Core passed 30 + 10, Auth 8, workforce 11, catalogue 68, GRID 4.
+Central passed 86 library tests, one CLI and one separate descriptor
+case. Signed package pair and standalone Sentinel package were not run.
+GRID verified enrollment, a four-row assignment, revocation and a stale
+transaction after worker retirement. The conflict was discarded, then
+reopen showed terminal retirement, unchanged free capacity and no extra
+receipt. Signature tests used a synthetic signer. No client row exchange,
+live credential verification or actual worker execution took place.
+
+### Continuation prompt
+
+Continue H01 through H11 on the Codex branch. Check both remote heads.
+Address the H08 active-zone source and Mini binding, isolation and current
+placement checks without starting services or allowing execution. The
+operator still supplies current zone and key custody. Preserve the no-retry
+rule, test the missing live paths only in a permitted lab, and keep all
+formal gates open pending evidence. No deployment. Formal score 0/11.

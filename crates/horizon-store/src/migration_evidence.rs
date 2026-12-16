@@ -1,8 +1,8 @@
 //! Portable migration read evidence. Commitments include every logical row,
 //! not the native CAS versions, and never expose contents or authorize writes.
 use crate::migration_audit::{
-    audit_binding, capture_native_while, classify, AuditBinding, Captured, LegacySnapshot,
-    MigrationComparison, AUDIT_REQUESTS, CANDIDATE_COLUMNS,
+    audit_binding, capture_native_while, classify, AuditBinding, BackfillPreview, Captured,
+    LegacySnapshot, MigrationComparison, AUDIT_REQUESTS, CANDIDATE_COLUMNS,
 };
 use crate::{open_private_table, Error, TABLE};
 use horizon_core::catalogue::Name;
@@ -109,6 +109,34 @@ impl AuditCommitment {
         ids: &[[u8; 16]; AUDIT_REQUESTS],
         allowed: &dyn Fn() -> bool,
     ) -> Result<MigrationComparison, Error> {
+        self.inspect_while(tenant, endpoint, ids, allowed, |binding, candidate| {
+            self.compare(tenant, binding, candidate)
+        })
+    }
+
+    /// After restart, count remaining NULLs against the saved commitment.
+    /// This discloses no keys and cannot recreate a write plan. A preview
+    /// never establishes column types, completion or cutover eligibility.
+    pub fn preview_candidate_while(
+        &self,
+        tenant: &Name,
+        endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<BackfillPreview, Error> {
+        self.inspect_while(tenant, endpoint, ids, allowed, |binding, candidate| {
+            self.preview(tenant, binding, candidate)
+        })
+    }
+
+    fn inspect_while<T>(
+        &self,
+        tenant: &Name,
+        endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+        allowed: &dyn Fn() -> bool,
+        inspect: impl FnOnce(AuditBinding, &Captured) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         self.require_row_evidence()?;
         if !allowed() {
             return Err(Error::Rejected);
@@ -117,7 +145,7 @@ impl AuditCommitment {
         let binding = audit_binding(&session)?;
         self.check_binding(tenant, binding)?;
         let candidate = capture_native_while(tenant, &session, ids, &CANDIDATE_COLUMNS, allowed)?;
-        let result = self.compare(tenant, binding, &candidate)?;
+        let result = inspect(binding, &candidate)?;
         if !allowed() {
             return Err(Error::Rejected);
         }
@@ -135,7 +163,7 @@ impl AuditCommitment {
 
     fn check_binding(&self, tenant: &Name, binding: AuditBinding) -> Result<(), Error> {
         if self.binding != binding_digest(tenant, binding)
-            || binding.schema_revision <= self.schema_revision
+            || binding.schema_revision <= self.generation
         {
             return Err(Error::Scope);
         }
@@ -148,26 +176,40 @@ impl AuditCommitment {
         binding: AuditBinding,
         candidate: &Captured,
     ) -> Result<MigrationComparison, Error> {
-        self.require_row_evidence()?;
-        self.check_binding(tenant, binding)?;
-        if candidate.generation <= self.generation
-            || candidate.generation < binding.schema_revision
-            || candidate.rows.len() != usize::from(self.row_count)
-            || rows_digest(&candidate.rows)? != self.rows
-        {
-            return Err(Error::Rejected);
-        }
-        for row in &candidate.rows {
-            let (_, expected) = classify(tenant, row)?;
-            if row.values.get(6..) != Some(&[Scalar::Text(expected)]) {
-                return Err(Error::Schema);
-            }
+        if self.preview(tenant, binding, candidate)?.pending_rows != 0 {
+            return Err(Error::Schema);
         }
         Ok(MigrationComparison {
             source_generation: self.generation,
             candidate_generation: candidate.generation,
             counts: candidate.counts,
         })
+    }
+
+    fn preview(
+        &self,
+        tenant: &Name,
+        binding: AuditBinding,
+        candidate: &Captured,
+    ) -> Result<BackfillPreview, Error> {
+        self.require_row_evidence()?;
+        self.check_binding(tenant, binding)?;
+        candidate.check_migration_versions(self.generation, binding.schema_revision)?;
+        if candidate.rows.len() != usize::from(self.row_count)
+            || rows_digest(&candidate.rows)? != self.rows
+        {
+            return Err(Error::Rejected);
+        }
+        let mut pending = 0;
+        for row in &candidate.rows {
+            let (_, expected) = classify(tenant, row)?;
+            match row.values.get(6..) {
+                Some([Scalar::Null]) => pending += 1,
+                Some([Scalar::Text(actual)]) if actual == &expected => {}
+                _ => return Err(Error::Schema),
+            }
+        }
+        Ok(BackfillPreview::from_capture(candidate, pending))
     }
 }
 
@@ -352,6 +394,7 @@ mod tests {
             ..old
         };
         let mut fill = original;
+        fill.version = 12;
         fill.values.push(Scalar::Text("a|eu|shop|one|".into()));
         let mut after = Captured {
             generation: 12,
@@ -370,16 +413,119 @@ mod tests {
             checkpoint.compare(&Name::parse("b").unwrap(), new, &after),
             Err(Error::Scope)
         );
+        let mut restored = new;
+        restored.rack.3 += 1;
+        assert_eq!(checkpoint.compare(&t, restored, &after), Err(Error::Scope));
         let swapped = AuditBinding {
             rack: ([1; 16], [2; 16], [6; 16], 4, 5),
             ..new
         };
         assert_eq!(checkpoint.compare(&t, swapped, &after), Err(Error::Scope));
+        after.rows[0].version = 11;
+        assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Schema));
+        after.rows[0].version = 12;
         after.rows[0].values[6] = Scalar::Null;
         assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Schema));
         after.rows[0].values[6] = Scalar::Text("a|eu|shop|one|".into());
         after.rows[0].values[4] = Scalar::Integer(65);
         assert_eq!(checkpoint.compare(&t, new, &after), Err(Error::Rejected));
+    }
+
+    #[test]
+    fn portable_preview_checks_every_receipt_across_a_partial_batch() {
+        let tenant = Name::parse("a").unwrap();
+        let old = AuditBinding {
+            rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+            schema_revision: 6,
+        };
+        let new = AuditBinding {
+            schema_revision: 12,
+            ..old
+        };
+        let mut rows = Vec::new();
+        for id in 1..=14 {
+            let mut service = row();
+            service.row = id;
+            service.values[0] = Scalar::Text(format!("a|eu|shop|one|svc{id}"));
+            service.values[5] = Scalar::Boolean(id != 14);
+            rows.push(service);
+        }
+        for key in [
+            "|publication|a|eu|shop|one|00000000000000000000000000000003",
+            "|batch-revision|a|eu|shop|one",
+            "|batch-revision|a|eu|shop|one|1",
+        ] {
+            rows.push(ProjectedRow {
+                row: rows.len() as u64 + 1,
+                version: 4,
+                values: vec![
+                    Scalar::Text(key.into()),
+                    Scalar::Integer(1),
+                    Scalar::Integer(0),
+                    Scalar::Bytes(vec![1; 32]),
+                    Scalar::Integer(0),
+                    Scalar::Boolean(false),
+                ],
+            });
+        }
+        let mut capture = Captured {
+            generation: 10,
+            rows,
+            counts: crate::migration_audit::AuditCounts {
+                active: 13,
+                tombstones: 1,
+                publication_receipts: 1,
+                revision_fences: 1,
+                revision_receipts: 1,
+            },
+        };
+        let saved =
+            AuditCommitment::decode(&commit(&tenant, old, &capture).unwrap().encode()).unwrap();
+        assert_eq!(
+            saved.preview_candidate_while(
+                &tenant,
+                "/dev/null/closed",
+                &[[0; 16]; AUDIT_REQUESTS],
+                &|| false
+            ),
+            Err(Error::Rejected)
+        );
+        capture.generation = 13;
+        for r in &mut capture.rows {
+            r.version = 11;
+            r.values.push(Scalar::Null);
+        }
+        assert_eq!(
+            saved.preview(&tenant, new, &capture).unwrap().pending_rows,
+            17
+        );
+        for r in &mut capture.rows[..16] {
+            r.version = 13;
+            r.values[6] = Scalar::Text(if r.row <= 13 { "a|eu|shop|one|" } else { "-" }.into());
+        }
+        assert_eq!(
+            saved.preview(&tenant, new, &capture).unwrap().pending_rows,
+            1
+        );
+        assert_eq!(saved.compare(&tenant, new, &capture), Err(Error::Schema));
+        for i in 14..17 {
+            capture.rows[i].values[3] = Scalar::Bytes(vec![2; 32]);
+            assert_eq!(saved.preview(&tenant, new, &capture), Err(Error::Rejected));
+            capture.rows[i].values[3] = Scalar::Bytes(vec![1; 32]);
+        }
+        capture.generation = 14;
+        capture.rows[16].version = 14;
+        capture.rows[16].values[6] = Scalar::Text("a|eu|shop|one|".into());
+        assert_eq!(saved.preview(&tenant, new, &capture), Err(Error::Schema));
+        capture.rows[16].values[6] = Scalar::Text("-".into());
+        assert_eq!(
+            saved.preview(&tenant, new, &capture).unwrap().pending_rows,
+            0
+        );
+        assert_eq!(
+            saved.compare(&tenant, new, &capture).unwrap().counts,
+            capture.counts
+        );
     }
 
     #[test]

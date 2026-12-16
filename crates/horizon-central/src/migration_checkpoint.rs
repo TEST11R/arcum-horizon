@@ -3,7 +3,7 @@
 use crate::{components::open_controlled, deployment::record, release::VerifiedRelease};
 use horizon_core::catalogue::Name;
 use horizon_store::{
-    migration_audit::{MigrationComparison, AUDIT_REQUESTS},
+    migration_audit::{BackfillPreview, MigrationComparison, AUDIT_REQUESTS},
     migration_evidence::{AuditCommitment, AUDIT_COMMITMENT_LEN},
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
@@ -116,6 +116,26 @@ impl VerifiedMigrationBaseline {
         };
         result.check_time(observed)?;
         Ok(result)
+    }
+
+    /// Count remaining markers after restart under the signed maintenance
+    /// window. This diagnostic cannot resume a write or replace reconcile.
+    pub fn preview(
+        &self,
+        tenant: &Name,
+        endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<BackfillPreview, Error> {
+        let start = Instant::now();
+        self.within_window(
+            wall_time,
+            || start.elapsed(),
+            |allowed| {
+                self.audit
+                    .preview_candidate_while(tenant, endpoint, ids, allowed)
+                    .map_err(Error::Candidate)
+            },
+        )
     }
 
     /// Validate one currently reachable private candidate against the signed
@@ -308,6 +328,34 @@ mod tests {
             Err(Error::InvalidRecord)
         ));
         assert!(signing_record(&baseline(), &current, attempt, 100, 100 + MAX_WINDOW + 1).is_err());
+    }
+
+    #[test]
+    fn signed_preview_refuses_expired_attempt_before_descriptor_access() {
+        let current = release(23);
+        let attempt = [13; 16];
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[47; 32]).unwrap();
+        let key = signer.public_key().as_ref().try_into().unwrap();
+        let signed = signing_record(&baseline(), &current, attempt, 100, 200).unwrap();
+        let proof = VerifiedMigrationBaseline::verify_at(
+            &signed,
+            signer.sign(&signed).as_ref(),
+            OperatorPolicy {
+                key: &key,
+                attempt,
+                release: &current,
+            },
+            100,
+        )
+        .unwrap();
+        assert!(matches!(
+            proof.preview(
+                &Name::parse("a").unwrap(),
+                "/dev/null/closed",
+                &[[0; 16]; AUDIT_REQUESTS]
+            ),
+            Err(Error::Expired)
+        ));
     }
 
     #[test]
