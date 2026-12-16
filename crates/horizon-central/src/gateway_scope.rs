@@ -15,6 +15,17 @@ pub fn route_scope(owner: &Name, host: &PublicHost, route: &RouteKey) -> [u8; 32
     scope(owner, host, Some(route))
 }
 
+/// Serving authorization is distinct from route management. Bind the
+/// configured application policy to the exact approved manifest and owner.
+pub fn access_scope(owner: &Name, manifest_digest: [u8; 32], policy: &Name) -> [u8; 32] {
+    let mut hash = Context::new(&SHA256);
+    hash.update(b"HZGACS01");
+    framed(&mut hash, owner.as_str());
+    hash.update(&manifest_digest);
+    framed(&mut hash, policy.as_str());
+    hash.finish().as_ref().try_into().unwrap()
+}
+
 fn scope(owner: &Name, host: &PublicHost, route: Option<&RouteKey>) -> [u8; 32] {
     let mut hash = Context::new(&SHA256);
     hash.update(if route.is_some() {

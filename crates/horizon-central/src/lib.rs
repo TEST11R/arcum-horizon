@@ -20,6 +20,8 @@ mod deployment_scope;
 #[cfg(target_os = "linux")]
 pub mod domain_control;
 #[cfg(target_os = "linux")]
+pub mod gateway_access;
+#[cfg(target_os = "linux")]
 pub mod gateway_admin;
 #[cfg(target_os = "linux")]
 pub mod gateway_budget;
