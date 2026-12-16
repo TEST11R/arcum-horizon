@@ -1,6 +1,9 @@
 //! Insert-only native receipt storage for regional preflight. This module
 //! does not authenticate callers or atomically recheck authoritative policy.
-use super::{mutation, open_private_table, read_error, Error, Outcome, Scalar, ScalarRef, Session};
+use super::{
+    mutation, open_private_table, read_error, read_ids, request_id, Error, Outcome, Scalar,
+    ScalarRef, Session,
+};
 use horizon_core::{
     advisory::{IntentBinding, WorkerClass},
     catalogue::{Name, ZoneKey},
@@ -104,22 +107,6 @@ impl Journal {
             &decode_scalars(&actual).map_err(|_| Error::Schema)?,
         )
     }
-}
-
-fn request_id(id: [u8; 16]) -> Result<(), Error> {
-    if id == [0; 16] {
-        return Err(Error::Rejected);
-    }
-    Ok(())
-}
-
-fn read_ids(locate: [u8; 16], read: [u8; 16]) -> Result<(), Error> {
-    request_id(locate)?;
-    request_id(read)?;
-    if locate == read {
-        return Err(Error::Rejected);
-    }
-    Ok(())
 }
 
 fn nonce_key(tenant: &Name, destination: &ZoneKey, nonce: [u8; 16]) -> Result<String, Error> {

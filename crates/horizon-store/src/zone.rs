@@ -1,6 +1,6 @@
 //! Central-owned registry metadata; not an authentication or routing layer.
 //! One operator-managed private table arbitrates global Zero and Mini IDs.
-use super::{ensure_origin, mutation, open_private_table, read_error, Error};
+use super::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
 use horizon_core::catalogue::{Name, Zone, ZoneKey};
 use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
 use std::{num::NonZeroU64, path::Path, sync::Arc};
@@ -51,6 +51,7 @@ impl Registry {
     /// One insert reserves all three indexed identities in a single native
     /// row: exact tenant/zone, physical Zero, and zonal Mini. Not an upsert.
     pub fn register(&self, id: [u8; 16], row: NonZeroU64, zone: &Zone) -> Result<u64, Error> {
+        request_id(id)?;
         let key = scoped(&self.tenant, &zone.key)?;
         mutation(self.session.submit(
             id,
@@ -67,6 +68,7 @@ impl Registry {
         read_id: [u8; 16],
         zone: &ZoneKey,
     ) -> Result<Option<Placement>, Error> {
+        read_ids(locate_id, read_id)?;
         let key = scoped(&self.tenant, zone)?;
         let Some(row) = self
             .session
@@ -97,6 +99,7 @@ impl Registry {
     /// Terminal tombstone keeps all identities reserved. It cannot be used to
     /// enroll a replacement runtime. Unknown writes are reconciled by reading.
     pub fn retire(&self, id: [u8; 16], placement: &Placement) -> Result<u64, Error> {
+        request_id(id)?;
         ensure_origin(&self.origin, &placement.origin)?;
         let key = scoped(&self.tenant, &placement.zone.key)?;
         if !placement.active {

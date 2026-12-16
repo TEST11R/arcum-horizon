@@ -1,8 +1,8 @@
 //! Same-table policy-stamp fence and regional nonce receipt.
 //! Storage primitive only: a trusted policy producer must own all writes.
 //! Do not use receipts to disclose a preflight result or enable execution.
-use super::{material, read_ids, request_id, Receipt, ReceiptState};
-use crate::{ensure_origin, mutation, open_private_table, read_error, Error};
+use super::{material, Receipt, ReceiptState};
+use crate::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
 use std::{num::NonZeroU64, path::Path, sync::Arc};

@@ -1,7 +1,7 @@
 //! Insert-only original service intents for the regional advisory kernel.
 //! This store does not authenticate authors, consume a regional nonce, or
 //! attest that current catalogue/grant/worker state still matches an intent.
-use super::{mutation, open_private_table, read_error, Error};
+use super::{mutation, open_private_table, read_error, read_ids, request_id, Error};
 use horizon_core::{
     advisory::{IntentBinding, OperationName, OperationScope, RecordedIntent, WorkerClass},
     catalogue::{AppKey, Name, ServiceKey, ZoneKey},
@@ -32,10 +32,11 @@ impl Intents {
     /// namespace and intent nonce are immutable. No retry on ambiguous status.
     pub fn record(
         &self,
-        request_id: [u8; 16],
+        id: [u8; 16],
         row: NonZeroU64,
         record: &RecordedIntent,
     ) -> Result<u64, Error> {
+        request_id(id)?;
         let b = &record.binding;
         let index = key(&self.tenant, &b.scope.service.app, b.intent_nonce)?;
         if self.tenant != b.scope.destination.tenant {
@@ -43,7 +44,7 @@ impl Intents {
         }
         let fields = encode(&index, record)?;
         mutation(self.session.submit(
-            request_id,
+            id,
             &Operation::Insert {
                 row: row.get(),
                 values: &fields,
@@ -60,6 +61,7 @@ impl Intents {
         app: &AppKey,
         nonce: [u8; 16],
     ) -> Result<Option<RecordedIntent>, Error> {
+        read_ids(locate_id, read_id)?;
         let index = key(&self.tenant, app, nonce)?;
         let Some(row) = self
             .session

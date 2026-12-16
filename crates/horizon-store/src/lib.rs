@@ -494,6 +494,22 @@ fn decode_row(
     })
 }
 
+fn request_id(id: [u8; 16]) -> Result<(), Error> {
+    if id == [0; 16] {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn read_ids(locate: [u8; 16], read: [u8; 16]) -> Result<(), Error> {
+    request_id(locate)?;
+    request_id(read)?;
+    if locate == read {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
 fn read_error(error: ClientError) -> Error {
     match error {
         ClientError::Rejected => Error::Rejected,
