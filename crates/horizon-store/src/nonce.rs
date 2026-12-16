@@ -58,6 +58,7 @@ impl Journal {
         row: NonZeroU64,
         receipt: &Receipt<'_>,
     ) -> Result<u64, Error> {
+        request_id(id)?;
         let (key, bytes) = material(&self.tenant, receipt)?;
         mutation(self.session.submit(
             id,
@@ -76,6 +77,7 @@ impl Journal {
         read_id: [u8; 16],
         receipt: &Receipt<'_>,
     ) -> Result<ReceiptState, Error> {
+        read_ids(locate_id, read_id)?;
         let (key, bytes) = material(&self.tenant, receipt)?;
         let Some(row) = self
             .session
@@ -102,6 +104,22 @@ impl Journal {
             &decode_scalars(&actual).map_err(|_| Error::Schema)?,
         )
     }
+}
+
+fn request_id(id: [u8; 16]) -> Result<(), Error> {
+    if id == [0; 16] {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn read_ids(locate: [u8; 16], read: [u8; 16]) -> Result<(), Error> {
+    request_id(locate)?;
+    request_id(read)?;
+    if locate == read {
+        return Err(Error::Rejected);
+    }
+    Ok(())
 }
 
 fn nonce_key(tenant: &Name, destination: &ZoneKey, nonce: [u8; 16]) -> Result<String, Error> {
@@ -242,6 +260,16 @@ mod tests {
             admitted_at_seconds: 123,
             decision: RecordedDecision::PolicyEligibleAdvisory,
         }
+    }
+
+    #[test]
+    fn native_ids_are_nonzero_and_read_phases_cannot_share_an_id() {
+        assert_eq!(request_id([0; 16]), Err(Error::Rejected));
+        assert_eq!(request_id([1; 16]), Ok(()));
+        for (locate, read) in [([0; 16], [1; 16]), ([1; 16], [0; 16]), ([2; 16], [2; 16])] {
+            assert_eq!(read_ids(locate, read), Err(Error::Rejected));
+        }
+        assert_eq!(read_ids([1; 16], [2; 16]), Ok(()));
     }
 
     #[test]

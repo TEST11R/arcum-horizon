@@ -1,7 +1,7 @@
 //! Same-table policy-stamp fence and regional nonce receipt.
 //! Storage primitive only: a trusted policy producer must own all writes.
 //! Do not use receipts to disclose a preflight result or enable execution.
-use super::{material, Receipt, ReceiptState};
+use super::{material, read_ids, request_id, Receipt, ReceiptState};
 use crate::{ensure_origin, mutation, open_private_table, read_error, Error};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
@@ -68,6 +68,7 @@ impl Fence {
 
     /// Bootstrap blocked: a producer must explicitly install current policy.
     pub fn provision(&self, id: [u8; 16], row: NonZeroU64, zone: &ZoneKey) -> Result<u64, Error> {
+        request_id(id)?;
         let key = policy_key(&self.tenant, zone)?;
         let blocked = PolicyValue {
             stamp: PolicyStamp {
@@ -114,6 +115,7 @@ impl Fence {
         current: &Snapshot,
         authoritative_digest: Option<[u8; 32]>,
     ) -> Result<u64, Error> {
+        request_id(id)?;
         ensure_origin(&self.origin, &current.origin)?;
         let key = policy_key(&self.tenant, &current.zone)?;
         let next = successor(current.policy, authoritative_digest)?;
@@ -139,6 +141,7 @@ impl Fence {
         stamp_used: PolicyStamp,
         receipt: &Receipt<'_>,
     ) -> Result<u64, Error> {
+        request_id(id)?;
         ensure_origin(&self.origin, &current.origin)?;
         let pk = policy_key(&self.tenant, &current.zone)?;
         check(current, stamp_used, &receipt.intent.scope.destination)?;
@@ -175,6 +178,7 @@ impl Fence {
         read_id: [u8; 16],
         key: &str,
     ) -> Result<Option<NativeRow>, Error> {
+        read_ids(locate_id, read_id)?;
         let Some(row) = self
             .session
             .locate(locate_id, 0, ScalarRef::Text(key))
