@@ -489,3 +489,5 @@ Source `6a9fba41910061f484cb428aee33b567e6206b19`, canonical `043758b532a53f9175
 - `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
 
 Pinned GRID `c79369139058319d808599322df94fa7bd1aa439`, Mini `2366bee760597e47dd683b11d387522b5d18d7a5`. No service listener or live data path was run. The combined check does not exercise real Auth decisions, worker process isolation, signed Central-to-Mini transport or live receipt readback. Next builder: continue those H07/H08 gaps in an authorized lab, retain unknown outcomes and upstream release gates, and continue H01 rights review. Formal acceptance 0/11.
+
+Log publication note: the first attempt to add the ignored `.log` files required `git add -f`. The subsequent `git diff --cached --check` exited 2 because one log had an extra blank line at EOF. All four retained logs were normalized to one final newline, hashes recomputed, and the check then exited 0. The test content was otherwise unchanged.
