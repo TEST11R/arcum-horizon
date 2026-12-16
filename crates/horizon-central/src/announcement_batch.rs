@@ -10,6 +10,7 @@ use ring::{
 use std::collections::BTreeMap;
 
 const DOMAIN: &[u8; 8] = b"HZBDL001";
+const MIXED_DOMAIN: &[u8; 8] = b"HZMIX001";
 const WITHDRAW_DOMAIN: &[u8; 8] = b"HZBWD001";
 
 pub struct BatchEnvelope<'a> {
@@ -34,7 +35,7 @@ impl BatchEnvelope<'_> {
                 item.signing_bytes(principal),
             )
         });
-        self.signing_members(principal, DOMAIN, members)
+        self.signing_members(principal, DOMAIN, announcements.len(), members)
     }
 
     /// A withdrawal batch is a separate authorization and signature domain.
@@ -51,14 +52,48 @@ impl BatchEnvelope<'_> {
                 item.signing_bytes(principal),
             )
         });
-        self.signing_members(principal, WITHDRAW_DOMAIN, members)
+        self.signing_members(principal, WITHDRAW_DOMAIN, withdrawals.len(), members)
+    }
+
+    /// Both explicit action sets must be present. Item signing domains bind
+    /// the kind under a distinct envelope domain; any name may occur once.
+    pub fn signing_mixed(
+        &self,
+        principal: &Name,
+        announcements: &[&Announcement<'_>],
+        withdrawals: &[&Withdrawal<'_>],
+    ) -> Result<Vec<u8>, Error> {
+        if announcements.is_empty() || withdrawals.is_empty() {
+            return Err(Error::Denied);
+        }
+        let publishes = announcements.iter().map(|item| {
+            (
+                &item.key.app,
+                &item.key.service,
+                item.signing_bytes(principal),
+            )
+        });
+        let removes = withdrawals.iter().map(|item| {
+            (
+                &item.key.app,
+                &item.key.service,
+                item.signing_bytes(principal),
+            )
+        });
+        self.signing_members(
+            principal,
+            MIXED_DOMAIN,
+            announcements.len().saturating_add(withdrawals.len()),
+            publishes.chain(removes),
+        )
     }
 
     fn signing_members<'a>(
         &self,
         principal: &Name,
         domain: &[u8; 8],
-        items: impl ExactSizeIterator<Item = (&'a AppKey, &'a Name, Result<Vec<u8>, Error>)>,
+        len: usize,
+        items: impl Iterator<Item = (&'a AppKey, &'a Name, Result<Vec<u8>, Error>)>,
     ) -> Result<Vec<u8>, Error> {
         if self.revision < 1
             || self.issued_at == 0
@@ -66,7 +101,7 @@ impl BatchEnvelope<'_> {
                 .expires_at
                 .checked_sub(self.issued_at)
                 .is_some_and(|d| (1..=MAX_AGE).contains(&d))
-            || !(1..=MAX_FENCED_PUBLICATIONS).contains(&items.len())
+            || !(1..=MAX_FENCED_PUBLICATIONS).contains(&len)
         {
             return Err(Error::Denied);
         }
@@ -122,6 +157,19 @@ impl BatchEnvelope<'_> {
     ) -> Result<AppRevision<'_>, Error> {
         self.verify_payload(tenant, publisher, signature, || {
             self.signing_withdrawals(&publisher.principal, withdrawals)
+        })
+    }
+
+    pub(super) fn verify_mixed(
+        &self,
+        tenant: &Name,
+        publisher: &PublisherBinding,
+        signature: &[u8; 64],
+        announcements: &[&Announcement<'_>],
+        withdrawals: &[&Withdrawal<'_>],
+    ) -> Result<AppRevision<'_>, Error> {
+        self.verify_payload(tenant, publisher, signature, || {
+            self.signing_mixed(&publisher.principal, announcements, withdrawals)
         })
     }
 
