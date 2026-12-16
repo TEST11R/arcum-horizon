@@ -1,0 +1,8 @@
+check	exit	observed
+store	0	52 Rust tests and strict Clippy, official client compile-only
+central	0	69 Rust tests, strict Clippy and 42 loopback TLS cases; three optional artifact tests not selected
+guard	0	test migration_audit::tests::revoked_audit_budget_never_starts_another_count_or_page ... ok
+guard	0	test migration_checkpoint::tests::read_guard_refusal_is_sticky_even_if_wall_clock_recovers ... ok
+store-log-sha256	0	918a716c4678e753351e8854c00c6db6b97b6f1b0348c73230184985896c0d2b
+central-log-sha256	0	098bf35098061bb20db177b6bc8a630afb86eca90fb83c70a019b47a95b68145
+live	not-run	No workload listener, native row I/O, cutover, or deployment
