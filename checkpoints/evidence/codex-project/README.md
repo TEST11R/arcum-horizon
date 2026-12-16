@@ -357,3 +357,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: verify the pulse-specific Auth resource in actual signed exchanges and native readback, and continue authenticated Mini handoff, worker isolation and revocation in an authorized lab. Do not replay uncertain writes or enable unqualified ANP or ZERO. Formal acceptance remains 0/11.
+
+## Reconstructible heartbeat read resource
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation `2ba6d31641d66cd53a2145056a159d4fef0a09e0`. The public `readback_resource` derives the precise identity-bound pulse digest for independently obtaining the read authorization. The readback path uses the same function, and tests compare the original signing payload digest and changed sequence, timestamp and load. Computing this value grants no authority and verifies no signature. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`, GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 20 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --check` — 0.
+
+Next builder: verify independently authorized signed Auth proofs and native heartbeat readback in an authorized lab; continue authenticated Central-to-Mini handoff, worker isolation and revocation. Preserve unknown outcomes and never replay mutations. Formal acceptance 0/11.

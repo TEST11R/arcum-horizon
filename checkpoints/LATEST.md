@@ -26,3 +26,5 @@ Codex heartbeat readback evidence is in [the project evidence](evidence/codex-pr
 Codex native heartbeat interleaving evidence is in [the project evidence](evidence/codex-project/README.md#native-heartbeat-and-assignment-interleaving). Canonical checkpoint remains HZ-146.
 
 Codex exact heartbeat read authorization evidence is in [the project evidence](evidence/codex-project/README.md#exact-heartbeat-read-authorization). Canonical checkpoint remains HZ-146.
+
+Codex heartbeat resource evidence is in [the project evidence](evidence/codex-project/README.md#reconstructible-heartbeat-read-resource). Canonical checkpoint remains HZ-146.
