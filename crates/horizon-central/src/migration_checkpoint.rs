@@ -22,6 +22,7 @@ pub const MANIFEST_LEN: usize = SOURCE_OFFSET + AUDIT_COMMITMENT_LEN;
 #[derive(Debug)]
 pub enum Error {
     InvalidRecord,
+    EmptyBaselineRequiresSchemaEvidence,
     Signature,
     Scope,
     Expired,
@@ -54,6 +55,7 @@ pub fn signing_record(
     if attempt == [0; 16] || !valid_window(issued_at, expires_at) {
         return Err(Error::InvalidRecord);
     }
+    require_row_evidence(audit)?;
     let mut record = [0; MANIFEST_LEN];
     record[..8].copy_from_slice(DOMAIN);
     record[8..24].copy_from_slice(&attempt);
@@ -106,6 +108,7 @@ impl VerifiedMigrationBaseline {
         }
         let audit = AuditCommitment::decode(&manifest[SOURCE_OFFSET..])
             .map_err(|_| Error::InvalidRecord)?;
+        require_row_evidence(&audit)?;
         let result = Self {
             audit,
             issued_at,
@@ -182,6 +185,15 @@ impl VerifiedMigrationBaseline {
         }
         Ok(())
     }
+}
+
+// Native descriptors provide a column count and revision, not column
+// types. An empty match cannot supply any decoded value evidence at all.
+fn require_row_evidence(audit: &AuditCommitment) -> Result<(), Error> {
+    if audit.row_count() == 0 {
+        return Err(Error::EmptyBaselineRequiresSchemaEvidence);
+    }
+    Ok(())
 }
 
 fn valid_window(issued: u64, expires: u64) -> bool {
@@ -374,5 +386,36 @@ mod tests {
             },
         );
         assert!(matches!(result, Err(Error::Clock)));
+    }
+
+    #[test]
+    fn a_valid_signature_cannot_admit_an_empty_logical_baseline() {
+        let current = release(23);
+        let attempt = [25; 16];
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[47; 32]).unwrap();
+        let key = signer.public_key().as_ref().try_into().unwrap();
+        let policy = || OperatorPolicy {
+            key: &key,
+            attempt,
+            release: &current,
+        };
+        let mut logical = baseline().encode();
+        logical[AUDIT_COMMITMENT_LEN - 2..].fill(0);
+        let empty = AuditCommitment::decode(&logical).unwrap();
+        assert!(matches!(
+            signing_record(&empty, &current, attempt, 100, 200),
+            Err(Error::EmptyBaselineRequiresSchemaEvidence)
+        ));
+        let mut record = signing_record(&baseline(), &current, attempt, 100, 200).unwrap();
+        record[SOURCE_OFFSET..].copy_from_slice(&logical);
+        let good_signature = signer.sign(&record);
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(&record, good_signature.as_ref(), policy(), 150),
+            Err(Error::EmptyBaselineRequiresSchemaEvidence)
+        ));
+        assert!(matches!(
+            VerifiedMigrationBaseline::verify_at(&record, &[0; 64], policy(), 150),
+            Err(Error::Signature)
+        ));
     }
 }
