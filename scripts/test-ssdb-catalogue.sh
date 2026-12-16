@@ -133,6 +133,17 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 "$probe" preflight-enrollment "$preflight"
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
 if [ "$mode" = --schema-only ]; then
+    source_shape=$("$probe" schema-legacy-shape "$backfill_catalogue")
+    "$SSDB_BIN" migrate "$db" backfillcatalogue horizon-services "?text"
+    migrated_shape=$("$probe" schema-migrated-shape "$backfill_catalogue")
+    # The native CLI republished the same table identity with a newer schema.
+    # Nothing here reads a catalogue row or activates the migrated layout.
+    printf '%s\n%s\n' "$source_shape" "$migrated_shape" | awk '
+        NR == 1 && NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { id = $1; rev = $2 }
+        NR == 2 && NF == 2 && $1 == id && $2 ~ /^[0-9]+$/ && $2 > rev { migrated = 1 }
+        END { if (NR != 2 || !migrated) exit 1 }
+    '
+    echo "catalogue-offline-nullable-migration-keeps-table-identity-and-denies-cutover"
     echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
     exit 0
 fi
