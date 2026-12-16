@@ -244,8 +244,7 @@ impl NativeLabPaths {
     /// Compare the real parsed client socket, not a second read of the
     /// descriptor from which the client was opened.
     pub fn check_opened_socket(&self, socket: &Path) -> io::Result<()> {
-        private(&self.deployment, true)?;
-        private(&self.enrollment, false)?;
+        self.checked_enrollment()?;
         check_managed_socket(&self.deployment, socket)?;
         if socket.as_os_str() != self.socket.as_os_str() {
             return Err(invalid("native lab endpoint does not match its enrollment"));
@@ -819,6 +818,12 @@ mod tests {
         // Copy only within the freshly provisioned test deployment. Both
         // descriptors are native private enrollments; the sibling is refused
         // because it is not the selected application's custody boundary.
+        let lab = NativeLabPaths::open(ssdb_state, &private, &state).unwrap();
+        let selected_socket = private.with_file_name("nsoe.sock");
+        assert!(lab.check_opened_socket(&selected_socket).is_ok());
+        assert!(lab
+            .check_opened_socket(&sibling.with_file_name("nsoe.sock"))
+            .is_err());
         let primary_data = fs::read_to_string(&private).unwrap();
         let sibling_data = fs::read_to_string(&sibling).unwrap();
         fs::write(&private, sibling_data).unwrap();
@@ -833,9 +838,11 @@ mod tests {
         assert!(foreign_seed != primary_data);
         fs::write(&private, foreign_seed).unwrap();
         assert!(auth.command(i).is_err());
+        assert!(lab.check_opened_socket(&selected_socket).is_err());
 
         fs::write(&private, primary_data).unwrap();
         assert!(auth.command(i).is_ok());
+        assert!(lab.check_opened_socket(&selected_socket).is_ok());
     }
 
     #[test]
@@ -963,7 +970,7 @@ mod tests {
         assert!(scope.checked_enrollment().is_err());
         assert!(scope
             .check_opened_socket(&enrollment.with_file_name("nsoe.sock"))
-            .is_ok());
+            .is_err());
         assert!(scope
             .check_opened_socket(&other.with_file_name("nsoe.sock"))
             .is_err());

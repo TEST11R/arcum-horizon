@@ -172,11 +172,14 @@ cannot restore previously cached dependent readiness.
 
 Managed SSDB readiness and the standalone Auth enrollment must both point
 inside the exact selected SSDB deployment. This follows the pinned
-SSDB-GRID layout `<deployment>/apps/<app>/nsoe.sock`. Auth checks the
-official private descriptor at admission and again when constructing its
-launch. SSDB checks the socket of the bound native session before any
-readiness traffic. A descriptor that parses correctly but names a
-different engine is not usable for either purpose.
+SSDB-GRID layout `<deployment>/apps/<app>/`. The engine's `connection`,
+`seed`, and `nsoe.sock` must belong to exactly the selected application,
+not merely to the same deployment. Auth checks the official private
+descriptor at admission and again when constructing its launch. It checks
+the descriptor's references and private seed path before asking libssdb
+to validate that enrollment. SSDB checks the socket of the bound native
+session before readiness traffic. Neither another engine nor a sibling
+application can be substituted here.
 
 The application directories must be canonical and private. The socket
 may be absent at preflight; an existing path must be a socket, not a
@@ -187,8 +190,9 @@ make an untrusted or shared writable state directory safe.
 
 The qualification entry point requires collector process state to be
 disjoint from SSDB state in both directions. Before either phase uses the
-native client, it checks that the actual opened socket is the canonical
-sibling of the selected enrollment. Before the second phase, it compares
+native client, it checks the descriptor's exact application and seed
+binding without reading the seed. It then verifies that the actual opened
+socket is the canonical sibling of the selected enrollment. Before the second phase, it compares
 the public enrollment metadata retained from the first client with that
 of the reopened client. A changed principal, scope, epoch or table binding
 halts the test before its second write. This is neither a signing-secret

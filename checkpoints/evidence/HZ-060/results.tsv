@@ -1,0 +1,9 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and local tree	0	2cf808ded107531be1031e8c3d100bcc1334883a; 7e3aee4c5c9c9d33942ac5654532a1a87149e70a
+engine	locally built verified native CLI from HZ-059	0	SSDB c79369139058319d808599322df94fa7bd1aa439; SHA256 c6ed9392e1ab80ec6c050da08673ae8b2cf1edf33ee385deccfb64ed846721ef
+baseline	SSDB_BIN pinned; sh scripts/test-central-read.sh	0	65 Rust plus 1 native-descriptor test, 42 TLS cases; SHA256 48b0c1af578056aa86b26b37490fdbdb315e9f019a11aca04f49aafb57c533a6
+intermediate	SSDB_BIN pinned; sh scripts/test-central-read.sh	0	65 Rust plus 1 native-descriptor case, 42 TLS cases; SHA256 6d7f749924aade73ab01993298dbecf063847e2844725876ca53cc9ddb48f972
+central exact	SSDB_BIN pinned; sh scripts/test-central-read.sh	0	65 Rust plus 1 offline native-descriptor test, 42 TLS cases, strict Clippy; SHA256 c3988f1ed38de9cbbfeeff402650e3141ca21eb4cbf3cc39b1d0baf69d80be0b
+native schema regression	sh scripts/test-ssdb-catalogue.sh --schema-only	0	50 Rust, strict Clippy, physical offline migration and recovery; SHA256 1055bcd27a1652b34de5954a2dea00fb2fa9eda46bb1a64fd7a8c9d77d82ba7e
+checks	sh -n; rustfmt --check; git diff --cached --check	0	clean scripts, Rust sources and staged patch
+runtime	not run	n/a	no Auth or SSDB serve, native row traffic, qualification or deployment; 0/11

@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-059
+# Current checkpoint: HZ-060
 
-See [HZ-059](HZ-059.md) and [test evidence](evidence/HZ-059/results.tsv).
-Real offline migration and sealed schema backup/recovery verified against the
-pinned native CLI. Still no live engine service, row cutover or deployment.
-Formal acceptance remains 0/11.
+See [HZ-060](HZ-060.md) and [test evidence](evidence/HZ-060/results.tsv).
+Auth and native lab preflight check the exact chosen application's native
+descriptor, signing seed and socket together. No Auth or SSDB process
+started; no deployment. Formal acceptance remains 0/11.
