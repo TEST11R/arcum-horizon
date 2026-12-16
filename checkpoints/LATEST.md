@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-046
+# Current checkpoint: HZ-047
 
-See [HZ-046](HZ-046.md) and [test evidence](evidence/HZ-046/results.tsv).
-Protected signed evidence can compare a reopened migration candidate
-without the original in-memory rows. Actual runtime qualification and
-serving cutover remain open. Formal acceptance is 0/11.
+See [HZ-047](HZ-047.md) and [test evidence](evidence/HZ-047/results.tsv).
+Exact gateway selection and fail-closed route policy are implemented
+in Rust. No listener or forwarding is configured. Runtime qualification
+and formal acceptance remain open (0/11).

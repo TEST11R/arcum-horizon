@@ -55,3 +55,29 @@ Select only healthy eligible deployments using approved geography, capacity, pol
 H05: versioned domain registry with ownership proof and authorized publish/revoke; approved HTTP gateway and replaceable provider adapter; duplicate/cross-tenant/unknown-host rejection; trusted origin and TLS checks; spoofed headers, origin bypass and internal-route exposure denied; bounded requests, rate limits and health-aware eligibility. Prove public HTTP independently of egress; keep Cloudflare optional and egress gated.
 H09/H10: verify a real request through an approved public test hostname to an exact zonal HTTP backend, separate private MCP/ANP access, healthy replica selection and fail-closed outage, revocation and no unsafe write replay. Test real application auth and data boundaries.
 H11: record DNS/TLS/provider configuration, rollback and revocation evidence, lab load/failure tests and owner-approved deployment. No production claim before acceptance.
+
+## Sandbox request-policy slice (HZ-047)
+
+The Rust `horizon_core::gateway` module evaluates a bounded local snapshot.
+It is not a listener, an Auth adapter, proof of domain control, a publish
+command, or forwarding authority.
+
+- Route keys are exact canonical ASCII DNS host, origin-form path, and HTTP
+  method. Ambiguous authorities, URL/port spellings, encoded paths, dot
+  segments, unknown methods and alternate prefixes do not match. IDN,
+  query parsing, and noncanonical normalization are intentionally outside
+  this slice. HEAD/OPTIONS do not inherit GET.
+- Each host has one owner. An owner cannot attach another tenant's service,
+  add an unrelated app/service as a replica, or use private protocol
+  definitions as HTTP backends. Duplicate routes, revoked and pending
+  routes, and expired verification are denied; there is no default route.
+- Candidate selection uses facts from a configured trusted adapter, never
+  plain forwarded headers, and requires TLS host/ingress identity to match
+  the approved mapping. It then applies body limits and exact fresh health
+  observations for the declared service revision. Side-effecting methods
+  do not choose a secondary deployment. Nothing executes or retries here.
+
+Domain ownership verification, Arcum Auth, signed Sentinel facts, durable
+route publication, HTTP transport, limits at stream boundaries, and actual
+provider and application access are not wired or qualified here. Public
+egress and provider configuration remain separate and disabled.

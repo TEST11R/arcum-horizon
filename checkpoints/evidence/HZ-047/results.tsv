@@ -1,0 +1,13 @@
+stage	command	exit	result
+sync	verified HZ-046 GitHub commit and local tree	0	parent 3c6a2990d38fe5939986003ec4436832e441f2ba; tree 8c7c7336e58a817ad40c88ac890cb0607c0cf9d5
+policy-baseline	review existing Horizon core advisory/catalogue and docs/PUBLIC-GATEWAY.md	0	separate pure H05 typed HTTP route decision; no change to existing private operation or application authority
+initial-style	stage 3 strict Clippy before cleanup	101	cloned-ref-to-slice-refs in fixture; corrected and reran
+initial-final-cache	core build with reused staged Cargo target	0	discarded result because it omitted new test; reran exact final source with clean separate target
+intermediate-1	cargo test --workspace --locked --offline; strict workspace Clippy	0	26 Rust tests; SHA256 0b8c8961c9e31a1499559b08d5f6034a40f034e9ac5af518006689c2aac12853
+intermediate-2	cargo test --workspace --locked --offline; strict workspace Clippy	0	27 Rust tests; SHA256 927fe0fb24ece3a74e32bb2052601a128fe90d47441d114b1e85945bbeac4c13
+intermediate-3	cargo test --workspace --locked --offline; strict workspace Clippy	0	28 Rust tests; SHA256 53624cd6bcc0aa8dfeb321cda1fb6972b614670ae3b68be191be2fa2d008ed1e
+intermediate-4	cargo test --workspace --locked --offline; strict workspace Clippy	0	30 Rust tests; SHA256 740825669bfe81ca3b40bff4b200f6a7031aa9e4bed4512bf6b5bd12b29ff9a2
+core-final	sh scripts/build-local.sh; cargo clippy --workspace --all-targets --locked --offline -- -D warnings	0	31 Rust tests and strict Clippy; clean final target; SHA256 a1edf54e73a1ca1302d3287cc81edf5cb325c64edcd47d31142f43b0505b2c63
+central-clean	env -u SSDB_BIN sh scripts/test-central-read.sh	0	49 Rust tests, 1 descriptor ignored, strict Clippy, 27 loopback Auth TLS cases; clean final target; SHA256 ee61e50a09be1d68714d333c4a545d2de908cba869556ffbb03d61af971fb2ed
+syntax	rustfmt --check; git diff --check	0	modified Rust formatting and patch assertions
+live	not run	n/a	sandbox only; no ingress, provider, real Auth/SSDB, network or deployment qualification; 0/11

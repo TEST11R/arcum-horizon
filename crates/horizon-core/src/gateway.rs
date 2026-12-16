@@ -630,4 +630,69 @@ mod tests {
             Err(RouteError::NoEligibleBackend)
         );
     }
+    #[test]
+    fn stale_or_undeclared_backends_and_unpublished_routes_are_never_candidates() {
+        let (mut domain, mut route) = site();
+        domain.verified_until_ms = 100_002;
+        route.expires_at_ms = 200_000;
+        let mut foreign = route.primary.clone();
+        foreign.app.zone.zone = n("undeclared");
+        let decision =
+            GatewaySnapshot::new(std::slice::from_ref(&domain), std::slice::from_ref(&route))
+                .unwrap();
+        let sample = |service, observed_at_ms| HealthSample {
+            service,
+            service_revision: 5,
+            observed_at_ms,
+            ready: true,
+        };
+        assert_eq!(
+            decision.candidate(
+                &route.request,
+                ingress(&route),
+                &[sample(&route.primary, 1)],
+                30_002
+            ),
+            Err(RouteError::NoEligibleBackend)
+        );
+        assert_eq!(
+            decision.candidate(
+                &route.request,
+                ingress(&route),
+                &[sample(&foreign, 30_000)],
+                30_002
+            ),
+            Err(RouteError::NoEligibleBackend)
+        );
+        assert_eq!(
+            decision.candidate(
+                &route.request,
+                ingress(&route),
+                &[sample(&route.primary, 100_001)],
+                100_002
+            ),
+            Err(RouteError::NotPublished)
+        );
+        for state in [RouteState::Pending, RouteState::Revoked] {
+            let dormant = RouteSpec {
+                state,
+                ..route.clone()
+            };
+            let snapshot = GatewaySnapshot::new(std::slice::from_ref(&domain), &[dormant]).unwrap();
+            assert_eq!(
+                snapshot.candidate(
+                    &route.request,
+                    ingress(&route),
+                    &[sample(&route.primary, 1)],
+                    2
+                ),
+                Err(RouteError::NotPublished)
+            );
+        }
+        route.protocol = Protocol::Mcp;
+        assert_eq!(
+            GatewaySnapshot::new(&[domain], &[route]).err(),
+            Some(RouteError::InvalidSnapshot)
+        );
+    }
 }
