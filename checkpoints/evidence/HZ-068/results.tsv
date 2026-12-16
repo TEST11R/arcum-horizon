@@ -1,0 +1,10 @@
+check	exit	observed
+rust-checks-and-clippy	0	51 Rust tests, strict Clippy and exact pinned client/executable checks
+offline-descriptor	0	nonce-invalid-native-ids-denied-before-io
+offline-descriptor	0	preflight-invalid-native-ids-denied-before-io
+offline-descriptor	0	zone-invalid-native-ids-denied-before-io
+offline-descriptor	0	intent-invalid-native-ids-denied-before-io
+offline-descriptor	0	evidence-invalid-native-ids-denied-before-io
+offline-descriptor	0	HZ-NATIVE-NONCE-ID-PASS (native enrollment descriptors; no engine or data operation)
+log-sha256	0	d003a9605b1b4c613aee1870d180ef15e468e65ac7c35955d3767c203cd04499
+positive-native-row-access	not-run	No workload socket, data mutation, or deployment
