@@ -465,3 +465,9 @@ It checks the private directories, distinct canonical enrollments, the
 explicit descriptor layout, and absent reserved endpoints under temporary
 cooperative locks. It neither admits a signed package nor sends a native
 row request. The output says `NATIVE_SCOPE_SHAPE_ONLY`, not ready.
+
+Local embedders can open an `operator::OperatorSession` for an explicitly
+confirmed empty scope. It owns the signed deployment and supplies one
+steady clock for status, launches and canaries; callers do not supply
+observation times. It is not a daemon or remote interface, and dropping it
+does not imply that children stopped.

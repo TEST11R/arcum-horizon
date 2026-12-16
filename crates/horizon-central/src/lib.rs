@@ -34,6 +34,8 @@ pub mod gateway_scope;
 #[cfg(target_os = "linux")]
 pub mod migration_checkpoint;
 #[cfg(target_os = "linux")]
+pub mod operator;
+#[cfg(target_os = "linux")]
 pub mod release;
 pub mod supervisor;
 
