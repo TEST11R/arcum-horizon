@@ -154,3 +154,75 @@ fn content_length(headers: &http::HeaderMap) -> Result<u64, Error> {
     }
     length.parse().map_err(|_| Error::Body)
 }
+
+/// Metadata for a fully counted request. This deliberately does not accept
+/// the body or enforce streaming budgets; the adapter must do that first.
+pub struct BoundedRequest {
+    key: RequestKey,
+    ingress: Name,
+    observed_body_bytes: u64,
+    expires_at_ms: u64,
+}
+
+impl CheckedHead {
+    /// Check the exact manifest resource limits against the local transport's
+    /// observed byte count and monotone request timing from its trusted clock.
+    /// This structural check alone does not validate publication or a grant.
+    pub fn check_manifest(
+        self,
+        config: &crate::gateway_manifest::RouteManifest,
+        received_at_ms: u64,
+        now_ms: u64,
+        observed_body_bytes: u64,
+    ) -> Result<BoundedRequest, Error> {
+        config.validate().map_err(|_| Error::Policy)?;
+        if self.request != config.route.request || self.ingress != config.route.ingress {
+            return Err(Error::Policy);
+        }
+        if self.normalized_fields_bytes > config.limits.header_bytes {
+            return Err(Error::Header);
+        }
+        if observed_body_bytes != self.declared_body_bytes
+            || observed_body_bytes > u64::from(config.route.max_body_bytes)
+        {
+            return Err(Error::Body);
+        }
+        let expires_at_ms = received_at_ms
+            .checked_add(u64::from(config.limits.timeout_ms))
+            .ok_or(Error::Deadline)?
+            .min(config.route.expires_at_ms);
+        if received_at_ms == 0 || !(received_at_ms..expires_at_ms).contains(&now_ms) {
+            return Err(Error::Deadline);
+        }
+        Ok(BoundedRequest {
+            key: self.request,
+            ingress: self.ingress,
+            observed_body_bytes,
+            expires_at_ms,
+        })
+    }
+}
+
+impl BoundedRequest {
+    pub fn request(&self) -> &RequestKey {
+        &self.key
+    }
+
+    pub fn candidate_inputs(
+        &self,
+        now_ms: u64,
+    ) -> Result<(&RequestKey, horizon_core::gateway::IngressFacts<'_>), Error> {
+        if now_ms >= self.expires_at_ms {
+            return Err(Error::Deadline);
+        }
+        Ok((
+            &self.key,
+            horizon_core::gateway::IngressFacts {
+                verified_tls: true,
+                authenticated_ingress: &self.ingress,
+                tls_host: &self.key.host,
+                observed_body_bytes: self.observed_body_bytes,
+            },
+        ))
+    }
+}
