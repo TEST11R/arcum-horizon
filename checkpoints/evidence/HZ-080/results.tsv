@@ -1,0 +1,3 @@
+check	exit	observed
+sh scripts/test-central-package-pins.sh	0	six missing or mismatched pin and role refusals; no fixture started
+sh scripts/test-central-read.sh (three exact packages)	0	71 Rust tests and three explicit pinned-package fixtures; strict Clippy and 42 isolated TLS cases

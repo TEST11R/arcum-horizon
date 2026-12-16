@@ -7,27 +7,45 @@ case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esa
 engine=
 auth_package=
 standalone_sentinel=
-if [ -n "${SSDB_BIN:-}" ]; then
-    engine=$(realpath "$SSDB_BIN")
-fi
-if [ -n "${AUTH_PACKAGE_BIN:-}" ]; then
-    auth_package=$(realpath "$AUTH_PACKAGE_BIN")
-    [ -f "$auth_package" ] && [ -x "$auth_package" ] &&
-        [ -f "$engine" ] && [ -x "$engine" ] ||
-        { echo "signed-package fixture requires SSDB_BIN and AUTH_PACKAGE_BIN" >&2; exit 2; }
-    test "$(sha256sum < "$auth_package" | cut -d ' ' -f1)" = "${AUTH_PACKAGE_SHA256:?supply the verified Auth digest}"
-    test "$(sha256sum < "$engine" | cut -d ' ' -f1)" = "${SSDB_PACKAGE_SHA256:?supply the verified SSDB digest}"
-fi
-if [ -n "${SENTINEL_PACKAGE_BIN:-}" ]; then
-    standalone_sentinel=$(realpath "$SENTINEL_PACKAGE_BIN")
-    [ -f "$standalone_sentinel" ] && [ -x "$standalone_sentinel" ]
-    test "$(sha256sum < "$standalone_sentinel" | cut -d ' ' -f1)" = "${SENTINEL_PACKAGE_SHA256:?supply the verified Sentinel digest}"
-fi
 work=$(mktemp -d /tmp/hz-central.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
+
+# Check the private copy actually used by the fixture or child process.
+stage_package() {
+    role=$1
+    source_path=$2
+    digest=$3
+    target_path=$4
+    case "$digest" in
+        *[!0-9a-f]*) echo "$role requires an exact SHA-256 pin" >&2; exit 2 ;;
+    esac
+    [ "${#digest}" -eq 64 ] || { echo "$role requires an exact SHA-256 pin" >&2; exit 2; }
+    source_path=$(realpath -- "$source_path") ||
+        { echo "$role executable path is unavailable" >&2; exit 2; }
+    [ -f "$source_path" ] && [ -x "$source_path" ] ||
+        { echo "$role input is not a regular executable" >&2; exit 2; }
+    cp -- "$source_path" "$target_path"
+    [ "$(sha256sum < "$target_path" | cut -d ' ' -f1)" = "$digest" ] ||
+        { echo "$role SHA-256 mismatch; no fixture started" >&2; exit 2; }
+    chmod 700 "$target_path"
+}
+
+if [ -n "${SSDB_BIN:-}" ]; then
+    engine="$work/ssdb-package"
+    stage_package SSDB "$SSDB_BIN" "${SSDB_PACKAGE_SHA256:-}" "$engine"
+fi
+if [ -n "${AUTH_PACKAGE_BIN:-}" ]; then
+    [ -n "$engine" ] || { echo "Auth package proof requires a pinned SSDB executable" >&2; exit 2; }
+    auth_package="$work/auth-package"
+    stage_package Auth "$AUTH_PACKAGE_BIN" "${AUTH_PACKAGE_SHA256:-}" "$auth_package"
+fi
+if [ -n "${SENTINEL_PACKAGE_BIN:-}" ]; then
+    standalone_sentinel="$work/sentinel-package"
+    stage_package Sentinel "$SENTINEL_PACKAGE_BIN" "${SENTINEL_PACKAGE_SHA256:-}" "$standalone_sentinel"
+fi
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$ssdb" "$work/verified"
 mkdir -p "$work/src" "$work/store/src" "$work/examples"
 cp "$root/crates/horizon-central/src/"*.rs "$work/src/"

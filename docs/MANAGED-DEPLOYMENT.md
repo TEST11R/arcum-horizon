@@ -216,7 +216,14 @@ nor a signed managed deployment, shutdown or rollback.
 ### Exact binary pair in signed preflight (HZ-062)
 
 The optional `AUTH_PACKAGE_BIN` lane in `scripts/test-central-read.sh`
-binds the separately verified Auth and SSDB digests to one disposable
+requires `AUTH_PACKAGE_SHA256`; supplying `SSDB_BIN` always requires
+`SSDB_PACKAGE_SHA256`, even without Auth. An optional standalone Sentinel
+input similarly requires `SENTINEL_PACKAGE_SHA256`. Before building or
+executing a fixture, the runner verifies the bytes in private package
+copies, not just the source paths. Do not use separately computed digests
+as a substitute for trusted package provenance.
+
+The detached-signature fixture binds the separately verified Auth and SSDB digests to one disposable
 release signing key. It checks real file handles, role assignment and
 planned launch against an actual native private enrollment. The fixture
 also checks that signature validity does not waive production path
