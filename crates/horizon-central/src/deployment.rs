@@ -68,14 +68,14 @@ pub struct SignedDeployment {
     supervisor: Supervisor,
     ssdb: Ssdb,
     auth: Auth,
-    _scope: Scope,
+    scope: Scope,
 }
 
 impl SignedDeployment {
     /// The operator must independently confirm this exclusive scope is empty.
     /// This does not run anything, adopt processes, or provision credentials.
-    /// Holds cooperative locks for both private state directories. Acquiring
-    /// a lock does not establish that a previously launched process is gone.
+    /// Holds nonblocking cooperative directory locks for both private states.
+    /// A lock becoming available after a crash is not proof of an empty scope.
     pub fn open_confirmed_empty_scope(
         paths: DeploymentPaths<'_>,
         policy: OperatorPolicy<'_>,
@@ -110,7 +110,7 @@ impl SignedDeployment {
             supervisor: Supervisor::for_confirmed_empty_scope(managed),
             ssdb,
             auth,
-            _scope: scope,
+            scope,
         })
     }
 
@@ -129,14 +129,24 @@ impl SignedDeployment {
     }
 
     pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
+        let _ = self.check_scope();
         self.supervisor.status(now_ms)
     }
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
-        self.supervisor.plan(goal, now_ms)
+        let _ = self.check_scope();
+        self.supervisor
+            .plan(goal, now_ms)
+            .into_iter()
+            .filter(|action| {
+                !matches!(action, Action::Stop(Component::Ssdb, _))
+                    || self.scope.validate_ssdb().is_ok()
+            })
+            .collect()
     }
 
     pub fn start_ssdb(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
+        self.check_scope()?;
         self.ssdb.start(&mut self.supervisor, now_ms)
     }
 
@@ -146,11 +156,13 @@ impl SignedDeployment {
         measured_at_ms: u64,
         canary: &NativeCanary,
     ) -> Result<(), SsdbProbeError> {
+        self.check_scope().map_err(SsdbProbeError::Supervisor)?;
         self.ssdb
             .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
     }
 
     pub fn start_auth(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
+        self.check_scope()?;
         self.auth.start(&mut self.supervisor, now_ms)
     }
 
@@ -160,6 +172,7 @@ impl SignedDeployment {
         measured_at_ms: u64,
         canary: AuthReadiness<'_>,
     ) -> Result<(), AuthProbeError> {
+        self.check_scope().map_err(AuthProbeError::Supervisor)?;
         self.auth
             .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
     }
@@ -171,7 +184,14 @@ impl SignedDeployment {
     }
 
     pub fn shutdown_progress(&mut self, now_ms: u64) -> ShutdownProgress {
-        self.supervisor.shutdown_progress(now_ms)
+        let _ = self.check_scope();
+        let progress = self.supervisor.shutdown_progress(now_ms);
+        if matches!(progress, ShutdownProgress::StopEligible(Component::Ssdb, _))
+            && self.scope.validate_ssdb().is_err()
+        {
+            return ShutdownProgress::UnresolvedProcess(Component::Ssdb);
+        }
+        progress
     }
 
     /// Advance at most one eligible signed stop request. If the result is
@@ -213,8 +233,22 @@ impl SignedDeployment {
         instance: Instance,
         now_ms: u64,
     ) -> Result<(), supervisor::Error> {
+        if self.scope.validate_ssdb().is_err() {
+            self.supervisor.begin_shutdown();
+            return Err(supervisor::Error::NotAllowed);
+        }
         self.ssdb
             .request_stop(&mut self.supervisor, instance, now_ms)
+    }
+    // This detects operator path changes, not a guarantee against a hostile
+    // concurrent owner renaming an ancestor. A failed check revokes readiness
+    // permanently for this supervisor but never loses tracked child handles.
+    fn check_scope(&mut self) -> Result<(), supervisor::Error> {
+        if self.scope.validate().is_ok() {
+            return Ok(());
+        }
+        self.supervisor.begin_shutdown();
+        Err(supervisor::Error::NotAllowed)
     }
 }
 
