@@ -186,3 +186,20 @@ windows and does not permit a retry.
 Omission never withdraws a service. This remains a bounded explicit
 delta, not mixed publication/withdrawal, whole-snapshot replacement,
 public route revocation or a grant of execution authority.
+
+### Explicit mixed replacement delta
+
+A single `HZMIX001` envelope can name both publications and withdrawals.
+At least one member of each action is required, with at most seven total.
+Each name and nonce may occur only once, including across action kinds.
+The distinct envelope domain and individually signed member objects make
+the exact action set part of the signature. Every member still needs a
+fresh grant for its own action: publication grants do not authorize any
+withdrawal in a mixed delta.
+
+The native commit advances the same deployment fence once and writes
+the active rows, tombstones, and all receipts together. Historical
+inspection authenticates the exact same signed action set under fresh
+per-service decisions. Nothing in this workflow interprets omission as
+withdrawal, certifies a full current membership snapshot, or authorizes
+routing or execution.

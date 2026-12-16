@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-037
+# Current checkpoint: HZ-038
 
-See [HZ-037](HZ-037.md) and [test evidence](evidence/HZ-037/results.tsv).
-Explicit signed withdrawal deltas advance the same deployment revision
-fence as publication. Live rollback and restart qualification remains
-open. Formal acceptance is 0/11.
+See [HZ-038](HZ-038.md) and [test evidence](evidence/HZ-038/results.tsv).
+One signed deployment delta can explicitly publish and withdraw services
+together, each under its own action grant. Live rollback and restart
+remain open. Formal acceptance is 0/11.

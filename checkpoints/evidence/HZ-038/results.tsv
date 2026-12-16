@@ -1,0 +1,10 @@
+phase	command	exit	result
+source	git write-tree --missing-ok (baseline index)	0	parent tree f4ebec6bd2214ffa5c43a950ee78fbe5e3e68594
+toolchain	sha256sum -c official Rust 1.89.0 component archives; workspace install	0	rustc, std, cargo, rustfmt, clippy
+store-first	SSDB_SOURCE=<pinned checkout> sh scripts/test-ssdb-catalogue.sh --compile-only	101	strict Clippy caught unreachable alternate pattern in active-flag encoding; fixed with exhaustive match and flag regression before publication
+core	sh scripts/build-local.sh	0	17 library and 7 advisory tests
+syntax	rustfmt --check; sh -n on three runners	0	format and shell syntax clean
+native-mixed	scripts/test-ssdb-catalogue.sh (live)	NOT_RUN	approved socket-capable lab required; no runtime rollback, restart or real policy claim
+deployment	real Arcum Auth and SSDB-GRID	NOT_RUN	no deploy; 0/11 formal acceptance
+central-final	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	0	36 passed, one live ignored; strict Clippy and 15 Auth TLS cases
+store-final	SSDB_SOURCE=<pinned checkout> sh scripts/test-ssdb-catalogue.sh --compile-only	0	29 tests, strict Clippy, and optimized native mixed rollback/restart fixture compiled

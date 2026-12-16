@@ -6,7 +6,7 @@ use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
     publication::{
-        AppRevision, BatchEntry, Publication, RevisionTarget, RevisionWrite, Target,
+        AppRevision, BatchEntry, MixedEntry, Publication, RevisionTarget, RevisionWrite, Target,
         WithdrawalEntry,
     },
     Error, Manifest, Store, TABLE,
@@ -115,6 +115,116 @@ fn run() -> Result<(), Error> {
             assert!(current.current_service().is_none());
             assert_eq!(
                 store.inspect_publication([c; 16], [d; 16], &withdrawn)?,
+                ReceiptState::Exact
+            );
+            println!("{action}-ok");
+        }
+        "mixed-fenced" | "mixed-fenced-reopen" => {
+            let old = ServiceKey {
+                service: name("mixed-old"),
+                ..key.clone()
+            };
+            let new = ServiceKey {
+                service: name("mixed-new"),
+                ..key.clone()
+            };
+            let created = Publication {
+                service: &old,
+                revision: 1,
+                nonce: [95; 16],
+                digest: [1; 32],
+            };
+            let replacement = Publication {
+                service: &new,
+                nonce: [96; 16],
+                digest: [2; 32],
+                ..created
+            };
+            let withdrawn = Publication {
+                revision: 2,
+                nonce: [97; 16],
+                digest: [3; 32],
+                ..created
+            };
+            let replay = Publication {
+                nonce: created.nonce,
+                ..withdrawn
+            };
+            let fence = AppRevision {
+                app: &key.app,
+                revision: 3,
+                digest: [4; 32],
+            };
+            let n = |v| NonZeroU64::new(v).unwrap();
+            let id = |seq| {
+                let mut id = [0xc7; 16];
+                id[0] = seq;
+                id[1] = 0xdb;
+                id
+            };
+            if action == "mixed-fenced" {
+                store.commit_publication(
+                    id(1),
+                    Target::Create(n(111)),
+                    n(112),
+                    &created,
+                    &manifest,
+                )?;
+                let current = store.read(id(2), id(3), &old)?.expect("seed service");
+                let write = RevisionWrite {
+                    target: RevisionTarget::Create(n(113)),
+                    receipt_row: n(114),
+                    revision: &fence,
+                };
+                let entries = |withdrawal| {
+                    [
+                        MixedEntry::Publish(BatchEntry {
+                            target: Target::Create(n(115)),
+                            nonce_row: n(116),
+                            publication: &replacement,
+                            manifest: &manifest,
+                        }),
+                        MixedEntry::Withdraw(WithdrawalEntry {
+                            current: &current,
+                            withdrawal,
+                            nonce_row: n(117),
+                        }),
+                    ]
+                };
+                assert_eq!(
+                    store.commit_fenced_mixed(id(4), &entries(&replay), &write),
+                    Err(Error::Rejected)
+                );
+                assert_eq!(store.read(id(5), id(6), &new)?, None);
+                assert!(store
+                    .read(id(7), id(8), &old)?
+                    .expect("rollback leaves active")
+                    .active());
+                assert_eq!(
+                    store.inspect_batch_revision(id(9), id(10), &fence)?,
+                    ReceiptState::NotFound
+                );
+                store.commit_fenced_mixed(id(11), &entries(&withdrawn), &write)?;
+            }
+            let start = if action == "mixed-fenced" { 12 } else { 22 };
+            assert!(!store
+                .read(id(start), id(start + 1), &old)?
+                .expect("tombstone")
+                .active());
+            assert!(store
+                .read(id(start + 2), id(start + 3), &new)?
+                .expect("replacement")
+                .active());
+            assert_eq!(
+                store.inspect_batch_revision(id(start + 4), id(start + 5), &fence)?,
+                ReceiptState::Exact
+            );
+            assert_eq!(
+                store.inspect_publication(id(start + 6), id(start + 7), &withdrawn)?,
+                ReceiptState::Exact
+            );
+            assert_eq!(
+                store.inspect_publication(id(start + 8), id(start + 9), &replacement)?,
                 ReceiptState::Exact
             );
             println!("{action}-ok");
