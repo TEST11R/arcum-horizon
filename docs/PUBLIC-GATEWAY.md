@@ -257,3 +257,14 @@ start timestamp; a delayed reply cannot extend it. The checked request
 retains the exact publication by value and is validated again before local
 advice. No body is sent, and no global revocation, transport or live latency
 qualification is claimed by this rule.
+
+### Local gateway time limits (HZ-057)
+
+The counted request and published configuration must be current on the
+local monotonic clock as well as the wall clock. Native observation age
+starts before the read; signed readiness has only the time remaining at
+verification. Accounting may hold up an otherwise valid request, so
+Central/Sentinel advice checks readiness again after taking the slot.
+If the selection changes or evidence becomes stale, no advisory is
+released; dropping its slot does not refund that attempt's rate charge.
+These rules neither make a listener live nor replace destination authority.

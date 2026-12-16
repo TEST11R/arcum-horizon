@@ -1,0 +1,8 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and local object tree	0	e69d27032087ba9195c662b0d3c24d820a2a46f3; c22347d2dc007dbbc16ba2c059ba590867bc024f
+intermediate	env -u SSDB_BIN sh scripts/test-central-read.sh	0	64 Rust; 1 native descriptor ignored; strict Clippy; 42 Auth TLS fixture cases; log SHA256 ab4da17f287e5397c589fd7316da304f360ee98cf13d213342778a2d2e1ae2de
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	65 Rust; 1 native descriptor ignored; strict Clippy; 42 Auth TLS fixture cases; log SHA256 5dd2e9e46cc9f539257a1527d24ac191df8edd2fbfea052cc28fd422d76c2bb9
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	25 Rust; strict Clippy; local signed collector-pipe pass; log SHA256 9521452386e74c0f94dc859341a22b384e734a9adf8e4964a569545f6637bbfa
+core	sh scripts/build-local.sh	0	33 Rust; offline build pass; log SHA256 f1d87bab45339e1a8d34a08d968c2a2c9528233c68420077a759d57fa775fe10
+checks	rustfmt --check; git diff --cached --check	0	all changed Rust sources formatted and staged patch clean
+live	not run	n/a	no native registry, engine, HTTPS gateway, live app dispatch or deployment; formal acceptance 0/11

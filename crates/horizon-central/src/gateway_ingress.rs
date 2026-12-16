@@ -439,6 +439,73 @@ mod tests {
     }
 
     #[test]
+    fn exact_approved_read_requires_current_request_access_before_local_accounting() {
+        use crate::{
+            gateway_access::{AccessClass, ApplicationGate, Caller},
+            gateway_budget::{Error as BudgetError, GatewayBudget},
+        };
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let now = u64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        let mut config = manifest();
+        config.route.request.method = PublicMethod::Get;
+        config.route.expires_at_ms = now + 60_000;
+        config.route.max_body_bytes = 0;
+        config.exposure = Exposure::AnonymousReadOnly;
+        config.limits.timeout_ms = 5_000;
+        config.limits.in_flight = 1;
+        let parts = Request::builder()
+            .method("GET")
+            .uri("/items")
+            .header(header::HOST, "shop.example.test")
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0;
+        let publication = fixture_publication(&config, now);
+        let checked = CheckedHead::parse(&parts, &peer())
+            .unwrap()
+            .check_manifest(&config, now, now, 0)
+            .unwrap()
+            .bind_publication(&publication, now)
+            .unwrap();
+        let auth = horizon_auth::Client::new(
+            "https://auth.example.test",
+            "https://central.example.test/gateway",
+            name("fixture"),
+        )
+        .unwrap();
+        let gate = ApplicationGate::new(auth);
+        let access = gate.authorize(&checked, Caller::Anonymous).unwrap();
+        assert_eq!(access.class(), AccessClass::AnonymousRead);
+        let budget = GatewayBudget::default();
+        let slot = budget.admit_checked(access.request(), now).unwrap();
+        assert_eq!(
+            budget.admit_checked(access.request(), now).err(),
+            Some(BudgetError::Busy)
+        );
+        drop(slot);
+        assert!(budget.admit_checked(access.request(), now).is_ok());
+
+        let mut expired = checked;
+        expired.bounded.deadline = Instant::now();
+        assert_eq!(
+            gate.authorize(&expired, Caller::Anonymous).err(),
+            Some(crate::gateway_access::Error::StaleRequest)
+        );
+        assert_eq!(
+            budget.admit_checked(&expired, now).err(),
+            Some(BudgetError::Policy)
+        );
+    }
+
+    #[test]
     fn counted_request_cannot_move_to_another_published_config_or_outlive_its_deadline() {
         let config = manifest();
         let peer = peer();
