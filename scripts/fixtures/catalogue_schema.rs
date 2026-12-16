@@ -621,4 +621,28 @@ fn horizon_worker_approval_recovery() {
     assert!(tx.get(table, replacement).unwrap().is_none());
     assert_eq!(tx.get(table, quiet).unwrap().unwrap().values, retired_quiet);
     tx.verify_indexes(table).unwrap();
+    drop(tx);
+    // Identically named workers in different tenant/zone scopes use distinct
+    // native keys. The original tombstone stays reserved and unchanged.
+    let mut other_tenant = quiet_row;
+    other_tenant[0] = Value::Text("|worker|b|eu|quiet");
+    let mut other_zone = quiet_row;
+    other_zone[0] = Value::Text("|worker|a|us|quiet");
+    let zone_row = nonzero(9).unwrap();
+    let mut tx = open();
+    tx.put(table, replacement, None, &other_tenant).unwrap();
+    tx.put(table, zone_row, None, &other_zone).unwrap();
+    let scoped_generation = tx.commit().unwrap();
+    let tx = open();
+    assert_eq!(
+        tx.get(table, replacement).unwrap().unwrap().values,
+        other_tenant
+    );
+    assert_eq!(tx.get(table, zone_row).unwrap().unwrap().values, other_zone);
+    assert_eq!(
+        tx.get(table, replacement).unwrap().unwrap().version,
+        scoped_generation
+    );
+    assert_eq!(tx.get(table, quiet).unwrap().unwrap().values, retired_quiet);
+    tx.verify_indexes(table).unwrap();
 }
