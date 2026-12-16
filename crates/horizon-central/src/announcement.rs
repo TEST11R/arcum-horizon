@@ -18,6 +18,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "announcement_batch.rs"]
+mod batch_envelope;
+pub use batch_envelope::BatchEnvelope;
+
 #[path = "announcement_withdrawal.rs"]
 mod withdrawal;
 pub use withdrawal::Withdrawal;
