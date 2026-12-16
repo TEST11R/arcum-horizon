@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-036
+# Current checkpoint: HZ-037
 
-See [HZ-036](HZ-036.md) and [test evidence](evidence/HZ-036/results.tsv).
-Central can bind explicit deltas to a native deployment revision and
-historical receipt. Unfenced writes are unchanged. Live rollback and
-restart qualification remains open. Formal acceptance is 0/11.
+See [HZ-037](HZ-037.md) and [test evidence](evidence/HZ-037/results.tsv).
+Explicit signed withdrawal deltas advance the same deployment revision
+fence as publication. Live rollback and restart qualification remains
+open. Formal acceptance is 0/11.

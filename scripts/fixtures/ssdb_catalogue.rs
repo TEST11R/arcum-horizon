@@ -5,7 +5,10 @@ use horizon_core::advisory::{
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
-    publication::{AppRevision, BatchEntry, Publication, RevisionTarget, RevisionWrite, Target},
+    publication::{
+        AppRevision, BatchEntry, Publication, RevisionTarget, RevisionWrite, Target,
+        WithdrawalEntry,
+    },
     Error, Manifest, Store, TABLE,
 };
 use libssdb::client::{Outcome, ScalarRef, Session};
@@ -112,6 +115,111 @@ fn run() -> Result<(), Error> {
             assert!(current.current_service().is_none());
             assert_eq!(
                 store.inspect_publication([c; 16], [d; 16], &withdrawn)?,
+                ReceiptState::Exact
+            );
+            println!("{action}-ok");
+        }
+        "withdrawal-fenced" | "withdrawal-fenced-reopen" => {
+            let first = ServiceKey {
+                service: name("fenced-one"),
+                ..key.clone()
+            };
+            let auxiliary = ServiceKey {
+                service: name("fenced-auxiliary"),
+                ..key.clone()
+            };
+            let omitted = ServiceKey {
+                service: name("fenced-two"),
+                ..key.clone()
+            };
+            let one = Publication {
+                service: &first,
+                revision: 2,
+                nonce: [93; 16],
+                digest: [6; 32],
+            };
+            let aux = Publication {
+                service: &auxiliary,
+                revision: 2,
+                nonce: [94; 16],
+                digest: [7; 32],
+            };
+            let replay = Publication {
+                nonce: [91; 16],
+                ..one
+            };
+            let fence = AppRevision {
+                app: &key.app,
+                revision: 5,
+                digest: [8; 32],
+            };
+            let n = |v| NonZeroU64::new(v).unwrap();
+            let id = |seq| {
+                let mut id = [0x96; 16];
+                id[0] = seq;
+                id[1] = 0xa5;
+                id
+            };
+            if action == "withdrawal-fenced" {
+                store.register(id(1), n(101), &auxiliary, &manifest)?;
+                let first_before = store.read(id(2), id(3), &first)?.expect("first active");
+                let aux_before = store
+                    .read(id(4), id(5), &auxiliary)?
+                    .expect("auxiliary active");
+                let old_fence = store
+                    .read_app_revision(id(6), id(7), &key.app)?
+                    .expect("publication fence");
+                let write = RevisionWrite {
+                    target: RevisionTarget::Advance(&old_fence),
+                    receipt_row: n(102),
+                    revision: &fence,
+                };
+                let entries = |first_withdrawal| {
+                    [
+                        WithdrawalEntry {
+                            current: &aux_before,
+                            withdrawal: &aux,
+                            nonce_row: n(103),
+                        },
+                        WithdrawalEntry {
+                            current: &first_before,
+                            withdrawal: first_withdrawal,
+                            nonce_row: n(104),
+                        },
+                    ]
+                };
+                assert_eq!(
+                    store.commit_fenced_withdrawals(id(8), &entries(&replay), &write),
+                    Err(Error::Rejected)
+                );
+                assert!(store
+                    .read(id(9), id(10), &auxiliary)?
+                    .expect("rollback preserves auxiliary")
+                    .active());
+                assert_eq!(
+                    store.inspect_batch_revision(id(11), id(12), &fence)?,
+                    ReceiptState::NotFound
+                );
+                store.commit_fenced_withdrawals(id(13), &entries(&one), &write)?;
+            }
+            let start = if action == "withdrawal-fenced" {
+                14
+            } else {
+                24
+            };
+            for (offset, key) in [(0, &first), (2, &auxiliary)] {
+                let row = store
+                    .read(id(start + offset), id(start + offset + 1), key)?
+                    .expect("tombstone");
+                assert!(!row.active());
+                assert_eq!(row.revision(), 2);
+            }
+            assert!(store
+                .read(id(start + 4), id(start + 5), &omitted)?
+                .expect("omitted service")
+                .active());
+            assert_eq!(
+                store.inspect_batch_revision(id(start + 6), id(start + 7), &fence)?,
                 ReceiptState::Exact
             );
             println!("{action}-ok");

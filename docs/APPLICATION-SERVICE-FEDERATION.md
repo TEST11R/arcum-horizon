@@ -166,3 +166,23 @@ do not retry an uncertain commit automatically.
 The existing unfenced publication APIs are not controlled by this
 opt-in fence. It is not a global membership snapshot, deployment
 ownership grant, route/no-route decision, or automatic withdrawal.
+
+### Revision-fenced withdrawals
+
+An explicit withdrawal delta can share the same monotone deployment fence
+as a fenced publication. A separate signed `HZBWD001` envelope binds the
+exact set of independently signed withdrawals, with a maximum of seven
+services. The publisher must also obtain a current withdrawal decision
+and distinct Auth proofs for every named service. Neither a publication
+signature nor a publication permission is enough.
+
+Central submits all tombstones, all service nonce receipts, the fence
+advance and the immutable envelope receipt in one native transaction.
+It checks the envelope and individual receipts independently after
+commit. Historical receipt inspection needs fresh withdrawal permission
+for every original service; it does not require unexpired original write
+windows and does not permit a retry.
+
+Omission never withdraws a service. This remains a bounded explicit
+delta, not mixed publication/withdrawal, whole-snapshot replacement,
+public route revocation or a grant of execution authority.

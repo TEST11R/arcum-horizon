@@ -1,0 +1,10 @@
+phase	command	exit	result
+source	git write-tree --missing-ok (baseline index)	0	parent tree 595262e0447f94ad591da0f914d7c4d385d6a67b
+toolchain	sha256sum -c official Rust 1.89.0 archives; workspace install	0	rustc, std, cargo, rustfmt, clippy
+central-first	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	101	missing BatchEnvelope import in historical receipt code; fixed before final rerun
+core	sh scripts/build-local.sh	0	17 library and 7 advisory tests
+native-client	SSDB_SOURCE=<pinned checkout> sh scripts/test-ssdb-catalogue.sh --compile-only	0	28 store tests, strict Clippy and release fixture build
+syntax	rustfmt --check and sh -n on three runners	0	format and shell syntax clean
+live-withdrawal	scripts/test-ssdb-catalogue.sh (live)	NOT_RUN	requires approved socket-capable lab; no live rollback or restart claims
+deployment	real Arcum Auth and SSDB-GRID	NOT_RUN	no deploy; 0/11 formal acceptance
+central-final	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	0	35 passed, one live test ignored; strict Clippy; 15 disposable Auth TLS cases
