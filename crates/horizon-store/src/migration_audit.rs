@@ -1,13 +1,14 @@
-//! Local operator-only, read-only catalogue migration audit. Not a
-//! discovery endpoint, authorization decision, write plan, or cutover.
-use super::{decode_row, open_private_table, read_error, Error, COLUMNS, TABLE};
+//! Local operator-only catalogue audit and one-shot native backfill. Not
+//! a discovery endpoint, application write grant, or cutover.
+use super::{decode_row, mutation, open_private_table, read_error, Error, COLUMNS, TABLE};
 use horizon_core::catalogue::{AppKey, Name, ServiceKey, ZoneKey};
 use libssdb::client::{
-    decode_count, Compare, Filter, Operation, Outcome, ProjectedPage, ProjectedRow, Scalar,
+    decode_count, Change, Compare, Filter, Operation, Outcome, ProjectedPage, ProjectedRow, Scalar,
     ScalarRef, Session,
 };
 use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 
+const MAX_COMMIT_ROWS: usize = 16;
 const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
 const PAGE_ROWS: u8 = 8;
 const MAX_ROWS: u16 = 128;
@@ -105,6 +106,76 @@ pub struct BackfillPreview {
     pub pending_rows: usize,
 }
 
+/// One native maintenance commit, not reusable or cloneable. No cutover
+/// or serving permission accompanies the result. Dropping sends nothing.
+pub struct BackfillBatch<'a> {
+    _exclusive_snapshot: &'a mut LegacySnapshot,
+    session: Session,
+    expected_generation: u64,
+    audit_ids: [[u8; 16]; AUDIT_REQUESTS],
+    rows: Vec<(ProjectedRow, String)>,
+}
+
+impl BackfillBatch<'_> {
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Consumes the batch regardless of outcome. On any error, especially a
+    /// lost reply, reconcile with a fresh full preview; never replay this batch.
+    pub fn submit(self, request_id: [u8; 16]) -> Result<u64, Error> {
+        if request_id == [0; 16] || self.audit_ids.contains(&request_id) {
+            return Err(Error::Rejected);
+        }
+        let fields = self
+            .rows
+            .iter()
+            .map(|(row, marker)| backfill_fields(row, marker))
+            .collect::<Result<Vec<_>, _>>()?;
+        let changes = self
+            .rows
+            .iter()
+            .zip(&fields)
+            .map(|((row, _), values)| Change::Update {
+                row: row.row,
+                version: row.version,
+                values,
+            })
+            .collect::<Vec<_>>();
+        let committed = mutation(
+            self.session
+                .submit(request_id, &Operation::Commit { changes: &changes }),
+        )?;
+        if committed <= self.expected_generation {
+            return Err(Error::MutationUnknown);
+        }
+        Ok(committed)
+    }
+}
+
+fn backfill_fields<'a>(
+    row: &'a ProjectedRow,
+    marker: &'a str,
+) -> Result<[ScalarRef<'a>; 7], Error> {
+    let [Scalar::Text(key), Scalar::Integer(revision), Scalar::Integer(protocol), Scalar::Bytes(bytes), Scalar::Integer(quota), Scalar::Boolean(active), Scalar::Null] =
+        row.values.as_slice()
+    else {
+        return Err(Error::Schema);
+    };
+    if row.row == 0 || row.version == 0 {
+        return Err(Error::UnexpectedReply);
+    }
+    Ok([
+        ScalarRef::Text(key),
+        ScalarRef::Integer(*revision),
+        ScalarRef::Integer(*protocol),
+        ScalarRef::Bytes(bytes),
+        ScalarRef::Integer(*quota),
+        ScalarRef::Boolean(*active),
+        ScalarRef::Text(marker),
+    ])
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct AuditBinding {
     rack: ([u8; 16], [u8; 16], [u8; 16], u64, u64),
@@ -136,6 +207,42 @@ impl LegacySnapshot {
             candidate_generation: candidate.generation,
             pending_rows: pending.len(),
         })
+    }
+
+    /// Prepare at most one ordered NSOE Commit using the candidate's exact
+    /// row versions. Trusted local operators must independently quiesce all
+    /// writers before snapshot, schema upgrade, and backfill and use the
+    /// separately provisioned private SSDB maintenance write authority.
+    /// No exclusivity over other processes is acquired by this method.
+    pub fn prepare_backfill_batch_in_quiesced_scope(
+        &mut self,
+        candidate_endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<Option<BackfillBatch<'_>>, Error> {
+        let (session, candidate) = self.read_candidate(candidate_endpoint, ids)?;
+        let pending = pending_backfill(&self.tenant, &self.source, &candidate)?;
+        if pending.is_empty() {
+            return Ok(None);
+        }
+        let rows = pending
+            .into_iter()
+            .take(MAX_COMMIT_ROWS)
+            .map(|(index, marker)| {
+                candidate
+                    .rows
+                    .get(index)
+                    .cloned()
+                    .map(|row| (row, marker))
+                    .ok_or(Error::UnexpectedReply)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Some(BackfillBatch {
+            _exclusive_snapshot: self,
+            session,
+            expected_generation: candidate.generation,
+            audit_ids: *ids,
+            rows,
+        }))
     }
 
     fn read_candidate(
@@ -616,6 +723,30 @@ mod tests {
         candidate.rows[0].values[6] = Scalar::Text("a|eu|shop|one|".into());
         candidate.rows[1].version = 1;
         assert!(pending_backfill(&t, &source, &candidate).is_err());
+    }
+
+    #[test]
+    fn native_update_changes_only_the_null_marker_and_never_uses_zero_version() {
+        let mut row = service(true);
+        row.values.push(Scalar::Null);
+        let fields = backfill_fields(&row, "a|eu|shop|one|").unwrap();
+        assert_eq!(
+            fields,
+            [
+                ScalarRef::Text("a|eu|shop|one|items"),
+                ScalarRef::Integer(1),
+                ScalarRef::Integer(2),
+                ScalarRef::Bytes(b"\x0aGET /items"),
+                ScalarRef::Integer(64),
+                ScalarRef::Boolean(true),
+                ScalarRef::Text("a|eu|shop|one|"),
+            ]
+        );
+        row.version = 0;
+        assert_eq!(backfill_fields(&row, "-"), Err(Error::UnexpectedReply));
+        row.version = 2;
+        row.values[6] = Scalar::Text("wrong".into());
+        assert_eq!(backfill_fields(&row, "-"), Err(Error::Schema));
     }
 
     #[test]
