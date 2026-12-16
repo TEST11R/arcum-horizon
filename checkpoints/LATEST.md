@@ -36,3 +36,5 @@ Codex H01 license screening evidence is in [the project evidence](evidence/codex
 Codex limited archive secret-pattern screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-limited-archive-secret-pattern-screening). Canonical checkpoint remains HZ-146.
 
 Codex dependency license metadata evidence is in [the project evidence](evidence/codex-project/README.md#h01-workforce-dependency-license-metadata). Canonical checkpoint remains HZ-146.
+
+Codex Mini and GRID license-source evidence is in [the project evidence](evidence/codex-project/README.md#h01-mini-and-grid-license-source-observations). Canonical checkpoint remains HZ-146.

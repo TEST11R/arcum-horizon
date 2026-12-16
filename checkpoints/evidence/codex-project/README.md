@@ -458,3 +458,23 @@ PY
 ```
 
 Next builder: review actual license texts and dependency shipping set, clarify owner rights, and continue H07/H08 authenticated Mini integration, isolation and live Auth/native verification. Formal acceptance remains 0/11.
+
+## H01 Mini and GRID license-source observations
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`. Mini `2366bee760597e47dd683b11d387522b5d18d7a5` root LICENSE identifies Apache-2.0 for its original source and defers upstream licensing to their owners. Its SOURCE-PROVENANCE.md documents the distinction. GRID `c79369139058319d808599322df94fa7bd1aa439` `libssdb/Cargo.toml` has no license fields. A full-tree filename search for license-related basenames returned only `crates/ssdb-storage/src/logical/notice.rs`, a Rust source module. This is not a license determination. Rights for GRID and Horizon and dependency compatibility remain open.
+
+Commands from repository root, exit 0 unless specified:
+
+```sh
+git -C /workspace/mini show 2366bee760597e47dd683b11d387522b5d18d7a5:LICENSE
+git -C /workspace/mini show 2366bee760597e47dd683b11d387522b5d18d7a5:SOURCE-PROVENANCE.md
+git -C /workspace/grid show c79369139058319d808599322df94fa7bd1aa439:libssdb/Cargo.toml
+python3 - <<'PY'
+import subprocess,re
+p=subprocess.check_output(['git','-C','/workspace/grid','ls-tree','-r','--name-only','c79369139058319d808599322df94fa7bd1aa439'],text=True).splitlines()
+pat=re.compile(r'(^|/)(license|licence|copying|notice)(\.[^/]*)?$',re.I)
+print('matching paths', [n for n in p if pat.search(n)])
+PY
+```
+
+A prior attempted `git -C /workspace/grid show c79369139058319d808599322df94fa7bd1aa439:crates/libssdb/Cargo.toml` exited 128 because the client is at `libssdb/Cargo.toml`; the corrected command above exited 0. Next builder: complete owner rights and dependency license review, and continue H07/H08 authenticated Mini handoff and lab verification. Formal acceptance 0/11.
