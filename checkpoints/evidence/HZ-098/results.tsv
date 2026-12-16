@@ -1,0 +1,3 @@
+check	exit	observed
+scripts/test-central-read.sh	0	79 Rust library, 1 CLI, 3 pinned package fixtures; pinned role-swap denial; strict Clippy; 42 isolated TLS cases
+sh -n scripts/test-central-read.sh	0	shell syntax

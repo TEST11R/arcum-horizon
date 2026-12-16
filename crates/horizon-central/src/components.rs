@@ -136,6 +136,23 @@ impl VerifiedElf {
         Self::verify_handle(open_controlled(path)?, expected)
     }
 
+    /// Staged operator files are not installed packages and cannot produce
+    /// a launch handle through this helper.
+    pub(crate) fn check_staged(path: &Path, expected: [u8; 32]) -> io::Result<()> {
+        use rustix::fs::{open, Mode, OFlags};
+        let path = private(path, false)?;
+        let file = File::from(open(
+            &path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let metadata = file.metadata()?;
+        if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
+            return Err(invalid("staged package must be private to the operator"));
+        }
+        Self::verify_handle(file, expected).map(|_| ())
+    }
+
     pub(crate) fn digest(&self) -> [u8; 32] {
         self.digest
     }

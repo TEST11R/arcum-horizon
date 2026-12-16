@@ -41,8 +41,34 @@ fn payload(args: &[OsString]) -> Option<[u8; MANIFEST_LEN]> {
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).take(4).collect();
-    let Some(payload) = payload(&args) else {
+    let args: Vec<_> = std::env::args_os().skip(1).take(7).collect();
+    let payload = match args.as_slice() {
+        [flag, seq, ssdb, auth, ssdb_path, auth_path] if flag == "--check-staging" => {
+            let Some(header) = payload(&[seq.clone(), ssdb.clone(), auth.clone()]) else {
+                eprintln!("invalid sequence or role digests");
+                return ExitCode::from(2);
+            };
+            match horizon_central::deployment::staged_signing_payload(
+                u64::from_be_bytes(header[8..16].try_into().unwrap()),
+                (
+                    std::path::Path::new(ssdb_path),
+                    header[16..48].try_into().unwrap(),
+                ),
+                (
+                    std::path::Path::new(auth_path),
+                    header[48..80].try_into().unwrap(),
+                ),
+            ) {
+                Ok(bytes) => Some(bytes),
+                Err(error) => {
+                    eprintln!("STAGING_REFUSED {error:?}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => payload(&args),
+    };
+    let Some(payload) = payload else {
         eprintln!("usage: horizon-signing-payload SEQUENCE SSDB_SHA256 AUTH_SHA256");
         return ExitCode::from(2);
     };

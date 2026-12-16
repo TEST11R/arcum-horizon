@@ -3,7 +3,7 @@
 use crate::{
     components::{
         open_controlled, Auth, AuthProbeError, AuthReadiness, NativeCanary, PackageBinary, Ssdb,
-        SsdbProbeError,
+        SsdbProbeError, VerifiedElf,
     },
     deployment_scope::Scope,
     release::{PackageRole, ReleaseError, VerifiedRelease, MANIFEST_LEN},
@@ -438,6 +438,21 @@ fn dispatch_shutdown(
         ShutdownProgress::StopEligible(_, _) => Err(supervisor::Error::NotAllowed),
         observation => Ok(ShutdownAdvance::Observed(observation)),
     }
+}
+
+/// Compare private staging bytes with independently recorded role digests
+/// before returning an unsigned payload. No release receipt or child handle
+/// is returned. Installation must still verify root-controlled package files.
+pub fn staged_signing_payload(
+    sequence: u64,
+    ssdb: (&Path, [u8; 32]),
+    auth: (&Path, [u8; 32]),
+) -> Result<[u8; MANIFEST_LEN], OpenError> {
+    let manifest =
+        crate::release::unsigned_manifest(sequence, ssdb.1, auth.1).map_err(OpenError::Release)?;
+    VerifiedElf::check_staged(ssdb.0, ssdb.1)?;
+    VerifiedElf::check_staged(auth.0, auth.1)?;
+    Ok(manifest)
 }
 
 pub(crate) fn record<const N: usize>(mut reader: impl Read) -> io::Result<[u8; N]> {

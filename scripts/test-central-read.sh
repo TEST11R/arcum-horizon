@@ -141,6 +141,18 @@ for args in [
 print("UNSIGNED-SIGNING-PAYLOAD-WIRE-AND-REFUSALS-PASS")
 CHECK_PAYLOAD
 
+if [ -n "$auth_package" ]; then
+    unsigned="$CARGO_TARGET_DIR/debug/horizon-signing-payload"
+    "$unsigned" 41 "$SSDB_PACKAGE_SHA256" "$AUTH_PACKAGE_SHA256" >"$work/expected"
+    "$unsigned" --check-staging 41 "$SSDB_PACKAGE_SHA256" "$AUTH_PACKAGE_SHA256" "$engine" "$auth_package" >"$work/checked"
+    cmp "$work/expected" "$work/checked"
+    set +e
+    "$unsigned" --check-staging 41 "$SSDB_PACKAGE_SHA256" "$AUTH_PACKAGE_SHA256" "$auth_package" "$engine" >"$work/denied" 2>"$work/denied.err"
+    code=$?
+    set -e
+    [ "$code" -eq 1 ] && [ ! -s "$work/denied" ] || exit 1
+    echo "PINNED-STAGING-ROLE-DIGESTS-PASS"
+fi
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
 python3 "$root/scripts/fixtures/auth_tls_contract.py" "$CARGO_TARGET_DIR/debug/examples/lab_probe"

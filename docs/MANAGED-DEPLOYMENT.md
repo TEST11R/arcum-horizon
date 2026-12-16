@@ -344,3 +344,10 @@ of file capabilities. Atomic path replacement does not change the held
 inode. The recheck detects ordinary in-place edits; it is not a substitute
 for immutable root-controlled files and cannot defeat malicious root or
 prevent an edit after the check.
+
+The optional form `horizon-signing-payload --check-staging SEQUENCE
+SSDB_SHA256 AUTH_SHA256 SSDB_ELF AUTH_ELF` checks the private,
+operator-owned staged ELF bytes against both independently recorded role
+digests before emitting the same unsigned bytes. It refuses role swaps
+and returns no launch handle. This does not replace the installed-file
+custody and detached-signature checks.
