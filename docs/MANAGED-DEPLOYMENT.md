@@ -161,7 +161,10 @@ running or has unknown process state. If SSDB exits while Auth survives,
 Auth first loses readiness. Use the owned Auth termination path and observe
 its actual exit before launching a new SSDB instance. No child is adopted,
 no shutdown is resent on an uncertain response, and no stale probe is
-accepted as evidence that a replacement serves the same data.
+accepted as evidence that a replacement serves the same data. A timed-out
+SSDB stop helper receives an interruption request, not a blocking wait.
+Its own exit is observed separately before replacing SSDB or reporting
+shutdown complete. Reaping the helper never proves that SSDB stopped.
 
 Invalidating a provider probe also clears cached readiness in dependents.
 A missed freshness deadline or an observed lost or unknown provider clears

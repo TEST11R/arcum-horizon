@@ -1,0 +1,2 @@
+check	exit	observed
+sh scripts/test-central-read.sh	0	74 library and 1 CLI tests; strict Clippy; 42 isolated TLS cases; timed-out real helper retained and reaped

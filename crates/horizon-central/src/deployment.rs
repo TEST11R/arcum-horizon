@@ -175,12 +175,14 @@ impl SignedDeployment {
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
         let _ = self.check_scope();
+        let helper_pending = self.ssdb.stop_helper_pending();
         self.supervisor
             .plan(goal, now_ms)
             .into_iter()
-            .filter(|action| {
-                !matches!(action, Action::Stop(Component::Ssdb, _))
-                    || self.scope.validate_ssdb().is_ok()
+            .filter(|action| match action {
+                Action::Start(Component::Ssdb) => !helper_pending,
+                Action::Stop(Component::Ssdb, _) => self.scope.validate_ssdb().is_ok(),
+                _ => true,
             })
             .collect()
     }
@@ -226,6 +228,10 @@ impl SignedDeployment {
     pub fn shutdown_progress(&mut self, now_ms: u64) -> ShutdownProgress {
         let _ = self.check_scope();
         let progress = self.supervisor.shutdown_progress(now_ms);
+        let helper_pending = self.ssdb.stop_helper_pending();
+        if helper_pending && matches!(progress, ShutdownProgress::Complete) {
+            return ShutdownProgress::UnresolvedProcess(Component::Ssdb);
+        }
         if matches!(progress, ShutdownProgress::StopEligible(Component::Ssdb, _))
             && self.scope.validate_ssdb().is_err()
         {

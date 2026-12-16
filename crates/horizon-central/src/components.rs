@@ -21,7 +21,7 @@ use std::{
         io::AsRawFd,
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 use supervisor::Supervisor;
@@ -272,6 +272,7 @@ pub struct Ssdb {
     binary: PackageBinary,
     state: PathBuf,
     invocation: Option<Instance>,
+    stop_helper: StopHelper,
 }
 
 impl Ssdb {
@@ -285,6 +286,7 @@ impl Ssdb {
             binary,
             state: private(state, true)?,
             invocation: None,
+            stop_helper: StopHelper::default(),
         })
     }
 
@@ -293,6 +295,9 @@ impl Ssdb {
         supervisor: &mut Supervisor,
         now_ms: u64,
     ) -> Result<Instance, supervisor::Error> {
+        if self.stop_helper_pending() {
+            return Err(supervisor::Error::NotAllowed);
+        }
         let instance = supervisor.start_owned(Component::Ssdb, now_ms, |_, instance| {
             self.command(instance, "serve")?.spawn()
         })?;
@@ -334,7 +339,7 @@ impl Ssdb {
     /// state/invocation. Exit zero means the marker command completed, not
     /// that the engine stopped. The supervisor reaps the actual child.
     pub fn request_stop(
-        &self,
+        &mut self,
         supervisor: &mut Supervisor,
         instance: Instance,
         now_ms: u64,
@@ -343,8 +348,13 @@ impl Ssdb {
             return Err(supervisor::Error::StaleInstance);
         }
         supervisor.request_stop(Component::Ssdb, instance, now_ms, |_| {
-            run_control(self.command(instance, "stop")?)
+            let command = self.command(instance, "stop")?;
+            self.stop_helper.run(command, STOP_DEADLINE)
         })
+    }
+
+    pub(crate) fn stop_helper_pending(&mut self) -> bool {
+        self.stop_helper.pending()
     }
 
     fn command(&self, instance: Instance, verb: &'static str) -> io::Result<Command> {
@@ -355,27 +365,65 @@ impl Ssdb {
     }
 }
 
-fn run_control(mut command: Command) -> io::Result<()> {
-    let mut child = command.spawn()?;
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(io::Error::other("SSDB stop command failed"))
-            };
+#[derive(Default)]
+struct StopHelper {
+    child: Option<Child>,
+}
+
+impl StopHelper {
+    fn observe(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self
+            .child
+            .as_mut()
+            .map(Child::try_wait)
+            .transpose()?
+            .flatten();
+        if status.is_some() {
+            self.child = None;
         }
-        if started.elapsed() >= STOP_DEADLINE {
-            // Only the bounded control helper, never the managed SSDB process.
-            let _ = child.kill();
-            let _ = child.wait();
+        Ok(status)
+    }
+
+    fn pending(&mut self) -> bool {
+        self.observe().is_err() || self.child.is_some()
+    }
+
+    fn run(&mut self, mut command: Command, budget: Duration) -> io::Result<()> {
+        if self.child.is_some() {
             return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "SSDB stop outcome unknown",
+                io::ErrorKind::WouldBlock,
+                "prior SSDB stop helper has not been observed",
             ));
         }
-        std::thread::sleep(Duration::from_millis(10));
+        self.child = Some(command.spawn()?);
+        let started = Instant::now();
+        loop {
+            if let Some(status) = self.observe()? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("SSDB stop command failed"))
+                };
+            }
+            if started.elapsed() >= budget {
+                // Only request interruption of the owned control helper;
+                // never block on its exit or signal the managed SSDB process.
+                if let Some(child) = &mut self.child {
+                    let _ = child.kill();
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "SSDB stop outcome unknown",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for StopHelper {
+    fn drop(&mut self) {
+        let _ = self.observe();
     }
 }
 
@@ -969,6 +1017,32 @@ mod tests {
                 ..instance
             })
             .is_err());
+    }
+
+    #[test]
+    fn timed_out_control_helper_stays_owned_until_observed() {
+        let mut helper = StopHelper::default();
+        let mut process = Command::new("/bin/sleep");
+        process.arg("10");
+        assert_eq!(
+            helper.run(process, Duration::ZERO).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(helper.child.is_some());
+        assert_eq!(
+            helper
+                .run(Command::new("/dev/null"), Duration::ZERO)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let started = Instant::now();
+        while helper.pending() {
+            assert!(started.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(helper.child.is_none());
+        // Reaping the helper is not proof the requested SSDB stop happened.
     }
 
     #[test]
