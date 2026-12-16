@@ -285,3 +285,14 @@ and launches nothing. Exit 0 reports only matched package bytes and the
 manifest digest; exit 1 refuses the package, and exit 2 means bad invocation
 or an unsupported platform. The actual launch opens and verifies again.
 This does not check Sentinel, compatibility, upgrade state or health.
+
+### Explicit local launch decision
+
+For the signed two-component subset, `SignedDeployment::next_launch` offers
+only the one currently eligible component. An operator can pass that exact
+`LaunchTarget` to `launch_approved`, which rechecks the current offer before
+using the existing signed-binary and private-state adapter. An absent or
+different offer cannot be applied. The returned invocation tracks an owned
+child; native canaries are still required before reporting readiness. This
+API is local operator code, not a daemon, remote command service, or
+automatic retry loop.

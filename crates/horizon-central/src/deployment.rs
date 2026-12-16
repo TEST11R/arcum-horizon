@@ -26,6 +26,14 @@ pub enum ShutdownAdvance {
     Requested(Component, Instance),
 }
 
+/// The only launch targets in the current signed base release. An offer is
+/// a local observation, not consent or proof that the component is ready.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LaunchTarget {
+    Ssdb,
+    Auth,
+}
+
 /// A trusted local operator selects these paths, not the package or a caller.
 pub struct DeploymentPaths<'a> {
     pub manifest: &'a Path,
@@ -187,6 +195,31 @@ impl SignedDeployment {
             .collect()
     }
 
+    /// Offer at most one component in dependency order. Only an explicit
+    /// `launch_approved` call can apply an offer.
+    pub fn next_launch(&mut self, now_ms: u64) -> Option<LaunchTarget> {
+        match self.plan(Goal::Run, now_ms).as_slice() {
+            [Action::Start(Component::Ssdb)] => Some(LaunchTarget::Ssdb),
+            [Action::Start(Component::Auth)] => Some(LaunchTarget::Auth),
+            _ => None,
+        }
+    }
+
+    /// Apply exactly the operator-selected component, never a replacement
+    /// recommendation. The component adapter repeats its own checks and
+    /// retains the actual invocation; success alone is not readiness.
+    pub fn launch_approved(
+        &mut self,
+        expected: LaunchTarget,
+        now_ms: u64,
+    ) -> Result<Instance, supervisor::Error> {
+        require_launch_offer(self.next_launch(now_ms), expected)?;
+        match expected {
+            LaunchTarget::Ssdb => self.start_ssdb(now_ms),
+            LaunchTarget::Auth => self.start_auth(now_ms),
+        }
+    }
+
     pub fn start_ssdb(&mut self, now_ms: u64) -> Result<Instance, supervisor::Error> {
         self.check_scope()?;
         self.ssdb.start(&mut self.supervisor, now_ms)
@@ -298,6 +331,17 @@ impl SignedDeployment {
     }
 }
 
+fn require_launch_offer(
+    current: Option<LaunchTarget>,
+    expected: LaunchTarget,
+) -> Result<(), supervisor::Error> {
+    if current == Some(expected) {
+        Ok(())
+    } else {
+        Err(supervisor::Error::NotAllowed)
+    }
+}
+
 fn dispatch_shutdown(
     progress: ShutdownProgress,
     stop: impl FnOnce(Component, Instance) -> Result<(), supervisor::Error>,
@@ -384,6 +428,25 @@ mod tests {
             auth_bind: "127.0.0.1:8080".parse().unwrap(),
             auth_trust_domain: "arcum.local",
         }
+    }
+
+    #[test]
+    fn launch_consent_does_not_transfer_to_another_offer() {
+        for target in [LaunchTarget::Ssdb, LaunchTarget::Auth] {
+            assert!(require_launch_offer(Some(target), target).is_ok());
+            assert!(matches!(
+                require_launch_offer(None, target),
+                Err(supervisor::Error::NotAllowed)
+            ));
+        }
+        assert!(matches!(
+            require_launch_offer(Some(LaunchTarget::Ssdb), LaunchTarget::Auth),
+            Err(supervisor::Error::NotAllowed)
+        ));
+        assert!(matches!(
+            require_launch_offer(Some(LaunchTarget::Auth), LaunchTarget::Ssdb),
+            Err(supervisor::Error::NotAllowed)
+        ));
     }
 
     #[test]

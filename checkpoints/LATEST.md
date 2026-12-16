@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-090
+# Current checkpoint: HZ-091
 
-See [HZ-090](HZ-090.md) and [evidence](evidence/HZ-090/results.tsv).
-Gateway advice refuses missing wall time and undated health observations.
-No live native data path or deployment qualification; acceptance 0/11.
+See [HZ-091](HZ-091.md) and [evidence](evidence/HZ-091/results.tsv).
+Require explicit approval for the current launch target.
+No deployment; formal acceptance 0/11.
