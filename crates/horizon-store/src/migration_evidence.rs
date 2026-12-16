@@ -1,7 +1,7 @@
 //! Portable migration read evidence. Commitments include every logical row,
 //! not the native CAS versions, and never expose contents or authorize writes.
 use crate::migration_audit::{
-    audit_binding, capture_native, classify, AuditBinding, Captured, LegacySnapshot,
+    audit_binding, capture_native_while, classify, AuditBinding, Captured, LegacySnapshot,
     MigrationComparison, AUDIT_REQUESTS, CANDIDATE_COLUMNS,
 };
 use crate::{open_private_table, Error, TABLE};
@@ -95,10 +95,26 @@ impl AuditCommitment {
         endpoint: impl AsRef<Path>,
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<MigrationComparison, Error> {
+        self.verify_candidate_while(tenant, endpoint, ids, &|| true)
+    }
+
+    /// Recheck the local inhibitor before opening and before each native
+    /// query. This never interrupts an operation already in flight and
+    /// never returns a partial comparison.
+    pub fn verify_candidate_while(
+        &self,
+        tenant: &Name,
+        endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<MigrationComparison, Error> {
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
         let session = open_private_table(endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
         let binding = audit_binding(&session)?;
         self.check_binding(tenant, binding)?;
-        let candidate = capture_native(tenant, &session, ids, &CANDIDATE_COLUMNS)?;
+        let candidate = capture_native_while(tenant, &session, ids, &CANDIDATE_COLUMNS, allowed)?;
         self.compare(tenant, binding, &candidate)
     }
 

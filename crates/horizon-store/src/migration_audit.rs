@@ -297,9 +297,20 @@ pub(crate) fn capture_native(
     ids: &[[u8; 16]; AUDIT_REQUESTS],
     columns: &[u8],
 ) -> Result<Captured, Error> {
+    capture_native_while(tenant, session, ids, columns, &|| true)
+}
+
+pub(crate) fn capture_native_while(
+    tenant: &Name,
+    session: &Session,
+    ids: &[[u8; 16]; AUDIT_REQUESTS],
+    columns: &[u8],
+    allowed: &dyn Fn() -> bool,
+) -> Result<Captured, Error> {
     capture(
         tenant,
         ids,
+        allowed,
         |id, active| count_native(session, id, active),
         |id, after| {
             session
@@ -387,13 +398,20 @@ fn count_native(
 fn capture(
     tenant: &Name,
     ids: &[[u8; 16]; AUDIT_REQUESTS],
+    allowed: &dyn Fn() -> bool,
     mut count: impl FnMut([u8; 16], bool) -> Result<(u64, u16), Error>,
     mut page: impl FnMut([u8; 16], Option<u64>) -> Result<ProjectedPage, Error>,
 ) -> Result<Captured, Error> {
     if ids.contains(&[0; 16]) || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
         return Err(Error::Rejected);
     }
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
     let (generation, active) = count(ids[0], true)?;
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
     let (inactive_generation, inactive) = count(ids[1], false)?;
     let total = active.checked_add(inactive).ok_or(Error::Rejected)?;
     if generation == 0 || generation != inactive_generation || total > MAX_ROWS {
@@ -404,6 +422,9 @@ fn capture(
     let mut keys = BTreeSet::new();
     let mut counts = AuditCounts::default();
     for id in &ids[2..] {
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
         let result = page(*id, cursor)?;
         let length = result.rows.len();
         if result.generation != generation || length > usize::from(PAGE_ROWS) {
@@ -480,7 +501,7 @@ pub fn check_coverage(
     count: impl FnMut([u8; 16], bool) -> Result<(u64, u16), Error>,
     page: impl FnMut([u8; 16], Option<u64>) -> Result<ProjectedPage, Error>,
 ) -> Result<(u64, AuditCounts), Error> {
-    let result = capture(tenant, ids, count, page)?;
+    let result = capture(tenant, ids, &|| true, count, page)?;
     debug_assert_eq!(
         result.rows.len(),
         usize::from(result.counts.active + result.counts.inactive())
@@ -663,6 +684,26 @@ mod tests {
             complete
         )
         .is_err());
+    }
+
+    #[test]
+    fn revoked_audit_budget_never_starts_another_count_or_page() {
+        use std::cell::Cell;
+        for budget in 0..=2 {
+            let spent = Cell::new(0);
+            let result = capture(
+                &tenant(),
+                &ids(),
+                &|| spent.get() < budget,
+                |_, active| {
+                    spent.set(spent.get() + 1);
+                    Ok((9, u16::from(active)))
+                },
+                |_, _| panic!("page started after the budget was gone"),
+            );
+            assert!(matches!(result, Err(Error::Rejected)));
+            assert_eq!(spent.get(), budget);
+        }
     }
 
     #[test]
