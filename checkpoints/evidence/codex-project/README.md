@@ -370,3 +370,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: verify independently authorized signed Auth proofs and native heartbeat readback in an authorized lab; continue authenticated Central-to-Mini handoff, worker isolation and revocation. Preserve unknown outcomes and never replay mutations. Formal acceptance 0/11.
+
+## Heartbeat read resource enrollment isolation
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, test commit `2c511247915ed36a012cb5f4ee6159a28293314b`. Additional tests show changing the physical Zero, Mini or enrolled principal changes the identity-bound pulse read resource. This is a cryptographic input test and does not establish a live peer identity or grant. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`, GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 20 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --check` — 0.
+
+Next builder: continue authenticated Central-to-Mini handoff, isolation and live Auth and native receipt verification in an authorized lab. Preserve unknown outcomes and never replay writes. Respect the upstream ANP and ZERO gates. Formal acceptance 0/11.
