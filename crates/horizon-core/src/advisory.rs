@@ -202,6 +202,8 @@ pub enum Denial {
     ServiceChanged,
     GrantChanged,
     WorkerChanged,
+    /// The exact current binding matched, but the worker is explicitly not ready.
+    WorkerNotReady,
 }
 
 /// Policy-only marker. It carries neither a ticket nor execution authority.
@@ -210,10 +212,28 @@ pub struct Advisory {
     _private: (),
 }
 
-/// Evaluate the archived v3.7 acceptance predicates on a caller-provided
-/// snapshot. The snapshot and session key are not authenticated by this crate.
-/// Legacy or incomplete rows must map to `None`, not fabricated defaults.
+/// Convenience projection for existing positive-advisory-only callers.
+/// A matching worker that is explicitly not ready still fails closed.
 pub fn evaluate(
+    request: &IntentBinding,
+    session_region_key: [u8; 32],
+    current: RegionalSnapshot<'_>,
+    now_seconds: u64,
+) -> Result<Advisory, Denial> {
+    evaluate_policy(request, session_region_key, current, now_seconds).map_err(|denial| {
+        if denial == Denial::WorkerNotReady {
+            Denial::WorkerChanged
+        } else {
+            denial
+        }
+    })
+}
+
+/// Preserve the archived v3.7 distinction between a rejected request and
+/// the negative result of evaluating a currently bound worker. The snapshot
+/// and session key are not authenticated here. Never persist or disclose
+/// either outcome without a trusted producer and the same-policy nonce CAS.
+pub fn evaluate_policy(
     request: &IntentBinding,
     session_region_key: [u8; 32],
     current: RegionalSnapshot<'_>,
@@ -269,9 +289,11 @@ pub fn evaluate(
     if worker.scope != scope
         || worker.workflow_revision != request.workflow_revision
         || worker.worker != &request.worker
-        || !worker.ready
     {
         return Err(Denial::WorkerChanged);
+    }
+    if !worker.ready {
+        return Err(Denial::WorkerNotReady);
     }
     Ok(Advisory { _private: () })
 }

@@ -271,3 +271,35 @@ fn uninitialized_session_keys_and_timestamps_fail_closed_even_when_equal() {
         Err(Denial::IntentTime)
     );
 }
+
+#[test]
+fn known_not_ready_is_not_admission_or_missing_authority() {
+    let f = Fixture::new();
+    let b = &f.intent.binding;
+    let evaluate_with = |snapshot, time| evaluate_policy(b, [2; 32], snapshot, time);
+    let not_ready = || {
+        let mut snapshot = f.snapshot();
+        snapshot.worker.as_mut().unwrap().ready = false;
+        snapshot
+    };
+    assert_eq!(evaluate_with(not_ready(), 144), Err(Denial::WorkerNotReady));
+    assert_eq!(
+        evaluate(b, [2; 32], not_ready(), 144),
+        Err(Denial::WorkerChanged)
+    );
+    assert_eq!(evaluate_with(not_ready(), 145), Err(Denial::IntentTime));
+    assert!(evaluate_with(f.snapshot(), 144).is_ok());
+
+    let mut absent = not_ready();
+    absent.worker = None;
+    assert_eq!(evaluate_with(absent, 144), Err(Denial::WorkerChanged));
+    let mut broken = not_ready();
+    broken.current_region_key = None;
+    assert_eq!(evaluate_with(broken, 144), Err(Denial::RegionalIdentity));
+    let mut revoked = not_ready();
+    revoked.grant.as_mut().unwrap().active = false;
+    assert_eq!(evaluate_with(revoked, 144), Err(Denial::GrantChanged));
+    let mut stale_worker = not_ready();
+    stale_worker.worker.as_mut().unwrap().workflow_revision -= 1;
+    assert_eq!(evaluate_with(stale_worker, 144), Err(Denial::WorkerChanged));
+}

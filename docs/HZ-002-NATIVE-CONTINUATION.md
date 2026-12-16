@@ -25,3 +25,19 @@ The candidate ships no public listener, SQL, fallback store, route ticket, engin
 Core baseline: 11/11 passed. HZ-002: 18/18 passed, build/format/Clippy pass. Native schema: exit 0. Full native: exit 1 because the environment denies AF_UNIX sockets, also reproduced independently with a minimal socket check. The escalated local retry did not change the result. No native read/write result is claimed. No Auth or Sentinel process verification, ANP, deployment or release. H01–H11 remain open.
 
 [Actual action and test results](../checkpoints/evidence/HZ-002/results.tsv).
+
+## Worker-policy refusal is not a rejected identity (HZ-066)
+
+The v3.7 regional preflight records a negative worker-policy decision only
+after checking the current identity, time, service and exact grant. The Rust
+`evaluate_policy` returns `Err(WorkerNotReady)` only when those checks and the
+exact worker/workflow binding passed, but the worker was explicitly not
+ready. Missing, stale or changed bindings remain errors on their own
+terms. Existing `evaluate` callers retain the previous `WorkerChanged`
+result for a not-ready worker.
+
+This is only an offline policy distinction. Neither function authenticates
+its inputs, consumes an admission nonce, persists the decision, or issues
+an executable operation or route. Do not connect it to a live path until a
+trusted producer supplies the complete authoritative snapshot and the native
+same-policy nonce fence verifies the exact decision.
