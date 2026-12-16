@@ -621,3 +621,19 @@ Commands from repository root after `source /workspace/env`, all exit 0:
 - `git diff --cached --check` — passed.
 
 Next builder: continue H07/H08 authenticated Mini handoff, worker isolation and real Auth/native reconciliation in an authorized lab. Preserve no replay, fresh IDs, read-only audits and upstream release gates. Formal acceptance 0/11.
+
+## Independently authorized worker retirement
+
+Canonical head `d48db4cc9a21f2e0543e4c6e5b899c93c39197b3`, implementation `3c899f5de01a1408f60480767b2dc89922e6f197`. The workforce layer now exposes a terminal retirement operation requiring the separate `mcp.horizon.workforce.worker.retire` Auth action over the exact identity digest and distinct fresh native request IDs. It reads the row under the decision, rejects a mismatched or already retired identity, writes with the observed native version, and treats an uncertain or late successful reply as mutation-unknown. It remains available after zone retirement. It does not revoke existing leases, check current Auth revocation after a decision, or grant execution. No Auth policy or grant was modified. GRID pin `c79369139058319d808599322df94fa7bd1aa439`, Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-auth/src/lib.rs` — 0.
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 21 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 0, 8 tests including action separation.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0, 72 store tests and four isolated GRID engine tests, including retirement conflict, strict Clippy. No listener.
+- `git diff --check` — 0.
+
+Next builder: provision the new scoped action through the Auth owner and verify actual signed Auth, native retirement, concurrency and reconciliation in an authorized lab. Continue authenticated Central-to-Mini handoff and worker process isolation under upstream release gates. Formal acceptance 0/11.

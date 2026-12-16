@@ -60,3 +60,5 @@ Codex HZ-148 integration evidence is in [the project evidence](evidence/codex-pr
 Codex HZ-149 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-149-combined-offline-integration). Canonical checkpoint remains HZ-150.
 
 Codex HZ-150 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-150-combined-offline-integration). Canonical checkpoint remains HZ-150.
+
+Codex worker retirement authorization evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-worker-retirement). Canonical checkpoint remains HZ-150.
