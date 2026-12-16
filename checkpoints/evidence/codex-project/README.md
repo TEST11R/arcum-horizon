@@ -303,3 +303,16 @@ Commands after `source /workspace/env` from repository root:
 - `git diff --check` — 0.
 
 Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation, live revocation denial and receipt readback. Verify real independently authorized service exchanges in an authorized lab. Respect the pinned upstream ANP and ZERO gates and never replay an uncertain mutation. Formal acceptance remains 0/11.
+
+## Revocation and receipt authorization continuity
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation `3f3642ea8fca0637a03f38cbcdc2834780078f5c`. Revocation and separately authorized receipt reads now retain a failed authorization or clock check for the full operation. A successful revocation reply after a failed check remains mutation-unknown, and a denied read cannot become authorized after a later clock reading. This is local decision continuity, not a live revocation check after the Auth decision or an atomic cross-table fence. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`; GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 19 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --check` — 0.
+
+Next builder: continue H07/H08 authenticated Central-to-Mini handoff and worker isolation, and verify actual signed Auth, live revocation and receipt readback in an authorized lab. Preserve unknown outcomes, do not replay writes and respect upstream ANP and ZERO release gates. Formal acceptance remains 0/11.
