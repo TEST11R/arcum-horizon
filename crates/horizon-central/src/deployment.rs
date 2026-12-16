@@ -283,6 +283,60 @@ mod tests {
     }
 
     #[test]
+    fn signed_shutdown_dispatch_distinguishes_request_from_observed_exit() {
+        let instance = Instance {
+            digest: [7; 32],
+            run_id: std::num::NonZeroU128::MIN,
+        };
+        for observation in [
+            ShutdownProgress::NotRequested,
+            ShutdownProgress::WaitingForExit,
+            ShutdownProgress::UnresolvedProcess(Component::Auth),
+            ShutdownProgress::Complete,
+        ] {
+            assert_eq!(
+                dispatch_shutdown(observation, |_, _| panic!(
+                    "observations do not signal a process"
+                ))
+                .unwrap(),
+                ShutdownAdvance::Observed(observation)
+            );
+        }
+        for component in [Component::Auth, Component::Ssdb] {
+            assert_eq!(
+                dispatch_shutdown(
+                    ShutdownProgress::StopEligible(component, instance),
+                    |got, owned| {
+                        assert_eq!(got, component);
+                        assert_eq!(owned, instance);
+                        Ok(())
+                    }
+                )
+                .unwrap(),
+                ShutdownAdvance::Requested(component, instance)
+            );
+        }
+        assert!(matches!(
+            dispatch_shutdown(
+                ShutdownProgress::StopEligible(Component::Sentinel, instance),
+                |_, _| { panic!("the signed two-component deployment cannot stop Sentinel") }
+            ),
+            Err(supervisor::Error::NotAllowed)
+        ));
+        assert!(matches!(
+            dispatch_shutdown(
+                ShutdownProgress::StopEligible(Component::Auth, instance),
+                |_, _| {
+                    Err(supervisor::Error::ActionOutcomeUnknown(io::Error::other(
+                        "ambiguous stop",
+                    )))
+                }
+            ),
+            Err(supervisor::Error::ActionOutcomeUnknown(_))
+        ));
+    }
+
+    #[test]
     fn exact_operator_pinned_release_drives_one_scoped_supervisor() {
         let (manifest, signature, key) = crate::release::fixture_release(23, [5; 32], [6; 32]);
         let policy = policy(&key);

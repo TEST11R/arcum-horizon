@@ -1,0 +1,9 @@
+phase	command	exit	result
+source	git write-tree --missing-ok (baseline index)	0	parent tree b90f6a81418f489670fb9a05bc652db5ba899761; touched source hashes recorded
+toolchain	sha256sum -c official Rust 1.89.0 archives; workspace install	0	rustc, std, cargo, rustfmt, clippy
+syntax	rustfmt --check; sh -n on two runners	0	Rust and shell syntax checks clean
+live-lifecycle	signed Auth and SSDB startup/shutdown in approved lab	NOT_RUN	no live process touched; no graceful drain or durable crash recovery claim
+formal-acceptance	real Arcum Auth and SSDB-GRID deployment	NOT_RUN	0/11 formal acceptance; no deployment
+core	sh scripts/build-local.sh	0	25 Rust core/advisory tests passed
+central	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	0	42 passed, 1 live ignored; strict Clippy; 21 existing Auth TLS checks
+owned-shutdown	supervisor and deployment fixtures via test-central-read.sh	0	real disposable child reaping, blocked relaunch, ambiguous launch unresolved and exact signed adapter dispatch verified

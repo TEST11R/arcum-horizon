@@ -67,3 +67,20 @@ Follow [Reference guide](REFERENCE-GUIDE.md). All new Horizon-owned executable c
 ## Managed first-party deployment
 
 Horizon manages the whole Central deployment in Rust, with SSDB-GRID as the only authoritative database. Bundled Arcum Auth runs as its own authority service, and bundled Arcum Sentinel retains its independent verification boundary. See [Managed deployment](MANAGED-DEPLOYMENT.md) for ownership, process boundaries and readiness requirements.
+
+## Ordered owned shutdown
+
+The local signed deployment can latch shutdown before sending any request.
+Latching inhibits new runs and probes for that supervisor instance and
+clears ready evidence. It does not adopt or signal existing host
+processes. Polling distinguishes an eligible stop, a child still awaiting
+exit, an unresolved process, and completion. An unresolved or unobserved
+process is never treated as stopped.
+
+The signed two-component deployment advances at most one eligible action
+per call: request termination of the tracked Auth child, observe its
+actual exit, then request the canonical SSDB stop and observe that exit.
+An adapter response is not completion, and an ambiguous stop is not
+automatically resent. Auth termination is not a verified graceful drain.
+The latch is in-memory, not a durable shutdown journal or a crash-recovery
+claim. A new supervisor requires independently confirmed empty scope.
