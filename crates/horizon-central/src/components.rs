@@ -448,6 +448,7 @@ pub struct AuthReadiness<'a> {
 pub enum AuthProbeError {
     Supervisor(supervisor::Error),
     WrongTrustDomain,
+    Enrollment(io::Error),
     Auth(Denial),
 }
 
@@ -522,10 +523,12 @@ impl Auth {
         if self.trust_domain != canary.client.trust_domain().as_str() {
             return Err(AuthProbeError::WrongTrustDomain);
         }
-        let decision = canary
-            .client
-            .check_readiness_canary(canary.token, canary.principal, canary.key, canary.proofs)
-            .map_err(AuthProbeError::Auth)?;
+        let decision = self.with_current_enrollment(|| {
+            canary
+                .client
+                .check_readiness_canary(canary.token, canary.principal, canary.key, canary.proofs)
+                .map_err(AuthProbeError::Auth)
+        })?;
         if !decision.is_unexpired() {
             return Err(AuthProbeError::Auth(Denial::Expired));
         }
@@ -560,11 +563,30 @@ impl Auth {
         supervisor.request_stop(Component::Auth, instance, now_ms, terminate_owned)
     }
 
-    fn command(&self, instance: Instance) -> io::Result<Command> {
-        let state = private(&self.state, true)?;
+    fn checked_connection(&self) -> io::Result<PathBuf> {
         let connection = private(&self.connection, false)?;
         private(&self.ssdb_state, true)?;
         check_auth_enrollment(&self.ssdb_state, &connection)?;
+        Ok(connection)
+    }
+
+    fn with_current_enrollment<T>(
+        &self,
+        read: impl FnOnce() -> Result<T, AuthProbeError>,
+    ) -> Result<T, AuthProbeError> {
+        self.checked_connection()
+            .map_err(AuthProbeError::Enrollment)?;
+        let result = read()?;
+        // The TLS decision is not sufficient if the local SSDB enrollment
+        // lost its managed boundary before the result could be used.
+        self.checked_connection()
+            .map_err(AuthProbeError::Enrollment)?;
+        Ok(result)
+    }
+
+    fn command(&self, instance: Instance) -> io::Result<Command> {
+        let state = private(&self.state, true)?;
+        let connection = self.checked_connection()?;
         let mut command = self.binary.command(instance, &state)?;
         command
             .env("ARCUM_DATA", &state)
@@ -1033,6 +1055,22 @@ mod tests {
         );
         write(&key, random_seed);
         assert!(auth.command(instance).is_ok());
+
+        assert_eq!(
+            auth.with_current_enrollment(|| Ok("fixture")).unwrap(),
+            "fixture"
+        );
+        assert!(matches!(
+            auth.with_current_enrollment(|| {
+                write(&connection, descriptor(&secondary));
+                Ok("fixture read result")
+            }),
+            Err(AuthProbeError::Enrollment(_))
+        ));
+        assert!(matches!(
+            auth.with_current_enrollment::<()>(|| panic!("out-of-scope enrollment reached read")),
+            Err(AuthProbeError::Enrollment(_))
+        ));
 
         write(&connection, descriptor(&secondary));
         assert!(horizon_store::validate_private_enrollment(&connection).is_ok());

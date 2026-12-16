@@ -190,7 +190,11 @@ The application directories must be canonical and private. The socket
 may be absent at preflight; an existing path must be a socket, not a
 symlink or other file. Path checks are not peer authentication, do not
 replace the signed release or libssdb authority checks, and do not
-make an untrusted or shared writable state directory safe.
+make an untrusted or shared writable state directory safe. Auth checks its
+managed SSDB enrollment before and after the TLS canary; a successful
+remote decision cannot restore readiness if the local enrollment's
+path or profile is no longer allowed. This check does not attest the
+identity of the process behind the independently configured TLS origin.
 
 
 The disposable qualification entry point loads its Central base manifest

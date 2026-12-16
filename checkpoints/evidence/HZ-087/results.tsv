@@ -1,0 +1,2 @@
+check	exit	observed
+sh scripts/test-central-read.sh	0	72 library and 1 CLI Rust tests; strict Clippy and 42 isolated TLS cases; enrollment guard before and after fixture read
