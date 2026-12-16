@@ -8,6 +8,7 @@ use horizon_store::{
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
 use std::{
+    cell::{Cell, RefCell},
     io,
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -127,9 +128,9 @@ impl VerifiedMigrationBaseline {
         self.within_window(
             wall_time,
             || start.elapsed(),
-            || {
+            |allowed| {
                 self.audit
-                    .verify_candidate(tenant, endpoint, ids)
+                    .verify_candidate_while(tenant, endpoint, ids, allowed)
                     .map_err(Error::Candidate)
             },
         )
@@ -138,20 +139,39 @@ impl VerifiedMigrationBaseline {
     fn within_window<T>(
         &self,
         clock: impl Fn() -> Result<Duration, Error>,
-        elapsed: impl FnOnce() -> Duration,
-        read: impl FnOnce() -> Result<T, Error>,
+        elapsed: impl Fn() -> Duration,
+        read: impl FnOnce(&dyn Fn() -> bool) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let before = clock()?;
         self.check_time(before.as_secs())?;
         let remaining = Duration::from_secs(self.expires_at) - before;
-        let result = read();
-        let after = clock()?;
-        if after < before {
-            return Err(Error::Clock);
-        }
-        self.check_time(after.as_secs())?;
-        if elapsed() >= remaining {
-            return Err(Error::Expired);
+        let last = Cell::new(before);
+        let failure = RefCell::new(None);
+        let check = || {
+            let after = clock()?;
+            if after < last.get() {
+                return Err(Error::Clock);
+            }
+            last.set(after);
+            self.check_time(after.as_secs())?;
+            if elapsed() >= remaining {
+                return Err(Error::Expired);
+            }
+            Ok(())
+        };
+        let allowed = || {
+            if failure.borrow().is_some() {
+                return false;
+            }
+            if let Err(error) = check() {
+                failure.replace(Some(error));
+                return false;
+            }
+            true
+        };
+        let result = read(&allowed);
+        if !allowed() {
+            return Err(failure.into_inner().expect("failed guard records reason"));
         }
         result
     }
@@ -290,7 +310,7 @@ mod tests {
         let result = proof.within_window(
             clock,
             || Duration::ZERO,
-            || {
+            |_| {
                 time.set(200);
                 Ok("not disclosed")
             },
@@ -300,7 +320,7 @@ mod tests {
             proof.within_window(
                 clock,
                 || Duration::ZERO,
-                || -> Result<(), Error> { panic!("must not open candidate after expiry") }
+                |_| -> Result<(), Error> { panic!("must not open candidate after expiry") }
             ),
             Err(Error::Expired)
         ));
@@ -319,7 +339,7 @@ mod tests {
             proof.within_window(
                 || Ok(time.get()),
                 || Duration::from_millis(elapsed_ms),
-                || {
+                |_| {
                     time.set(Duration::from_millis(after));
                     Ok(1)
                 },
@@ -329,5 +349,30 @@ mod tests {
         assert!(matches!(run(190_750, 9250), Err(Error::Expired)));
         assert!(matches!(run(195_000, 11_000), Err(Error::Expired)));
         assert_eq!(run(195_000, 9249).unwrap(), 1);
+    }
+
+    #[test]
+    fn read_guard_refusal_is_sticky_even_if_wall_clock_recovers() {
+        let proof = VerifiedMigrationBaseline {
+            audit: baseline(),
+            issued_at: 100,
+            expires_at: 200,
+        };
+        let clock = Cell::new(180);
+        let result = proof.within_window(
+            || Ok(Duration::from_secs(clock.get())),
+            || Duration::ZERO,
+            |allowed| {
+                assert!(allowed());
+                clock.set(185);
+                assert!(allowed());
+                clock.set(184);
+                assert!(!allowed());
+                clock.set(190);
+                assert!(!allowed());
+                Ok("partial result")
+            },
+        );
+        assert!(matches!(result, Err(Error::Clock)));
     }
 }
