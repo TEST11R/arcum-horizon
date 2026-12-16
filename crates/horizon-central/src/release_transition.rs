@@ -31,6 +31,46 @@ pub struct Transition {
     pub to_manifest: [u8; 32],
 }
 
+#[derive(Debug)]
+pub enum PreflightError {
+    Current(crate::deployment::OpenError),
+    CurrentPin,
+    Candidate(crate::release_staging::Error),
+    Policy(TransitionError),
+}
+
+#[derive(Clone, Copy)]
+pub struct BasePin<'a> {
+    pub signer: &'a [u8; 32],
+    pub sequence: u64,
+    pub manifest: [u8; 32],
+}
+
+/// Verify the installed source and an inert candidate independently before
+/// comparing them. This does not change the selected release or scope.
+pub fn preflight_transition(
+    current: crate::deployment::ReleasePaths<'_>,
+    current_pin: BasePin<'_>,
+    candidate_directory: &std::path::Path,
+    candidate_pin: BasePin<'_>,
+    rollback: Option<RollbackPin>,
+) -> Result<Transition, PreflightError> {
+    let source = current
+        .preflight(current_pin.signer, current_pin.sequence)
+        .map_err(PreflightError::Current)?;
+    if source.manifest_digest() != current_pin.manifest {
+        return Err(PreflightError::CurrentPin);
+    }
+    let candidate = crate::release_staging::verify_staged_base(
+        candidate_directory,
+        candidate_pin.signer,
+        candidate_pin.sequence,
+        candidate_pin.manifest,
+    )
+    .map_err(PreflightError::Candidate)?;
+    compare(&source, &candidate, rollback).map_err(PreflightError::Policy)
+}
+
 /// Compare only independently verified package manifests. This is not
 /// a durable sequence fence, upgrade command, or compatibility proof.
 pub fn compare(
