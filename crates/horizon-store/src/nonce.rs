@@ -108,6 +108,9 @@ fn nonce_key(tenant: &Name, destination: &ZoneKey, nonce: [u8; 16]) -> Result<St
     if tenant != &destination.tenant {
         return Err(Error::Scope);
     }
+    if nonce == [0; 16] {
+        return Err(Error::InvalidManifest);
+    }
     let mut key = format!("{}|{}|", tenant.as_str(), destination.zone.as_str());
     for byte in nonce {
         write!(&mut key, "{byte:02x}").expect("writing to String cannot fail");
@@ -123,10 +126,10 @@ fn material(tenant: &Name, receipt: &Receipt<'_>) -> Result<(String, Vec<u8>), E
     if &service.app.zone.tenant != tenant {
         return Err(Error::Scope);
     }
-    let revisions = [b.catalogue_revision, b.grant_revision, b.workflow_revision];
-    if revisions
-        .into_iter()
-        .any(|value| value == 0 || value > i64::MAX as u64)
+    b.check_shape().map_err(|_| Error::InvalidManifest)?;
+    if receipt.application_key == [0; 32]
+        || receipt.region_key == [0; 32]
+        || !(1..=i64::MAX as u64).contains(&receipt.admitted_at_seconds)
     {
         return Err(Error::InvalidManifest);
     }
@@ -153,7 +156,7 @@ fn material(tenant: &Name, receipt: &Receipt<'_>) -> Result<(String, Vec<u8>), E
     });
     out.extend_from_slice(&b.intent_nonce);
     out.extend_from_slice(&b.payload_sha256);
-    for revision in revisions {
+    for revision in [b.catalogue_revision, b.grant_revision, b.workflow_revision] {
         out.extend_from_slice(&revision.to_be_bytes());
     }
     out.extend_from_slice(&receipt.application_key);
@@ -286,6 +289,29 @@ mod tests {
         assert_ne!(material(&tenant, &receipt(&b)).unwrap().1, expected);
         b.workflow_revision = i64::MAX as u64 + 1;
         assert_eq!(material(&tenant, &receipt(&b)), Err(Error::InvalidManifest));
+    }
+
+    #[test]
+    fn uninitialized_regional_admission_never_yields_receipt_bytes() {
+        let tenant = name("tenant-a");
+        let b = binding();
+        for field in 0..5 {
+            let mut candidate = receipt(&b);
+            match field {
+                0 => candidate.admission_nonce = [0; 16],
+                1 => candidate.application_key = [0; 32],
+                2 => candidate.region_key = [0; 32],
+                3 => candidate.admitted_at_seconds = 0,
+                _ => candidate.admitted_at_seconds = u64::MAX,
+            }
+            assert_eq!(material(&tenant, &candidate), Err(Error::InvalidManifest));
+        }
+        let mut invalid = b;
+        invalid.payload_sha256 = [0; 32];
+        assert_eq!(
+            material(&tenant, &receipt(&invalid)),
+            Err(Error::InvalidManifest)
+        );
     }
 
     #[test]
