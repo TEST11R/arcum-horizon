@@ -11,6 +11,19 @@ verify Cargo.toml 2c7afa06fe79a1bb285d574ea6012c811a7f98b1
 verify src/lib.rs e51c91e51943a4c4b55b913d4e8338c4f979256c
 verify src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
 verify compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
+engine=
+auth_package=
+if [ -n "${SSDB_BIN:-}" ]; then
+    engine=$(realpath "$SSDB_BIN")
+fi
+if [ -n "${AUTH_PACKAGE_BIN:-}" ]; then
+    auth_package=$(realpath "$AUTH_PACKAGE_BIN")
+    [ -f "$auth_package" ] && [ -x "$auth_package" ] &&
+        [ -f "$engine" ] && [ -x "$engine" ] ||
+        { echo "signed-package fixture requires SSDB_BIN and AUTH_PACKAGE_BIN" >&2; exit 2; }
+    test "$(sha256sum < "$auth_package" | cut -d ' ' -f1)" = "${AUTH_PACKAGE_SHA256:?supply the verified Auth digest}"
+    test "$(sha256sum < "$engine" | cut -d ' ' -f1)" = "${SSDB_PACKAGE_SHA256:?supply the verified SSDB digest}"
+fi
 work=$(mktemp -d /tmp/hz-central.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
@@ -49,8 +62,7 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
-if [ -n "${SSDB_BIN:-}" ]; then
-    engine=$(realpath "$SSDB_BIN")
+if [ -n "$engine" ]; then
     mkdir "$work/auth-state"
     "$engine" init "$work/db"
     HZ_AUTH_FIXTURE_CONNECTION=$("$engine" enroll "$work/db" auth private)
@@ -59,6 +71,12 @@ if [ -n "${SSDB_BIN:-}" ]; then
     HZ_AUTH_FIXTURE_STATE="$work/auth-state"
     export HZ_AUTH_FIXTURE_CONNECTION HZ_AUTH_FIXTURE_PUBLIC HZ_AUTH_FIXTURE_SIBLING HZ_AUTH_FIXTURE_STATE
     cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_auth_launch_environment
+    if [ -n "$auth_package" ]; then
+        HZ_SIGNATURE_FIXTURE_AUTH_BIN="$auth_package"
+        HZ_SIGNATURE_FIXTURE_SSDB_BIN="$engine"
+        export HZ_SIGNATURE_FIXTURE_AUTH_BIN HZ_SIGNATURE_FIXTURE_SSDB_BIN
+        cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_signed_package_pair
+    fi
 fi
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
