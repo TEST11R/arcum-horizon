@@ -46,11 +46,28 @@ fn arguments(args: &[std::ffi::OsString]) -> Option<([u8; 32], u64, ReleasePaths
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).take(7).collect();
-    let Some((key, sequence, paths)) = arguments(&args) else {
+    let args: Vec<_> = std::env::args_os().skip(1).take(8).collect();
+    let staging = args.first().is_some_and(|arg| arg == "--staging");
+    let Some((key, sequence, paths)) = arguments(&args[usize::from(staging)..]) else {
         eprintln!("usage: horizon-package-check SEQUENCE INDEPENDENT_KEY_HEX MANIFEST SIGNATURE SSDB_ELF AUTH_ELF");
         return ExitCode::from(2);
     };
+    if staging {
+        return match paths.check_staging(&key, sequence) {
+            Ok(digest) => {
+                print!("SIGNED_STAGING_ONLY sequence={sequence} manifest_sha256=");
+                for byte in digest {
+                    print!("{byte:02x}");
+                }
+                println!("; NO INSTALL OR STARTUP");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("STAGING_REFUSED {error:?}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match paths.preflight(&key, sequence) {
         Ok(release) => {
             print!(

@@ -81,6 +81,7 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --locked --offline
 if [ -n "$standalone_sentinel" ]; then
     HZ_STANDALONE_SENTINEL_FIXTURE="$standalone_sentinel" \
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored standalone_sentinel_is_not_a_collector_companion
@@ -102,11 +103,11 @@ if [ -n "$engine" ]; then
     if [ -n "$auth_package" ]; then
         HZ_SIGNATURE_FIXTURE_AUTH_BIN="$auth_package"
         HZ_SIGNATURE_FIXTURE_SSDB_BIN="$engine"
-        export HZ_SIGNATURE_FIXTURE_AUTH_BIN HZ_SIGNATURE_FIXTURE_SSDB_BIN
+        HZ_STAGING_CHECK_BIN="$CARGO_TARGET_DIR/debug/horizon-package-check"
+        export HZ_SIGNATURE_FIXTURE_AUTH_BIN HZ_SIGNATURE_FIXTURE_SSDB_BIN HZ_STAGING_CHECK_BIN
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_signed_package_pair
     fi
 fi
-cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --locked --offline
 set +e
 "$CARGO_TARGET_DIR/debug/horizon-package-check" 0 bad manifest signature ssdb auth >"$work/check.out" 2>"$work/check.err"
 status=$?

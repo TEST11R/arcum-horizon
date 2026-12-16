@@ -60,6 +60,24 @@ pub(crate) fn open_controlled(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+pub(crate) fn open_operator_staging(path: &Path) -> io::Result<File> {
+    use rustix::fs::{open, Mode, OFlags};
+    let path = private(path, false)?;
+    let file = File::from(open(
+        &path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(invalid("staged file must be private to the operator"));
+    }
+    Ok(file)
+}
+
 /// Holds the exact verified ELF file open for launch. The expected digest
 /// comes from a trusted, independently verified release manifest.
 /// Only root-controlled package paths are accepted; the release manager must
@@ -139,17 +157,7 @@ impl VerifiedElf {
     /// Staged operator files are not installed packages and cannot produce
     /// a launch handle through this helper.
     pub(crate) fn check_staged(path: &Path, expected: [u8; 32]) -> io::Result<()> {
-        use rustix::fs::{open, Mode, OFlags};
-        let path = private(path, false)?;
-        let file = File::from(open(
-            &path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?);
-        let metadata = file.metadata()?;
-        if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
-            return Err(invalid("staged package must be private to the operator"));
-        }
+        let file = open_operator_staging(path)?;
         Self::verify_handle(file, expected).map(|_| ())
     }
 
@@ -1067,6 +1075,41 @@ mod tests {
         let state = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_STATE").unwrap());
         let connection = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_CONNECTION").unwrap());
         let deployment = connection.ancestors().nth(3).unwrap();
+        let staged_manifest = state.join("base.manifest");
+        let staged_signature = state.join("base.signature");
+        fs::write(&staged_manifest, manifest).unwrap();
+        fs::write(&staged_signature, signature).unwrap();
+        let paths = || crate::deployment::ReleasePaths {
+            manifest: &staged_manifest,
+            signature: &staged_signature,
+            ssdb_binary: &ssdb_path,
+            auth_binary: &auth_path,
+        };
+        assert_eq!(
+            paths().check_staging(&key, 41).unwrap(),
+            release.manifest_digest()
+        );
+        assert!(paths().check_staging(&key, 42).is_err());
+        assert!(paths().preflight(&key, 41).is_err());
+        let key_hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        let cli = std::env::var_os("HZ_STAGING_CHECK_BIN").unwrap();
+        let run = |sequence: &str| {
+            Command::new(&cli)
+                .args(["--staging", sequence, &key_hex])
+                .arg(&staged_manifest)
+                .arg(&staged_signature)
+                .arg(&ssdb_path)
+                .arg(&auth_path)
+                .output()
+                .unwrap()
+        };
+        let ok = run("41");
+        assert!(ok.status.success());
+        assert!(ok.stdout.starts_with(b"SIGNED_STAGING_ONLY sequence=41 "));
+        assert_eq!(run("42").status.code(), Some(1));
+        fs::write(&staged_signature, [0; 64]).unwrap();
+        assert!(paths().check_staging(&key, 41).is_err());
+
         let staged = state.join("fixture-ssdb");
         fs::copy(&ssdb_path, &staged).unwrap();
         // A valid fixture signature never authorizes an unprivileged install.

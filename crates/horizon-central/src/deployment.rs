@@ -74,6 +74,25 @@ impl ReleasePaths<'_> {
         Ok(self.check(release_key, sequence)?.release)
     }
 
+    /// Verify the detached signature and exact role bytes in private local
+    /// staging. Return only a digest, never a receipt usable for startup.
+    pub fn check_staging(
+        self,
+        release_key: &[u8; 32],
+        sequence: u64,
+    ) -> Result<[u8; 32], OpenError> {
+        use crate::components::open_operator_staging;
+        let release = read_release(
+            open_operator_staging(self.manifest)?,
+            open_operator_staging(self.signature)?,
+            release_key,
+            sequence,
+        )?;
+        VerifiedElf::check_staged(self.ssdb_binary, release.digest(PackageRole::Ssdb))?;
+        VerifiedElf::check_staged(self.auth_binary, release.digest(PackageRole::Auth))?;
+        Ok(release.manifest_digest())
+    }
+
     fn check(self, release_key: &[u8; 32], sequence: u64) -> Result<CheckedPackages, OpenError> {
         let release = open_verified_release(self.manifest, self.signature, release_key, sequence)?;
         let ssdb = PackageBinary::open(self.ssdb_binary, &release, PackageRole::Ssdb)?;

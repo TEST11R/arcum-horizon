@@ -351,3 +351,11 @@ operator-owned staged ELF bytes against both independently recorded role
 digests before emitting the same unsigned bytes. It refuses role swaps
 and returns no launch handle. This does not replace the installed-file
 custody and detached-signature checks.
+
+After the independent signer returns a signature, use
+`horizon-package-check --staging SEQUENCE KEY MANIFEST SIGNATURE SSDB_ELF AUTH_ELF`
+to verify the exact sequence, detached signature and both staged files.
+All staging inputs must be private to the local operator. Its output
+begins with `SIGNED_STAGING_ONLY`; the normal command without
+`--staging` still requires root-controlled files, and neither mode
+starts a service.
