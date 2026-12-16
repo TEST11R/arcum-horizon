@@ -50,3 +50,5 @@ Codex native expected-version encoding evidence is in [the project evidence](evi
 Codex rejected-backfill request ID evidence is in [the project evidence](evidence/codex-project/README.md#rejected-backfill-request-identifiers). Canonical checkpoint remains HZ-147.
 
 Codex candidate audit ID history evidence is in [the project evidence](evidence/codex-project/README.md#candidate-audit-request-history). Canonical checkpoint remains HZ-147.
+
+Codex HZ-147 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-147-combined-offline-integration). Canonical checkpoint remains HZ-147.
