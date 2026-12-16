@@ -169,6 +169,85 @@ pub fn record(
     }
 }
 
+/// The latest native report can establish only an exact observed heartbeat.
+/// A later report has overwritten the old one and leaves its outcome unknown.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeartbeatReadback {
+    Unresolved,
+    Recorded,
+    RecordedAndRetired,
+}
+
+fn classify(
+    identity: [u8; 32],
+    expected: Report,
+    entry: Option<([u8; 32], Option<Report>, bool)>,
+) -> Result<HeartbeatReadback, Error> {
+    let Some(entry) = entry else {
+        return Ok(HeartbeatReadback::Unresolved);
+    };
+    if entry.0 != identity {
+        return Err(Error::WorkerIdentity);
+    }
+    if entry.1 != Some(expected) {
+        return Ok(HeartbeatReadback::Unresolved);
+    }
+    Ok(if entry.2 {
+        HeartbeatReadback::RecordedAndRetired
+    } else {
+        HeartbeatReadback::Recorded
+    })
+}
+
+/// Independently authorize a read of the latest report for this exact worker.
+/// This does not require current placement or issue a write, execution grant,
+/// or retry. Preserve the original pulse after any uncertain submission.
+pub fn reconcile(
+    registry: &Registry,
+    ids: [[u8; 16]; 2],
+    credentials: Credentials<'_>,
+    enrollment: &Enrollment<'_>,
+    worker: &Worker<'_>,
+    pulse: Pulse,
+) -> Result<HeartbeatReadback, Error> {
+    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
+        return Err(Error::InvalidRecord);
+    }
+    let identity = identity(enrollment, worker)?;
+    let payload = signing_payload(identity, pulse)?;
+    let expected = Report {
+        sequence: pulse.sequence,
+        signed_at: pulse.signed_at,
+        load: pulse.load,
+        digest: digest(&SHA256, &payload)
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 length"),
+    };
+    let decision = credentials
+        .client
+        .workforce_authorize(
+            credentials.token,
+            credentials.principal,
+            &worker.zone.tenant,
+            (horizon_auth::WorkforceAction::HeartbeatRead, identity),
+            credentials.proofs,
+        )
+        .map_err(|_| Error::Authorization)?;
+    let guard = LiveGuard::new(wall()?);
+    let allowed = || guard.check(wall(), |_| decision.is_unexpired());
+    let entry = registry
+        .worker_while(ids, worker.zone, worker.id, &allowed)
+        .map_err(|_| Error::Storage)?;
+    let observed = entry
+        .as_ref()
+        .map(|entry| (entry.identity(), entry.latest(), entry.retired()));
+    if !allowed() {
+        return Err(Error::Authorization);
+    }
+    classify(identity, expected, observed)
+}
+
 pub(crate) fn expected(
     authority: &Authority<'_>,
     worker: &Worker<'_>,
@@ -180,4 +259,59 @@ pub(crate) fn expected(
         identity: identity(&authority.enrollment, worker)?,
         signed_at: worker.heartbeat.ok_or(Error::WorkerIdentity)?,
     })
+}
+
+#[cfg(test)]
+mod readback_tests {
+    use super::*;
+    #[test]
+    fn readback_requires_exact_identity_and_full_report() {
+        let id = [1; 32];
+        let report = Report {
+            sequence: 3,
+            signed_at: 100,
+            load: 10,
+            digest: [2; 32],
+        };
+        assert_eq!(
+            classify(id, report, None),
+            Ok(HeartbeatReadback::Unresolved)
+        );
+        assert_eq!(
+            classify(id, report, Some((id, None, false))),
+            Ok(HeartbeatReadback::Unresolved)
+        );
+        assert_eq!(
+            classify(id, report, Some((id, Some(report), false))),
+            Ok(HeartbeatReadback::Recorded)
+        );
+        assert_eq!(
+            classify(id, report, Some((id, Some(report), true))),
+            Ok(HeartbeatReadback::RecordedAndRetired)
+        );
+        assert_eq!(
+            classify(id, report, Some(([3; 32], Some(report), false))),
+            Err(Error::WorkerIdentity)
+        );
+        for changed in [
+            Report {
+                sequence: 4,
+                ..report
+            },
+            Report {
+                signed_at: 101,
+                ..report
+            },
+            Report { load: 11, ..report },
+            Report {
+                digest: [4; 32],
+                ..report
+            },
+        ] {
+            assert_eq!(
+                classify(id, report, Some((id, Some(changed), false))),
+                Ok(HeartbeatReadback::Unresolved)
+            );
+        }
+    }
 }
