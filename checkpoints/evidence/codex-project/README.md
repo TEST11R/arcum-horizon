@@ -516,3 +516,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: continue native recovery and authenticated H07/H08 integration, preserve 16-row bounds, exact versions, read-only audits and unknown write outcomes. Live Auth, Mini transport, worker isolation and current schema type verification on a live system remain unverified. Formal acceptance 0/11.
+
+## Native expected row version encoding
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, test commit `8a1e22247d8179e3d37c49f2a5f5d34c29efeee2`. A synthetic offline commit frame produced by the exact pinned libssdb encoder is checked at the documented update field positions for the exact nonzero row and expected row version. A zero expected version is rejected before I/O. The existing 16/17 change boundary is retained. This is client wire evidence, not a live update or proof of column types. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/lib.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0, 72 store tests, strict Clippy and offline descriptor/restore checks. No listener.
+- `git diff --check` — 0.
+
+Next builder: continue H07/H08 authenticated Mini handoff and native recovery. Preserve expected row versions, read-only before/after audits, the 16-row cap and unknown outcomes. Live Auth, worker isolation and actual native service exchanges remain unverified. Formal acceptance 0/11.

@@ -44,3 +44,5 @@ Codex combined offline verification is in [the project evidence](evidence/codex-
 Codex workforce scope isolation evidence is in [the project evidence](evidence/codex-project/README.md#workforce-accounting-scope-isolation). Canonical checkpoint remains HZ-146.
 
 Codex pinned native client transaction-limit evidence is in [the project evidence](evidence/codex-project/README.md#pinned-native-client-transaction-limit). Canonical checkpoint remains HZ-146.
+
+Codex native expected-version encoding evidence is in [the project evidence](evidence/codex-project/README.md#native-expected-row-version-encoding). Canonical checkpoint remains HZ-146.
