@@ -117,6 +117,18 @@ impl VerifiedDomainControl {
         Ok(verified)
     }
 
+    /// Read the exact verified scope while it is still current. The
+    /// resulting evidence remains separate from management authorization.
+    pub fn binding(&self, now_ms: u64) -> Result<horizon_core::gateway::DomainBinding, Error> {
+        self.check_current(now_ms)?;
+        Ok(horizon_core::gateway::DomainBinding {
+            host: self.challenge.host.clone(),
+            owner: self.challenge.owner.clone(),
+            revision: self.challenge.revision,
+            verified_until_ms: self.challenge.expires_ms,
+        })
+    }
+
     /// Readiness cannot precede the signed observation or survive expiry.
     pub fn check_current(&self, now_ms: u64) -> Result<(), Error> {
         if !(self.observed_ms..self.challenge.expires_ms).contains(&now_ms) {
@@ -140,15 +152,7 @@ pub fn admitted_snapshot(
     }
     let domains = domains
         .iter()
-        .map(|proof| {
-            proof.check_current(now_ms)?;
-            Ok(horizon_core::gateway::DomainBinding {
-                host: proof.challenge.host.clone(),
-                owner: proof.challenge.owner.clone(),
-                revision: proof.challenge.revision,
-                verified_until_ms: proof.challenge.expires_ms,
-            })
-        })
+        .map(|proof| proof.binding(now_ms))
         .collect::<Result<Vec<_>, _>>()?;
     horizon_core::gateway::GatewaySnapshot::new(&domains, routes)
         .map_err(|_| Error::InvalidSnapshot)

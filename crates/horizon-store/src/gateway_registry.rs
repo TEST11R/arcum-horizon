@@ -84,6 +84,19 @@ impl GatewayRegistry {
         reservation: Reservation<'_>,
         now_ms: u64,
     ) -> Result<u64, Error> {
+        self.reserve_with_guard(lookup_id, id, row, reservation, now_ms, || true)
+    }
+
+    /// Recheck the local authorization after Locate, before Insert.
+    pub fn reserve_with_guard(
+        &self,
+        lookup_id: [u8; 16],
+        id: [u8; 16],
+        row: NonZeroU64,
+        reservation: Reservation<'_>,
+        now_ms: u64,
+        guard: impl FnOnce() -> bool,
+    ) -> Result<u64, Error> {
         request_id(lookup_id)?;
         request_id(id)?;
         if lookup_id == id {
@@ -109,6 +122,7 @@ impl GatewayRegistry {
         )
         .map_err(transition_error)?;
         let encoded = encode(&state)?;
+        require_current(guard)?;
         mutation(self.session.submit(
             id,
             &Operation::Insert {
@@ -164,10 +178,23 @@ impl GatewayRegistry {
         action: Transition,
         now_ms: u64,
     ) -> Result<u64, Error> {
+        self.apply_with_guard(id, current, action, now_ms, || true)
+    }
+
+    /// Recheck local expiry directly before preparing the native send.
+    pub fn apply_with_guard(
+        &self,
+        id: [u8; 16],
+        current: &StoredFence,
+        action: Transition,
+        now_ms: u64,
+        guard: impl FnOnce() -> bool,
+    ) -> Result<u64, Error> {
         request_id(id)?;
         ensure_origin(&self.origin, &current.origin)?;
         let next = apply_transition(&current.state, action, now_ms)?;
         let encoded = encode(&next)?;
+        require_current(guard)?;
         mutation(self.session.submit(
             id,
             &Operation::Update {
@@ -177,6 +204,13 @@ impl GatewayRegistry {
             },
         ))
     }
+}
+
+fn require_current(guard: impl FnOnce() -> bool) -> Result<(), Error> {
+    if !guard() {
+        return Err(Error::Scope);
+    }
+    Ok(())
 }
 
 fn request_id(value: [u8; 16]) -> Result<(), Error> {
