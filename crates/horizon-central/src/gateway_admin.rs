@@ -16,8 +16,48 @@ use std::{
     collections::BTreeSet,
     num::NonZeroU64,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const MAX_READBACK_MS: u64 = 500;
+
+/// Pin freshness to the instant we started reading, not a timestamp assigned
+/// after slow native replies. Neither widening nor retrying is implicit.
+pub struct NativeReadWindow {
+    started_at_ms: u64,
+    clock: Instant,
+}
+
+impl NativeReadWindow {
+    pub fn start() -> Result<Self, Error> {
+        Ok(Self {
+            started_at_ms: wall_ms()?,
+            clock: Instant::now(),
+        })
+    }
+
+    pub fn start_time_ms(&self) -> u64 {
+        self.started_at_ms
+    }
+
+    pub fn current_time(&self) -> Result<u64, Error> {
+        let finished = wall_ms()?;
+        check_read_window(self.started_at_ms, finished, self.clock.elapsed())?;
+        Ok(finished)
+    }
+}
+
+fn check_read_window(started: u64, finished: u64, elapsed: Duration) -> Result<(), Error> {
+    if started == 0
+        || elapsed > Duration::from_millis(MAX_READBACK_MS)
+        || finished
+            .checked_sub(started)
+            .is_none_or(|age| age > MAX_READBACK_MS)
+    {
+        return Err(Error::Unavailable);
+    }
+    Ok(())
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Error {
