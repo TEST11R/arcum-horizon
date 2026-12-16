@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
-//! Central Horizon's read-only catalogue boundary to Arcum Auth.
+//! Central Horizon's scoped catalogue boundary to Arcum Auth.
 //!
 //! Arcum Auth owns credentials, revocation and policy. This client calls the
-//! independent pinned service and interprets only the exact read decision.
+//! independent pinned service and interprets only exact scoped decisions.
 //! It neither issues a grant nor authenticates against any local fallback.
 use horizon_core::catalogue::{Name, ServiceKey};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -14,12 +14,14 @@ use ureq::{
 };
 
 pub const READ_ACTION: &str = "mcp.horizon.catalogue.read";
+const WITHDRAW_ACTION: &str = "mcp.horizon.catalogue.withdraw";
 const PUBLISH_ACTION: &str = "mcp.horizon.catalogue.publish";
 
 #[derive(Clone, Copy)]
 enum CatalogueAction {
     Read,
     Publish,
+    Withdraw,
 }
 
 impl CatalogueAction {
@@ -27,6 +29,7 @@ impl CatalogueAction {
         match self {
             Self::Read => READ_ACTION,
             Self::Publish => PUBLISH_ACTION,
+            Self::Withdraw => WITHDRAW_ACTION,
         }
     }
 }
@@ -66,6 +69,16 @@ pub struct ReadDecision(Decision);
 /// Independently allowed publication of metadata for an exact service.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PublishDecision(Decision);
+
+/// Independently allowed withdrawal of metadata for an exact service.
+#[derive(Debug, Eq, PartialEq)]
+pub struct WithdrawDecision(Decision);
+
+impl WithdrawDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
 
 #[derive(Debug, Eq, PartialEq)]
 struct Decision {
@@ -193,6 +206,21 @@ impl Client {
         }
         self.catalogue_authorize(token, principal, key, proofs, CatalogueAction::Publish)
             .map(PublishDecision)
+    }
+
+    /// A publication or read token cannot withdraw a service.
+    pub fn catalogue_withdraw(
+        &self,
+        token: &str,
+        principal: &Name,
+        key: &ServiceKey,
+        proofs: Proofs<'_>,
+    ) -> Result<WithdrawDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        self.catalogue_authorize(token, principal, key, proofs, CatalogueAction::Withdraw)
+            .map(WithdrawDecision)
     }
 
     fn catalogue_authorize(
