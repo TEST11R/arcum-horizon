@@ -82,3 +82,46 @@ impl DomainChallenge {
         hash.finish().as_ref().try_into().unwrap()
     }
 }
+
+/// Currently acceptable domain evidence from the configured independent
+/// observer. This type is not a product access or publish grant.
+pub struct VerifiedDomainControl {
+    challenge: DomainChallenge,
+    observed_ms: u64,
+}
+
+impl VerifiedDomainControl {
+    pub fn verify(
+        expected: DomainChallenge,
+        pinned_observer_key: &[u8; 32],
+        record: &[u8],
+        signature: &[u8],
+        now_ms: u64,
+    ) -> Result<Self, Error> {
+        let record: &[u8; RECORD_LEN] = record.try_into().map_err(|_| Error::InvalidRecord)?;
+        if &record[..8] != DOMAIN {
+            return Err(Error::InvalidRecord);
+        }
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pinned_observer_key)
+            .verify(record, signature)
+            .map_err(|_| Error::Signature)?;
+        let observed_ms = u64::from_be_bytes(record[88..96].try_into().unwrap());
+        if expected.signing_record(observed_ms)? != *record {
+            return Err(Error::WrongClaim);
+        }
+        let verified = Self {
+            challenge: expected,
+            observed_ms,
+        };
+        verified.check_current(now_ms)?;
+        Ok(verified)
+    }
+
+    /// Readiness cannot precede the signed observation or survive expiry.
+    pub fn check_current(&self, now_ms: u64) -> Result<(), Error> {
+        if !(self.observed_ms..self.challenge.expires_ms).contains(&now_ms) {
+            return Err(Error::Expired);
+        }
+        Ok(())
+    }
+}
