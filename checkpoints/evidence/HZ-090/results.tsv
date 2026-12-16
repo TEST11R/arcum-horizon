@@ -1,0 +1,4 @@
+check	exit	observed
+Core workspace offline build and tests	0	27 unit and 10 integration tests; zero clock and undated report refusal
+Core strict Clippy	0	all workspace targets
+Central merged source read fixture	0	74 library and 1 CLI tests; strict Clippy; 42 isolated TLS cases

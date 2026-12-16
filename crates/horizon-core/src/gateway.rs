@@ -222,6 +222,11 @@ impl GatewaySnapshot {
         request: &RequestKey,
         now_ms: u64,
     ) -> Result<&RouteSpec, RouteError> {
+        // A missing clock value is not evidence that a publication remains
+        // within either its route lifetime or the domain verification lease.
+        if now_ms == 0 {
+            return Err(RouteError::NotPublished);
+        }
         let domain = self
             .domains
             .get(&request.host)
@@ -303,6 +308,7 @@ impl GatewaySnapshot {
                 && first.is_some_and(|sample| {
                     sample.service_revision == route.service_revision
                         && sample.ready
+                        && sample.observed_at_ms != 0
                         && now_ms
                             .checked_sub(sample.observed_at_ms)
                             .is_some_and(|age| age <= MAX_HEALTH_AGE_MS)
@@ -521,6 +527,35 @@ mod tests {
             tls_host: &route.request.host,
             observed_body_bytes: u64::from(route.max_body_bytes),
         }
+    }
+
+    #[test]
+    fn zero_clock_or_observation_time_cannot_make_a_route_eligible() {
+        let (domain, route) = site();
+        let snapshot = GatewaySnapshot::new(&[domain], std::slice::from_ref(&route)).unwrap();
+        let mut report = HealthSample {
+            service: &route.primary,
+            service_revision: route.service_revision,
+            observed_at_ms: 0,
+            ready: true,
+        };
+        assert_eq!(
+            snapshot.inspect_exact(&route.request, 0).err(),
+            Some(RouteError::NotPublished)
+        );
+        assert_eq!(
+            snapshot.candidate(
+                &route.request,
+                ingress(&route),
+                std::slice::from_ref(&report),
+                5
+            ),
+            Err(RouteError::NoEligibleBackend)
+        );
+        report.observed_at_ms = 4;
+        assert!(snapshot
+            .candidate(&route.request, ingress(&route), &[report], 5)
+            .is_ok());
     }
 
     #[test]

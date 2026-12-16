@@ -176,7 +176,9 @@ configuration also restricts exact enrolled node/key/generation and age.
 A report remains usable only under the shorter of the probe and Sentinel
 verifier freshness windows; the longer one cannot extend a receipt.
 No host-memory report, other service, earlier enrollment, replay, or signed
-negative result becomes a healthy route.
+negative result becomes a healthy route. An unavailable Unix clock cannot
+authorize a publication read, and an observation with no timestamp cannot
+be used for readiness even in the standalone local evaluator.
 
 The managed composition can evaluate a candidate from a recent native
 publication readback plus these narrow Sentinel observations. The
