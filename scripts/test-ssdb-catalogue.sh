@@ -39,7 +39,8 @@ cp -R "$root/crates/horizon-store/src/nonce" "$dir/src/"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
 cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
-   "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" "$dir/src/"
+   "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
+   "$root/crates/horizon-store/src/membership.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-catalogue-proof"

@@ -15,6 +15,7 @@ use std::{
 };
 pub mod evidence;
 pub mod intent;
+pub mod membership;
 pub mod nonce;
 pub mod publication;
 pub mod zone;
