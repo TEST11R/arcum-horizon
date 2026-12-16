@@ -607,3 +607,17 @@ Commands from repository root after `source /workspace/env`, all exit 0:
 - `git diff --cached --check` — passed.
 
 Next builder: continue H07/H08 authenticated Mini handoff, worker isolation and live Auth/native reconciliation in an authorized lab. Preserve no replay, fresh IDs, read-only audits and upstream release gates. Formal acceptance 0/11.
+
+## HZ-150 combined offline integration
+
+Canonical parent `d48db4cc9a21f2e0543e4c6e5b899c93c39197b3`, merge `c68e6788b2c1610f5ec6dc0eb3a2d5eb159c695d`. HZ-150 defines a release selector record retaining its signer and high-water sequence across an authorized rollback. The combined branch retains the migration request-ID and workforce changes. The record is not connected to a service or deployment. Pinned GRID `c79369139058319d808599322df94fa7bd1aa439`, Mini `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`, all exit 0:
+
+- `sh scripts/test-central-read.sh --offline-only` — 114 main library tests passed, 3 ignored, 1 CLI and selected offline native fixture passed, strict Clippy. No TLS listener.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 72 store tests passed with strict client Clippy and offline descriptor/restore checks. No listener.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 20 tests passed.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — passed.
+- `git diff --cached --check` — passed.
+
+Next builder: continue H07/H08 authenticated Mini handoff, worker isolation and real Auth/native reconciliation in an authorized lab. Preserve no replay, fresh IDs, read-only audits and upstream release gates. Formal acceptance 0/11.
