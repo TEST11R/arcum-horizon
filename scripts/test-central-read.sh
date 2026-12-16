@@ -13,6 +13,7 @@ verify src/client.rs 0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e
 verify compat/catalog.json c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc
 engine=
 auth_package=
+standalone_sentinel=
 if [ -n "${SSDB_BIN:-}" ]; then
     engine=$(realpath "$SSDB_BIN")
 fi
@@ -23,6 +24,11 @@ if [ -n "${AUTH_PACKAGE_BIN:-}" ]; then
         { echo "signed-package fixture requires SSDB_BIN and AUTH_PACKAGE_BIN" >&2; exit 2; }
     test "$(sha256sum < "$auth_package" | cut -d ' ' -f1)" = "${AUTH_PACKAGE_SHA256:?supply the verified Auth digest}"
     test "$(sha256sum < "$engine" | cut -d ' ' -f1)" = "${SSDB_PACKAGE_SHA256:?supply the verified SSDB digest}"
+fi
+if [ -n "${SENTINEL_PACKAGE_BIN:-}" ]; then
+    standalone_sentinel=$(realpath "$SENTINEL_PACKAGE_BIN")
+    [ -f "$standalone_sentinel" ] && [ -x "$standalone_sentinel" ]
+    test "$(sha256sum < "$standalone_sentinel" | cut -d ' ' -f1)" = "${SENTINEL_PACKAGE_SHA256:?supply the verified Sentinel digest}"
 fi
 work=$(mktemp -d /tmp/hz-central.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -62,6 +68,10 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
+if [ -n "$standalone_sentinel" ]; then
+    HZ_STANDALONE_SENTINEL_FIXTURE="$standalone_sentinel" \
+        cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored standalone_sentinel_is_not_a_collector_companion
+fi
 if [ -n "$engine" ]; then
     mkdir "$work/auth-state"
     "$engine" init "$work/db"

@@ -91,3 +91,19 @@ fn deadline_stops_owned_child_and_requires_reap_before_relaunch() {
         Err(Error::Request)
     ));
 }
+
+#[test]
+#[ignore = "requires the exact pinned standalone Sentinel CLI"]
+fn standalone_sentinel_is_not_a_collector_companion() {
+    let sentinel = std::env::var_os("HZ_STANDALONE_SENTINEL_FIXTURE").unwrap();
+    let mut cmd = Command::new(sentinel);
+    cmd.env_clear();
+    let mut slot = Exchange::default();
+    let result = slot.run(cmd, &request(), Duration::from_secs(2));
+    match result {
+        Err(Error::Exit(_) | Error::Framing) => {}
+        Err(Error::Io(ref err)) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+        other => panic!("expected a running non-companion process to be denied: {other:?}"),
+    }
+    reap(&mut slot);
+}
