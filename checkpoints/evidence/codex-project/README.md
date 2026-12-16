@@ -679,3 +679,16 @@ Commands from repository root after `source /workspace/env`, all exit 0:
 - `git diff --check` — passed.
 
 Next builder: provision the independent Auth scopes through their owner and verify signed decisions, native enrollment/readback and concurrent retirement in an authorized lab. Continue authenticated Mini handoff and worker process isolation without replaying uncertain writes or bypassing upstream gates. Formal acceptance remains 0/11.
+
+## Worker enrollment and retirement uncertain outcomes
+
+Canonical head `f1fc1ec715998bd627d06116e4327c71fb5298bf`, implementation/test `8a851dfd2e468b1a8273ec390aaa165af951c0b9`. Enrollment and retirement now use one outcome mapping. Tests verify that a native unknown outcome remains unknown regardless of later authorization, and a successful reply after authorization expires is also unknown. A definite native rejection maps to a storage error; no path retries. Enrollment still independently observes placement after an acknowledged write. These tests do not exercise live native or Auth services. GRID pin `c79369139058319d808599322df94fa7bd1aa439`, Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 24 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --check` — 0.
+
+Next builder: verify actual signed Auth decisions, enrollment/retirement native transactions and independent readback in an authorized lab. Continue authenticated Mini handoff and worker process isolation under upstream gates. Formal acceptance 0/11.
