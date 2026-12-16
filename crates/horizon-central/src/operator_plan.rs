@@ -121,6 +121,7 @@ impl PreparedCommissioning {
         self,
         baseline: crate::operator::ClosedBase,
     ) -> Result<crate::operator::OperatorSession, TrustedPlanError> {
+        let previous = baseline.evidence();
         let (sequence, signer, manifest) = self.plan.0.release_pins();
         if !baseline.matches_release(sequence, signer, manifest) {
             return Err(TrustedPlanError::Preflight(
@@ -134,7 +135,7 @@ impl PreparedCommissioning {
         baseline
             .check_reacquired(&session)
             .map_err(TrustedPlanError::Io)?;
-        Ok(session)
+        Ok(session.with_recovery_origin(previous))
     }
 
     /// Call only after independently confirming empty, exclusive custody.

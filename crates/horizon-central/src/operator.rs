@@ -84,6 +84,7 @@ pub struct BaseShutdownEvidence {
     pub manifest_digest: [u8; 32],
     pub ssdb_exit: (Instance, std::process::ExitStatus),
     pub auth_exit: (Instance, std::process::ExitStatus),
+    pub base_was_ready: bool,
 }
 
 /// An observed close with held directory identities, but no service custody
@@ -126,6 +127,15 @@ impl ClosedBase {
     }
 }
 
+/// Process-local observation of the reopened signed pair, after its own
+/// fresh SSDB catalogue and Auth probes. Not a crash or release certificate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BaseRecoveryObservation {
+    pub previous_shutdown: BaseShutdownEvidence,
+    pub current_ssdb: Instance,
+    pub current_auth: Instance,
+}
+
 /// A recommendation from owned observations, not a credential or approval.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommissioningStep {
@@ -148,6 +158,8 @@ pub struct OperatorSession {
     pending_stop: Option<PendingOffer<(Component, Instance)>>,
     shutdown_started: bool,
     shutdown_pair: Option<[Instance; 2]>,
+    base_ready_before_shutdown: bool,
+    reopened_from: Option<BaseShutdownEvidence>,
 }
 
 impl OperatorSession {
@@ -178,7 +190,24 @@ impl OperatorSession {
             pending_stop: None,
             shutdown_started: false,
             shutdown_pair: None,
+            base_ready_before_shutdown: false,
+            reopened_from: None,
         })
+    }
+
+    pub(crate) fn with_recovery_origin(mut self, prior: BaseShutdownEvidence) -> Self {
+        self.reopened_from = Some(prior);
+        self
+    }
+
+    /// Return only current observations; an expired probe, new shutdown
+    /// request or lost scope cannot leave a cached recovery result here.
+    pub fn observe_recovery(&mut self) -> Option<BaseRecoveryObservation> {
+        let prior = self.reopened_from?;
+        if self.shutdown_started {
+            return None;
+        }
+        recovery_observation(prior, &self.inspect())
     }
 
     fn now_ms(&self) -> u64 {
@@ -227,6 +256,8 @@ impl OperatorSession {
         if !self.shutdown_started {
             let report = self.inspect();
             self.shutdown_pair = owned_base_pair(&report);
+            self.base_ready_before_shutdown =
+                report.availability == BaseAvailability::ReadyBasePair;
             self.shutdown_started = true;
         }
         self.pending_launch = None;
@@ -244,7 +275,7 @@ impl OperatorSession {
         let pair = self.shutdown_pair?;
         let progress = self.shutdown_progress();
         let report = self.inspect();
-        shutdown_evidence(pair, &report, progress)
+        shutdown_evidence(pair, &report, progress, self.base_ready_before_shutdown)
     }
 
     /// Return a restart baseline only for the exact observed shutdown.
@@ -375,10 +406,38 @@ fn owned_base_pair(report: &BaseInspection) -> Option<[Instance; 2]> {
     Some([owned(Component::Ssdb)?, owned(Component::Auth)?])
 }
 
+fn recovery_observation(
+    prior: BaseShutdownEvidence,
+    report: &BaseInspection,
+) -> Option<BaseRecoveryObservation> {
+    if !prior.base_was_ready
+        || report.availability != BaseAvailability::ReadyBasePair
+        || report.release_sequence != prior.release_sequence
+        || report.manifest_digest != prior.manifest_digest
+    {
+        return None;
+    }
+    let [ssdb, auth] = owned_base_pair(report)?;
+    let prior_ids = [prior.ssdb_exit.0.run_id, prior.auth_exit.0.run_id];
+    if [ssdb.digest, auth.digest] != [prior.ssdb_exit.0.digest, prior.auth_exit.0.digest]
+        || ssdb.run_id == auth.run_id
+        || prior_ids.contains(&ssdb.run_id)
+        || prior_ids.contains(&auth.run_id)
+    {
+        return None;
+    }
+    Some(BaseRecoveryObservation {
+        previous_shutdown: prior,
+        current_ssdb: ssdb,
+        current_auth: auth,
+    })
+}
+
 fn shutdown_evidence(
     [ssdb, auth]: [Instance; 2],
     report: &BaseInspection,
     progress: ShutdownProgress,
+    base_was_ready: bool,
 ) -> Option<BaseShutdownEvidence> {
     if !can_close(report, progress) {
         return None;
@@ -393,6 +452,7 @@ fn shutdown_evidence(
         manifest_digest: report.manifest_digest,
         ssdb_exit: matched(Component::Ssdb, ssdb)?,
         auth_exit: matched(Component::Auth, auth)?,
+        base_was_ready,
     })
 }
 
@@ -525,22 +585,69 @@ mod tests {
         report.components[0].process = Process::Owned(ssdb);
         report.components[1].process = Process::Owned(auth);
         assert_eq!(owned_base_pair(&report), Some(pair));
-        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete).is_none());
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete, true).is_none());
         report.components[0].process = Process::Stopped;
         report.components[1].process = Process::Stopped;
         let normal = std::process::ExitStatus::from_raw(0);
         let term = std::process::ExitStatus::from_raw(15);
         report.components[0].last_observed_exit = Some((ssdb, normal));
         report.components[1].last_observed_exit = Some((ssdb, term));
-        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete).is_none());
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete, true).is_none());
         report.components[1].last_observed_exit = Some((auth, term));
-        assert!(shutdown_evidence(pair, &report, ShutdownProgress::WaitingForExit).is_none());
-        let result = shutdown_evidence(pair, &report, ShutdownProgress::Complete).unwrap();
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::WaitingForExit, true).is_none());
+        let result = shutdown_evidence(pair, &report, ShutdownProgress::Complete, true).unwrap();
         assert_eq!(result.ssdb_exit, (ssdb, normal));
         assert_eq!(result.auth_exit, (auth, term));
         assert!(!result.auth_exit.1.success());
         report.availability = BaseAvailability::ScopeLost;
-        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete).is_none());
+        assert!(shutdown_evidence(pair, &report, ShutdownProgress::Complete, true).is_none());
+    }
+
+    #[test]
+    fn recovery_only_observes_distinct_fresh_instances_after_a_ready_base() {
+        use crate::deployment::ComponentInspection;
+        use std::os::unix::process::ExitStatusExt;
+        let invocation = |digest, n| Instance {
+            digest: [digest; 32],
+            run_id: std::num::NonZeroU128::new(n).unwrap(),
+        };
+        let exit = std::process::ExitStatus::from_raw(0);
+        let prior = BaseShutdownEvidence {
+            release_sequence: 8,
+            manifest_digest: [8; 32],
+            ssdb_exit: (invocation(1, 1), exit),
+            auth_exit: (invocation(2, 2), exit),
+            base_was_ready: true,
+        };
+        let mut report = BaseInspection {
+            release_sequence: 8,
+            manifest_digest: [8; 32],
+            availability: BaseAvailability::Waiting,
+            components: Component::ALL.map(|component| ComponentInspection {
+                component,
+                status: Status::Stopped,
+                process: Process::Stopped,
+                last_observed_exit: None,
+            }),
+        };
+        assert!(recovery_observation(prior, &report).is_none());
+        report.availability = BaseAvailability::ReadyBasePair;
+        report.components[0].process = Process::Owned(invocation(1, 3));
+        report.components[1].process = Process::Owned(prior.auth_exit.0);
+        assert!(recovery_observation(prior, &report).is_none());
+        report.components[1].process = Process::Owned(invocation(2, 4));
+        let result = recovery_observation(prior, &report).unwrap();
+        assert_eq!(result.current_auth, invocation(2, 4));
+        assert!(recovery_observation(
+            BaseShutdownEvidence {
+                base_was_ready: false,
+                ..prior
+            },
+            &report
+        )
+        .is_none());
+        report.availability = BaseAvailability::ScopeLost;
+        assert!(recovery_observation(prior, &report).is_none());
     }
 
     #[test]

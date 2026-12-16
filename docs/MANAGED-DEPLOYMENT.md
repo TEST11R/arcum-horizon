@@ -610,3 +610,11 @@ row family, exact scoped canary key, revision and manifest. A new expected
 row or different storage enrollment requires a new commissioning run,
 not a successful continuity observation. This comparison uses the
 independent expectations, not a row returned by either process.
+
+After an exact reopen, `OperatorSession::observe_recovery` reports the
+prior observed exits and both fresh owned invocations only if the previous
+pair was ready at shutdown and the current pair has fresh native catalogue
+and Auth readiness for the same release and canary. Before those probes,
+after a new shutdown request, or on lost scope it returns no observation.
+This is process-local and does not prove crash recovery, graceful drain,
+Sentinel, or whole-product acceptance.
