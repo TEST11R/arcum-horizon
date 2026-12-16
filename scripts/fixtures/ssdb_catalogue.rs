@@ -1273,7 +1273,11 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
             for (locate, read) in invalid_read_id_pairs() {
                 assert_eq!(store.read(locate, read, &zone.key), Err(Error::Rejected));
             }
-            println!("zone-invalid-native-ids-denied-before-io");
+            assert_eq!(
+                store.read_while([81; 16], [82; 16], &zone.key, &|| false),
+                Err(Error::Rejected)
+            );
+            println!("zone-invalid-native-ids-and-expired-authorization-denied-before-io");
         }
         "zone-register" => {
             store.register([61; 16], row, &zone)?;

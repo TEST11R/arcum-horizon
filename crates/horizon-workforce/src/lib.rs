@@ -252,7 +252,7 @@ pub fn preview_current(
                 && wall().is_ok_and(|now| evaluate(now, authority, evidence, request).is_ok())
         };
         let expected_zone = authority.enrollment.zone;
-        let before = placement.before(expected_zone)?;
+        let before = placement.before(expected_zone, &allowed)?;
         let fence = registry
             .read_while([ids[0], ids[1]], request.scope, &allowed)
             .map_err(|_| Error::Storage)?;
@@ -268,7 +268,11 @@ pub fn preview_current(
         if !worker.matches(expected_worker) {
             return Err(Error::WorkerIdentity);
         }
-        placement::finish((), placement.unchanged(expected_zone, &before), false)?;
+        placement::finish(
+            (),
+            placement.unchanged(expected_zone, &before, &allowed),
+            false,
+        )?;
         decision = Some(permission);
         Ok(fence.is_some_and(|row| row.matches_active(evidence.owner.revision, &digest)))
     })?;

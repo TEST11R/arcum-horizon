@@ -16,10 +16,14 @@ impl PlacementChecks<'_> {
         validate_ids(&self.ids, operation_ids)
     }
 
-    pub(crate) fn before(&self, expected: &Zone) -> Result<Placement, Error> {
+    pub(crate) fn before(
+        &self,
+        expected: &Zone,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Placement, Error> {
         let found = self
             .registry
-            .read(self.ids[0], self.ids[1], &expected.key)
+            .read_while(self.ids[0], self.ids[1], &expected.key, allowed)
             .map_err(|_| Error::Storage)?
             .ok_or(Error::Placement)?;
         if !active_matches(expected, found.active_zone()) {
@@ -28,9 +32,14 @@ impl PlacementChecks<'_> {
         Ok(found)
     }
 
-    pub(crate) fn unchanged(&self, expected: &Zone, before: &Placement) -> bool {
+    pub(crate) fn unchanged(
+        &self,
+        expected: &Zone,
+        before: &Placement,
+        allowed: &dyn Fn() -> bool,
+    ) -> bool {
         matches!(
-            self.registry.read(self.ids[2], self.ids[3], &expected.key),
+            self.registry.read_while(self.ids[2], self.ids[3], &expected.key, allowed),
             Ok(Some(after)) if &after == before && active_matches(expected, after.active_zone())
         )
     }

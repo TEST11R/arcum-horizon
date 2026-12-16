@@ -146,7 +146,7 @@ pub fn assign(
             && wall().is_ok_and(|current| current >= last.replace(current) && valid_at(current))
     };
     let expected_zone = authority.enrollment.zone;
-    let before_placement = placement.before(expected_zone)?;
+    let before_placement = placement.before(expected_zone, &allowed)?;
     let operation = OperationKind::Assign {
         expected_worker,
         revision: evidence.owner.revision,
@@ -167,7 +167,7 @@ pub fn assign(
         &allowed,
     );
     let receipt = outcome(result, allowed())?;
-    let unchanged = placement.unchanged(expected_zone, &before_placement);
+    let unchanged = placement.unchanged(expected_zone, &before_placement, &allowed);
     placement::finish(receipt, unchanged && allowed(), true)
 }
 

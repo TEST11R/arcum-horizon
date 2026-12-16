@@ -618,3 +618,9 @@ and Auth readiness for the same release and canary. Before those probes,
 after a new shutdown request, or on lost scope it returns no observation.
 This is process-local and does not prove crash recovery, graceful drain,
 Sentinel, or whole-product acceptance.
+
+The native catalogue descriptor can be inspected offline for its one
+unambiguous private table binding: row family, exact table ID, column
+count, and positive schema revision. It does not read the signing seed
+or open the socket. It is not evidence of column types, recovered rows,
+or live readiness.

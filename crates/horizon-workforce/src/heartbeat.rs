@@ -158,14 +158,14 @@ pub fn record(
         decision.is_unexpired()
             && wall().is_ok_and(|now| now >= last.replace(now) && fresh(now, pulse))
     };
-    let before_placement = placement.before(enrollment.zone)?;
+    let before_placement = placement.before(enrollment.zone, &allowed)?;
     let entry = registry
         .worker_while([ids[0], ids[1]], worker.zone, worker.id, &allowed)
         .map_err(|_| Error::Storage)?
         .ok_or(Error::WorkerIdentity)?;
     match registry.record_heartbeat(ids[2], entry, id, report, &allowed) {
         Ok(version) if allowed() => {
-            let unchanged = placement.unchanged(enrollment.zone, &before_placement);
+            let unchanged = placement.unchanged(enrollment.zone, &before_placement, &allowed);
             placement::finish(version, unchanged && allowed(), true)
         }
         Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),

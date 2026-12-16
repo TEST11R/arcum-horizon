@@ -68,15 +68,36 @@ impl Registry {
         read_id: [u8; 16],
         zone: &ZoneKey,
     ) -> Result<Option<Placement>, Error> {
+        self.read_while(locate_id, read_id, zone, &|| true)
+    }
+
+    /// Check the caller's live authorization before and after each native read.
+    pub fn read_while(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        zone: &ZoneKey,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<Placement>, Error> {
         read_ids(locate_id, read_id)?;
         let key = scoped(&self.tenant, zone)?;
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
         let Some(row) = self
             .session
             .locate(locate_id, 0, ScalarRef::Text(&key))
             .map_err(read_error)?
         else {
-            return Ok(None);
+            return if allowed() {
+                Ok(None)
+            } else {
+                Err(Error::Rejected)
+            };
         };
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
         let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
         let Outcome::Data { version, bytes } = self
             .session
@@ -85,6 +106,9 @@ impl Registry {
         else {
             return Err(Error::UnexpectedReply);
         };
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
         decode(
             self.origin.clone(),
             zone,
