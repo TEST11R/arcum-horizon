@@ -1,4 +1,4 @@
-//! Root-controlled Sentinel companion preflight. No launch or readiness.
+//! Root-controlled Sentinel companion preflight and bounded local exchange.
 use crate::{
     collector_process::{self, Exchange, REQUEST_LEN, RESPONSE_LEN},
     collector_release::{self, VerifiedCollectorRelease, COLLECTOR_MANIFEST_LEN},
@@ -7,7 +7,14 @@ use crate::{
     release::VerifiedRelease,
 };
 use horizon_core::managed::Instance;
-use std::{io, num::NonZeroU128, path::Path, process::ExitStatus, time::Duration};
+use std::{
+    io,
+    num::NonZeroU128,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::ExitStatus,
+    time::Duration,
+};
 
 pub struct CollectorPaths<'a> {
     pub manifest: &'a Path,
@@ -54,7 +61,7 @@ impl CollectorPackage {
     }
 
     /// Operate only the held verified binary with fixed empty arguments and
-    /// an operator-owned private working directory. The response is framed,
+    /// a service-account-owned private working directory. The response is framed,
     /// not authenticated or committed; send it to the existing Sentinel verifier.
     pub fn collect(
         &mut self,
@@ -66,7 +73,7 @@ impl CollectorPackage {
             crate::fresh_ids().map_err(|_| io::Error::other("collector identity unavailable"))?;
         let run_id = NonZeroU128::new(u128::from_ne_bytes(id))
             .ok_or(io::Error::other("collector identity unavailable"))?;
-        let cwd = private(state, true)?;
+        let cwd = collector_state(state)?;
         let command = self.executable.command(
             Instance {
                 digest: self.digest(),
@@ -85,5 +92,45 @@ impl CollectorPackage {
 
     pub fn digest(&self) -> [u8; 32] {
         self.executable.digest()
+    }
+}
+
+/// A managed companion may use only state owned by its own service user.
+pub(crate) fn collector_state(path: &Path) -> io::Result<PathBuf> {
+    let path = private(path, true)?;
+    let metadata = std::fs::symlink_metadata(&path)?;
+    if !owned_private_directory(&metadata, rustix::process::geteuid().as_raw()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "collector state is not private to the service account",
+        ));
+    }
+    Ok(path)
+}
+
+fn owned_private_directory(metadata: &std::fs::Metadata, uid: u32) -> bool {
+    metadata.is_dir() && metadata.mode() & 0o077 == 0 && metadata.uid() == uid
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::DirBuilderExt};
+
+    #[test]
+    fn requires_private_state_owned_by_the_service_uid() {
+        let [id, _] = crate::fresh_ids().unwrap();
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("hz-collector-owner-{}", u128::from_ne_bytes(id)));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let result = collector_state(&path);
+        let md = fs::symlink_metadata(&path).unwrap();
+        fs::remove_dir(path).unwrap();
+        assert!(result.is_ok());
+        let uid = rustix::process::geteuid().as_raw();
+        assert!(owned_private_directory(&md, uid));
+        assert!(!owned_private_directory(&md, uid ^ 1));
     }
 }

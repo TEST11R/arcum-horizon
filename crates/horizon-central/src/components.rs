@@ -215,7 +215,7 @@ impl NativeLabPaths {
     pub fn open(deployment: &Path, enrollment: &Path, collector_state: &Path) -> io::Result<Self> {
         let deployment = private(deployment, true)?;
         let enrollment = private(enrollment, false)?;
-        let collector_state = private(collector_state, true)?;
+        let collector_state = crate::collector_package::collector_state(collector_state)?;
         if enrollment.file_name() != Some(std::ffi::OsStr::new("connection"))
             || collector_state.starts_with(&deployment)
             || deployment.starts_with(&collector_state)
@@ -253,7 +253,7 @@ impl NativeLabPaths {
     }
 
     pub fn checked_collector_state(&self) -> io::Result<&Path> {
-        private(&self.collector_state, true)?;
+        crate::collector_package::collector_state(&self.collector_state)?;
         Ok(&self.collector_state)
     }
 }
@@ -1061,6 +1061,10 @@ mod tests {
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let scope = NativeLabPaths::open(&database, &enrollment, &collector).unwrap();
+        assert_eq!(scope.checked_collector_state().unwrap(), collector);
+        fs::set_permissions(&collector, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(scope.checked_collector_state().is_err());
+        fs::set_permissions(&collector, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(scope.checked_enrollment().is_err());
         assert!(scope
             .check_opened_socket(&enrollment.with_file_name("nsoe.sock"))
