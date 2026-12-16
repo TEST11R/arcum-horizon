@@ -624,3 +624,9 @@ unambiguous private table binding: row family, exact table ID, column
 count, and positive schema revision. It does not read the signing seed
 or open the socket. It is not evidence of column types, recovered rows,
 or live readiness.
+
+`verify_private_backup` checks opaque native backup bytes against the
+operator's independent length and SHA-256 pin without printing contents.
+It requires exact private file custody, refuses aliases and observes a
+stable file identity across the read. It does not authenticate the
+engine envelope, authorize restore or certify the data inside.
