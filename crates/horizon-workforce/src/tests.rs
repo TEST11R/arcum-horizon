@@ -492,6 +492,50 @@ fn auth_target_separates_principal_approval_budget_and_lease() {
 }
 
 #[test]
+fn preview_auth_resource_changes_with_worker_key_and_heartbeat() {
+    fixture(|authority, evidence, request| {
+        let principal = name("issuer");
+        let base = preview_resource(&authority, &evidence, &request, &principal).unwrap();
+        let new_key = [43; 32];
+        let changed = Authority {
+            enrollment: heartbeat::Enrollment {
+                public_key: &new_key,
+                ..authority.enrollment
+            },
+            ..authority
+        };
+        assert_ne!(
+            preview_resource(&changed, &evidence, &request, &principal).unwrap(),
+            base
+        );
+        let worker = Worker {
+            heartbeat: Some(request.worker.heartbeat.unwrap() + 1),
+            ..*request.worker
+        };
+        let fresh = Request {
+            worker: &worker,
+            ..request
+        };
+        assert_ne!(
+            preview_resource(&authority, &evidence, &fresh, &principal).unwrap(),
+            base
+        );
+        let worker = Worker {
+            heartbeat: None,
+            ..worker
+        };
+        let missing = Request {
+            worker: &worker,
+            ..fresh
+        };
+        assert_eq!(
+            preview_resource(&authority, &evidence, &missing, &principal),
+            Err(Error::WorkerIdentity)
+        );
+    });
+}
+
+#[test]
 fn receipt_reference_is_stable_and_exact_even_after_revocation() {
     fixture(|mut authority, evidence, request| {
         let principal = name("issuer");

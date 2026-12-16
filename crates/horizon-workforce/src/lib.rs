@@ -215,6 +215,44 @@ fn request_digest(approval: [u8; 32], principal: &Name, request: &Request<'_>) -
         .expect("SHA-256 length")
 }
 
+/// Compute the one-shot preview Auth resource from the independently pinned
+/// worker enrollment and the exact heartbeat timestamp used for admission.
+pub fn preview_resource(
+    authority: &Authority<'_>,
+    evidence: &Evidence<'_>,
+    request: &Request<'_>,
+    principal: &Name,
+) -> Result<[u8; 32], Error> {
+    if request.scope != evidence.owner.scope
+        || request.worker.id != &request.scope.worker
+        || request.worker.zone != &request.scope.app.zone
+    {
+        return Err(Error::WorkerIdentity);
+    }
+    let approval = commitment(
+        evidence.owner,
+        request.worker.definition,
+        authority,
+        evidence.signature,
+    )?;
+    let worker = heartbeat::expected(authority, request.worker)?;
+    Ok(preview_digest(approval, principal, request, worker))
+}
+
+fn preview_digest(
+    approval: [u8; 32],
+    principal: &Name,
+    request: &Request<'_>,
+    worker: horizon_store::worker_approval::worker::ExpectedWorker,
+) -> [u8; 32] {
+    let mut hash = ring::digest::Context::new(&SHA256);
+    hash.update(b"HZWPV002");
+    hash.update(&request_digest(approval, principal, request));
+    hash.update(&worker.identity);
+    hash.update(&worker.signed_at.to_be_bytes());
+    hash.finish().as_ref().try_into().expect("SHA-256 length")
+}
+
 /// A failed authorization, stale observation or backward clock closes this
 /// operation permanently. A subsequent clock reading cannot revive it.
 struct LiveGuard {
@@ -268,7 +306,7 @@ pub fn preview_current(
     let expected_worker = heartbeat::expected(authority, request.worker)?;
     let mut decision = None;
     let result = checked_read(authority, evidence, request, wall, |digest| {
-        let resource = request_digest(digest, credentials.principal, request);
+        let resource = preview_digest(digest, credentials.principal, request, expected_worker);
         let permission = credentials
             .client
             .workforce_authorize(
