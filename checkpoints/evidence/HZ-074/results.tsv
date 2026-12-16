@@ -1,0 +1,8 @@
+check	exit	observed
+missing-digest	2	no fixture started
+malformed-digest	2	no fixture started
+mismatched-digest	2	no fixture started
+pinned-engine	0	53 Rust tests, strict Clippy, real schema-only test
+offline	0	catalogue-offline-restored-schema-exact-and-still-not-active
+offline	0	HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving or application-row operations)
+live	not-run	No listener or data rows
