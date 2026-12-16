@@ -157,6 +157,10 @@ if [ "$mode" = --schema-only ]; then
         END { if (NR != 2 || !migrated) exit 1 }
     '
     echo "catalogue-offline-nullable-migration-keeps-table-identity-and-denies-cutover"
+    ambiguous=$("$SSDB_BIN" enroll "$db" offlinemixed private)
+    "$SSDB_BIN" table "$db" offlinemixed create horizon-services "!text" integer integer bytes integer boolean >/dev/null
+    "$SSDB_BIN" table "$db" offlinemixed create horizon-members "!text" integer integer bytes integer boolean text >/dev/null
+    "$probe" schema-ambiguous-denied "$ambiguous"
     echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving, reads or writes tested)"
     exit 0
 fi

@@ -69,6 +69,25 @@ fn run() -> Result<(), Error> {
         println!("{} {}", binding.id, binding.revision);
         return Ok(());
     }
+    if action == "schema-ambiguous-denied" {
+        let tenant = key.app.zone.tenant;
+        let session = Session::open(&endpoint).map_err(|_| Error::Unavailable)?;
+        for (name, columns) in [(TABLE, 6), (horizon_store::MEMBERSHIP_TABLE, 7)] {
+            assert!(session.endpoint().tables.iter().any(|table| {
+                table.name == name && table.columns == columns && table.revision > 0
+            }));
+        }
+        assert!(matches!(
+            Store::open(tenant.clone(), &endpoint),
+            Err(Error::Schema)
+        ));
+        assert!(matches!(
+            Store::open_membership(tenant, &endpoint),
+            Err(Error::Schema)
+        ));
+        println!("catalogue-mixed-valid-layouts-denied");
+        return Ok(());
+    }
     if action.starts_with("gateway-") {
         return gateway_run(&action, &endpoint);
     }
