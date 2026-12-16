@@ -48,3 +48,98 @@ impl RateWindow {
         Ok(())
     }
 }
+
+use crate::gateway_manifest::RouteManifest;
+use horizon_core::{catalogue::Name, gateway::RequestKey};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+const MAX_ROUTE_BUCKETS: usize = 128;
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Scope {
+    owner: Name,
+    request: RequestKey,
+}
+
+struct Bucket {
+    latest_revision: u64,
+    digest: [u8; 32],
+    rate: RateWindow,
+    in_flight: u16,
+}
+
+/// One controller must be shared by the local worker pool. Creating another
+/// controller or restarting does not preserve these local counters.
+#[derive(Default)]
+pub struct GatewayBudget {
+    buckets: Mutex<BTreeMap<Scope, Arc<Mutex<Bucket>>>>,
+}
+
+/// Non-cloneable slot for local accounting across completion or cancellation.
+/// It grants neither application access nor permission to send a packet.
+pub struct BudgetSlot {
+    bucket: Arc<Mutex<Bucket>>,
+}
+
+impl Drop for BudgetSlot {
+    fn drop(&mut self) {
+        // Poisoned state already denies new attempts. Never reopen it.
+        if let Ok(mut bucket) = self.bucket.lock() {
+            bucket.in_flight = bucket.in_flight.saturating_sub(1);
+        }
+    }
+}
+
+impl GatewayBudget {
+    /// Local accounting under caller-provided manifest shape only. Route
+    /// attestation and request checks are independent prerequisites.
+    pub fn account(&self, manifest: &RouteManifest, now_ms: u64) -> Result<BudgetSlot, Error> {
+        let digest = manifest.digest().map_err(|_| Error::Configuration)?;
+        let route = &manifest.route;
+        let scope = Scope {
+            owner: route.owner.clone(),
+            request: route.request.clone(),
+        };
+        let bucket = {
+            let mut buckets = self.buckets.lock().map_err(|_| Error::Unavailable)?;
+            if let Some(existing) = buckets.get(&scope) {
+                Arc::clone(existing)
+            } else {
+                if buckets.len() >= MAX_ROUTE_BUCKETS {
+                    return Err(Error::Capacity);
+                }
+                let new = Arc::new(Mutex::new(Bucket {
+                    latest_revision: route.revision,
+                    digest,
+                    rate: RateWindow::default(),
+                    in_flight: 0,
+                }));
+                buckets.insert(scope, Arc::clone(&new));
+                new
+            }
+        };
+        {
+            let mut state = bucket.lock().map_err(|_| Error::Unavailable)?;
+            if route.revision < state.latest_revision
+                || (route.revision == state.latest_revision && digest != state.digest)
+            {
+                return Err(Error::WrongRevision);
+            }
+            // A newer configuration is pinned on observation, even if its
+            // tighter limits deny admission. A rollout cannot reset usage.
+            state.latest_revision = route.revision;
+            state.digest = digest;
+            if state.in_flight >= manifest.limits.in_flight {
+                return Err(Error::Busy);
+            }
+            state
+                .rate
+                .admit(now_ms, manifest.limits.requests_per_minute)?;
+            state.in_flight += 1;
+        }
+        Ok(BudgetSlot { bucket })
+    }
+}
