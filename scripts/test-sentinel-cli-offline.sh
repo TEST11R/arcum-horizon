@@ -22,3 +22,12 @@ printf '%s\n' "$sample" | awk '
     END { if (NR != 1 || !valid) exit 1 }
 '
 printf '%s\n' 'sentinel-real-local-kernel-sample-verified'
+umask 077
+work=$(mktemp -d /tmp/hz-sentinel-cli.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+unavailable=$("$sentinel" posture "$work/absent.connection")
+printf '%s\n' "$unavailable" | grep -Fxq 'host Up'
+printf '%s\n' "$unavailable" | grep -Fxq 'store Down'
+printf '%s\n' 'sentinel-store-unavailable-does-not-zero-local-host-signal'
