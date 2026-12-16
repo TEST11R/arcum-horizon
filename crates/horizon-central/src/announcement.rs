@@ -5,7 +5,7 @@ use horizon_auth::{Proofs, PublishDecision};
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey};
 pub use horizon_store::nonce::ReceiptState;
 use horizon_store::{
-    publication::{Publication, Target},
+    publication::{BatchEntry, Publication, Target, MAX_PUBLICATIONS},
     Manifest,
 };
 use ring::{
@@ -13,6 +13,7 @@ use ring::{
     signature::{UnparsedPublicKey, ED25519},
 };
 use std::{
+    collections::BTreeSet,
     num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -58,6 +59,20 @@ pub struct Committed {
 pub struct PublicationRows {
     pub create_service: Option<NonZeroU64>,
     pub receipt: NonZeroU64,
+}
+
+/// Each signed entry requires its own exact publish decision.
+pub struct BatchItem<'a> {
+    pub announcement: &'a Announcement<'a>,
+    pub signature: &'a [u8; 64],
+    pub proofs: Proofs<'a>,
+    pub rows: PublicationRows,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct BatchCommitted {
+    pub entries: usize,
+    pub generation: u64,
 }
 
 impl Announcement<'_> {
@@ -211,6 +226,83 @@ impl Catalogue {
         )
     }
 
+    /// Publish a bounded, explicit same-app delta. All entries must verify
+    /// and hold current individual publish decisions at submission. There is
+    /// one native commit; a failed receipt read does not permit resubmission.
+    pub fn publish_metadata_batch(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        items: &[BatchItem<'_>],
+    ) -> Result<BatchCommitted, Error> {
+        let publications = verify_batch(&self.tenant, publisher, items, now()?)?;
+        let ids = allocate_batch_ids(items.len())?;
+        let mut permits = Vec::with_capacity(items.len());
+        let mut current_rows = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let announcement = item.announcement;
+            let decision = self.authorize_publication(
+                publisher,
+                token,
+                Proofs {
+                    introspect: item.proofs.introspect,
+                    authorize: item.proofs.authorize,
+                },
+                announcement.key,
+            )?;
+            require_live(|| Ok(decision.is_unexpired() && announcement.live_at(now()?)))?;
+            let current_row = if item.rows.create_service.is_none() {
+                self.store
+                    .read(ids[4 * i], ids[4 * i + 1], announcement.key)
+                    .map_err(storage_error)?
+                    .filter(|row| row.active() && is_next(row.revision(), announcement.revision))
+                    .ok_or(Error::RevisionConflict)
+                    .map(Some)?
+            } else {
+                None
+            };
+            permits.push(decision);
+            current_rows.push(current_row);
+        }
+        let entries = items
+            .iter()
+            .zip(&publications)
+            .zip(&current_rows)
+            .map(|((item, publication), row)| {
+                let target = match (item.rows.create_service, row.as_ref()) {
+                    (Some(id), None) => Target::Create(id),
+                    (None, Some(row)) => Target::Revise(row),
+                    _ => return Err(Error::RevisionConflict),
+                };
+                Ok(BatchEntry {
+                    target,
+                    nonce_row: item.rows.receipt,
+                    publication,
+                    manifest: item.announcement.manifest,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (item, permit) in items.iter().zip(&permits) {
+            require_live(|| Ok(permit.is_unexpired() && item.announcement.live_at(now()?)))?;
+        }
+        let generation = self
+            .store
+            .commit_publication_batch(ids[4 * items.len()], &entries)
+            .map_err(storage_error)?;
+        for (i, publication) in publications.iter().enumerate() {
+            confirm_receipt(
+                self.store
+                    .inspect_publication(ids[4 * i + 2], ids[4 * i + 3], publication),
+                generation,
+                publication.revision,
+            )?;
+        }
+        Ok(BatchCommitted {
+            entries: items.len(),
+            generation,
+        })
+    }
+
     /// Reconcile an exact historical signed object with a fresh Auth decision.
     /// The announcement no longer needs to be within its write window. No
     /// result of this read establishes current service state or allows replay.
@@ -268,6 +360,61 @@ fn publication_ids() -> Result<[[u8; 16]; 5], Error> {
     let ids = [a, b, c, d, e];
     if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
         return Err(Error::Unavailable);
+    }
+    Ok(ids)
+}
+
+fn verify_batch<'a>(
+    tenant: &Name,
+    publisher: &PublisherBinding,
+    items: &'a [BatchItem<'a>],
+    now: u64,
+) -> Result<Vec<Publication<'a>>, Error> {
+    if !(1..=MAX_PUBLICATIONS).contains(&items.len()) {
+        return Err(Error::Denied);
+    }
+    let mut nonces = BTreeSet::new();
+    let mut services = BTreeSet::new();
+    let mut rows = BTreeSet::new();
+    let mut proofs = BTreeSet::new();
+    let mut publications = Vec::with_capacity(items.len());
+    for item in items {
+        let announcement = item.announcement;
+        let publication = announcement.verify(tenant, publisher, item.signature, now)?;
+        if !nonces.insert(publication.nonce)
+            || !services.insert(publication.service.service.as_str())
+            || (publication.revision == 1) != item.rows.create_service.is_some()
+            || !rows.insert(item.rows.receipt)
+            || item
+                .rows
+                .create_service
+                .is_some_and(|row| !rows.insert(row))
+        {
+            return Err(Error::RevisionConflict);
+        }
+        for proof in [item.proofs.introspect, item.proofs.authorize] {
+            let proof = proof.ok_or(Error::Denied)?;
+            if !proofs.insert(proof) {
+                return Err(Error::Denied);
+            }
+        }
+        publications.push(publication);
+    }
+    Ok(publications)
+}
+
+fn allocate_batch_ids(entries: usize) -> Result<Vec<[u8; 16]>, Error> {
+    if !(1..=MAX_PUBLICATIONS).contains(&entries) {
+        return Err(Error::Denied);
+    }
+    let mut ids = Vec::with_capacity(entries * 4 + 1);
+    for _ in 0..entries * 4 + 1 {
+        let mut id = [0; 16];
+        getrandom::fill(&mut id).map_err(|_| Error::Unavailable)?;
+        if id == [0; 16] || ids.contains(&id) {
+            return Err(Error::Unavailable);
+        }
+        ids.push(id);
     }
     Ok(ids)
 }
