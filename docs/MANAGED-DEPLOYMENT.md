@@ -396,3 +396,8 @@ its own.
 A supervisor can also bound a probe by an independent monotonic deadline.
 When observed at or after that deadline, the probe and dependent readiness
 are cleared. Rewinding a passed-in observation time cannot restore them.
+
+Managed Auth readiness cannot outlive the upstream read decision used by
+its canary. At recording, Central pins both the upstream wall-time limit
+and a steady-clock deadline for its remaining lifetime. Either can expire
+the evidence. This is not a new revocation check.

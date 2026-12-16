@@ -658,8 +658,11 @@ impl Auth {
         if !decision.is_unexpired() {
             return Err(AuthProbeError::Auth(Denial::Expired));
         }
+        let valid_until = decision
+            .valid_until()
+            .ok_or(AuthProbeError::Auth(Denial::Expired))?;
         supervisor
-            .record_probe(
+            .record_authorized_probe_until(
                 Component::Auth,
                 Probe {
                     instance,
@@ -670,6 +673,7 @@ impl Auth {
                         native_store_round_trip: true,
                     },
                 },
+                valid_until,
             )
             .map_err(AuthProbeError::Supervisor)
     }

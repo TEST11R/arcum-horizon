@@ -7,7 +7,7 @@ use std::{
     io,
     num::NonZeroU128,
     process::{Child, ExitStatus},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 
 #[derive(Debug)]
@@ -36,11 +36,38 @@ enum StopState {
     Unconfirmed,
 }
 
+#[derive(Clone, Copy)]
+struct ProbeDeadline {
+    monotonic: Instant,
+    wall: Option<SystemTime>,
+}
+
+impl ProbeDeadline {
+    fn for_authorization(
+        monotonic: Instant,
+        wall: SystemTime,
+        validity: SystemTime,
+    ) -> Option<Self> {
+        let remaining = validity.duration_since(wall).ok()?;
+        if remaining.is_zero() {
+            return None;
+        }
+        Some(Self {
+            monotonic: monotonic.checked_add(remaining)?,
+            wall: Some(validity),
+        })
+    }
+
+    fn expired(self, observed_at: Instant, wall: SystemTime) -> bool {
+        observed_at >= self.monotonic || self.wall.is_some_and(|until| wall >= until)
+    }
+}
+
 struct Owned {
     child: Child,
     instance: Instance,
     probe: Option<Probe>,
-    probe_deadline: Option<Instant>,
+    probe_deadline: Option<ProbeDeadline>,
     last_probe_ms: Option<u64>,
     stop: StopState,
 }
@@ -233,6 +260,27 @@ impl Supervisor {
         probe: Probe,
         deadline: Instant,
     ) -> Result<(), Error> {
+        self.install_probe(
+            component,
+            probe,
+            Some(ProbeDeadline {
+                monotonic: deadline,
+                wall: None,
+            }),
+        )
+    }
+
+    /// Apply the exact upstream Auth end time and also its remaining lifetime
+    /// on the steady clock, so adjusting either clock cannot extend it.
+    pub(crate) fn record_authorized_probe_until(
+        &mut self,
+        component: Component,
+        probe: Probe,
+        valid_until: SystemTime,
+    ) -> Result<(), Error> {
+        let deadline =
+            ProbeDeadline::for_authorization(Instant::now(), SystemTime::now(), valid_until)
+                .ok_or(Error::StaleInstance)?;
         self.install_probe(component, probe, Some(deadline))
     }
 
@@ -240,9 +288,9 @@ impl Supervisor {
         &mut self,
         component: Component,
         probe: Probe,
-        deadline: Option<Instant>,
+        deadline: Option<ProbeDeadline>,
     ) -> Result<(), Error> {
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        if deadline.is_some_and(|deadline| deadline.expired(Instant::now(), SystemTime::now())) {
             return Err(Error::StaleInstance);
         }
         if self.shutting_down {
@@ -361,12 +409,13 @@ impl Supervisor {
     }
 
     fn observe_with_clock(&mut self, observed_at: Instant) -> [Observation; 4] {
+        let wall = SystemTime::now();
         for component in Component::ALL {
             let expired = match &mut self.slots[component as usize] {
                 Slot::Owned(owned)
                     if owned
                         .probe_deadline
-                        .is_some_and(|deadline| observed_at >= deadline) =>
+                        .is_some_and(|deadline| deadline.expired(observed_at, wall)) =>
                 {
                     owned.probe_deadline = None;
                     owned.probe.take().is_some()
@@ -449,6 +498,19 @@ mod tests {
             // Child waits for an explicit close or its parent's exit.
             io::stdin().read_to_end(&mut Vec::new()).unwrap();
         }
+    }
+
+    #[test]
+    fn authorization_deadline_uses_the_earlier_clock() {
+        let now = Instant::now();
+        let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(20);
+        let remaining = Duration::from_millis(60);
+        let validity = wall + remaining;
+        let deadline = ProbeDeadline::for_authorization(now, wall, validity).unwrap();
+        assert!(!deadline.expired(now, wall));
+        assert!(deadline.expired(now, validity));
+        assert!(deadline.expired(now + remaining, wall - Duration::from_secs(1)));
+        assert!(ProbeDeadline::for_authorization(now, validity, validity).is_none());
     }
 
     #[test]
