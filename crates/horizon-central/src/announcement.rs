@@ -393,6 +393,49 @@ impl Catalogue {
         })
     }
 
+    /// Inspect the immutable receipt for an exact signed fenced delta.
+    /// All item signatures and fresh exact Auth decisions are required.
+    /// Allocator rows are not used. Expired signed windows do not block
+    /// inspection, and no result permits replay or proves current service state.
+    pub fn inspect_fenced_batch(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        items: &[BatchItem<'_>],
+        envelope: &BatchEnvelope<'_>,
+        signature: &[u8; 64],
+    ) -> Result<ReceiptState, Error> {
+        if !(1..=MAX_FENCED_PUBLICATIONS).contains(&items.len()) {
+            return Err(Error::Denied);
+        }
+        let announcements: Vec<_> = items.iter().map(|item| item.announcement).collect();
+        let revision = envelope.verify(&self.tenant, publisher, signature, &announcements)?;
+        let mut proofs = BTreeSet::new();
+        for item in items {
+            item.announcement
+                .verify_signed(&self.tenant, publisher, item.signature)?;
+            distinct_proofs(&mut proofs, &item.proofs)?;
+        }
+        let mut permits = Vec::with_capacity(items.len());
+        for item in items {
+            permits.push(self.authorize_publication(
+                publisher,
+                token,
+                Proofs {
+                    introspect: item.proofs.introspect,
+                    authorize: item.proofs.authorize,
+                },
+                item.announcement.key,
+            )?);
+        }
+        let live = || Ok(permits.iter().all(PublishDecision::is_unexpired));
+        require_live(live)?;
+        let [locate, read] = fresh_ids().map_err(|_| Error::Unavailable)?;
+        let receipt = self.store.inspect_batch_revision(locate, read, &revision);
+        require_live(live)?;
+        receipt.map_err(storage_error)
+    }
+
     /// Reconcile an exact historical signed object with a fresh Auth decision.
     /// The announcement no longer needs to be within its write window. No
     /// result of this read establishes current service state or allows replay.
@@ -553,15 +596,19 @@ fn verify_batch<'a>(
         {
             return Err(Error::RevisionConflict);
         }
-        for proof in [item.proofs.introspect, item.proofs.authorize] {
-            let proof = proof.ok_or(Error::Denied)?;
-            if !proofs.insert(proof) {
-                return Err(Error::Denied);
-            }
-        }
+        distinct_proofs(&mut proofs, &item.proofs)?;
         publications.push(publication);
     }
     Ok(publications)
+}
+
+fn distinct_proofs<'a>(seen: &mut BTreeSet<&'a str>, proofs: &Proofs<'a>) -> Result<(), Error> {
+    for proof in [proofs.introspect, proofs.authorize] {
+        if !seen.insert(proof.ok_or(Error::Denied)?) {
+            return Err(Error::Denied);
+        }
+    }
+    Ok(())
 }
 
 fn allocate_batch_ids(entries: usize, fenced: bool) -> Result<Vec<[u8; 16]>, Error> {

@@ -99,3 +99,103 @@ impl BatchEnvelope<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::{
+        advisory::OperationName,
+        catalogue::{Protocol, ServiceKey, ZoneKey},
+    };
+    use horizon_store::Manifest;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn envelope_binds_revision_and_exact_member_set_independent_of_order() {
+        let n = |value| Name::parse(value).unwrap();
+        let app = AppKey {
+            zone: ZoneKey {
+                tenant: n("owner"),
+                zone: n("eu"),
+            },
+            app: n("shop"),
+            deployment: n("one"),
+        };
+        let key = ServiceKey {
+            app: app.clone(),
+            service: n("first"),
+        };
+        let second = ServiceKey {
+            app: app.clone(),
+            service: n("second"),
+        };
+        let manifest = Manifest {
+            protocol: Protocol::Http,
+            operations: [OperationName::parse("GET /").unwrap()].into(),
+            max_payload_bytes: 64,
+        };
+        let a = Announcement {
+            key: &key,
+            manifest: &manifest,
+            revision: 1,
+            issued_at: 100,
+            expires_at: 145,
+            nonce: [1; 16],
+        };
+        let b = Announcement {
+            key: &second,
+            nonce: [2; 16],
+            ..a
+        };
+        let envelope = BatchEnvelope {
+            app: &app,
+            revision: 3,
+            issued_at: 100,
+            expires_at: 145,
+        };
+        let sign = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
+        let publisher = PublisherBinding {
+            app: app.clone(),
+            principal: n("publisher"),
+            signing_key: sign.public_key().as_ref().try_into().unwrap(),
+        };
+        let signed = sign.sign(
+            &envelope
+                .signing_bytes(&publisher.principal, &[&a, &b])
+                .unwrap(),
+        );
+        let signature = signed.as_ref().try_into().unwrap();
+        assert!(envelope
+            .verify(&n("owner"), &publisher, signature, &[&b, &a])
+            .is_ok());
+        assert!(envelope
+            .verify(&n("owner"), &publisher, signature, &[&a])
+            .is_err());
+        assert!(envelope
+            .verify(&n("owner"), &publisher, signature, &[&a, &a])
+            .is_err());
+        assert!(envelope
+            .verify(&n("foreign"), &publisher, signature, &[&a, &b])
+            .is_err());
+        let new = BatchEnvelope {
+            revision: 4,
+            ..envelope
+        };
+        assert!(new
+            .verify(&n("owner"), &publisher, signature, &[&a, &b])
+            .is_err());
+        let modified = Announcement { revision: 2, ..b };
+        assert!(envelope
+            .verify(&n("owner"), &publisher, signature, &[&a, &modified])
+            .is_err());
+        let mut foreign = second.clone();
+        foreign.app.deployment = n("other");
+        let foreign = Announcement { key: &foreign, ..b };
+        assert!(envelope
+            .signing_bytes(&publisher.principal, &[&a, &foreign])
+            .is_err());
+        assert!(envelope.live_at(95));
+        assert!(!envelope.live_at(94));
+        assert!(!envelope.live_at(145));
+    }
+}
