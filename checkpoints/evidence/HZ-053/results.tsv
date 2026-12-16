@@ -1,0 +1,13 @@
+stage	command	exit	result
+sync	verified exact GitHub head/tree and local sources	0	parent 57e4a2aee05fc702b56d1c93a7dba8d7cb529ee6; tree f4c77663613164bd61f29364fadd6aa853e3ff44
+initial-style	strict Central Clippy with test helper after tests	101	relocated cfg(test) fixture helper above the test module, no runtime logic changed; reran
+dependency	inspect preceding locked HTTP package	0	http 1.6.0 was already pinned transitively; add only direct Central edge, no new package or parser
+intermediate-1	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 304f83ae32a029594c4d3efde97dfae3299d69a4b95aa7586fe91b3de6334383
+intermediate-2	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 cb75bf9edf78a81daf78085dc0a8a8bd260d4669ff442149155b605c7e34b25a
+intermediate-3	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 97a1265a1ee30d0e28399c3d3e04713537d96d506da982033db23744762ec70e
+intermediate-4	temporary exact Central runner through strict Clippy	0	compiled and linted; SHA256 369536c79fe11f1f3b5d05e24f58e2266a33e9f9ed436c3449247ecd4398f28b
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	58 Rust tests, 1 live descriptor ignored, strict Clippy, 34 Auth TLS cases; SHA256 59f2c32e784e7125e87ff0f02adcfb8a65ae4d7b9cc0f80ad8e46d33c3c1596a
+core	sh scripts/build-local.sh	0	33 Rust tests and offline workspace build; SHA256 4718a31949e4d10c78c94ffd3182e0aec7a6f43f45a98e898ed6c30d34ecb805
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	24 Rust tests, compatibility Clippy/format, local signed collector-pipe proof; SHA256 9d3126d229c2cb09b22272523a42b5a21bd75dce976805acee25da91a64b6140
+syntax	rustfmt --check; git diff --check	0	final Rust formatting and patch validation
+live	not run	n/a	sandbox only; no live SSDB/Auth, TLS peer, request forwarding, provider or deployment; 0/11

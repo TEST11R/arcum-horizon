@@ -184,3 +184,24 @@ not a transfer token, durable replay guard, actual HTTP probe producer,
 revocation fence for downstream transfer, or permission to forward.
 The application, trusted transport and runtime resource limits remain
 separate. No connection to a provider or public listener was created.
+
+### Checked HTTP request metadata (HZ-053)
+
+The pure adapter boundary uses the existing locked Rust HTTP types. It
+accepts one canonical HTTP/1.1 origin-form request key, exactly one Host,
+and a matching service name from independently authenticated TLS facts.
+Absolute targets, query/upgrade/forwarded-header inputs, alternate methods,
+and ambiguous body framing are denied under this intentionally narrow
+profile. A request cannot supply proxy identity or routing hints.
+
+The boundary bounds normalized header size and checks one canonical content
+length against the trusted transport's counted bytes, approved body limit,
+and request deadline. A counted request is bound to the exact approved
+native route digest before the Sentinel advisory path can consume it. It
+retains no raw Authorization, Cookie, or forwarded data in its result.
+
+These checks happen over already parsed headers and observed body metadata.
+Any future transport must enforce raw head/body limits before allocating or
+buffering input, establish the actual TLS identity, implement the signed
+rate/concurrency limits, and independently authorize application access.
+There is no listener, HTTP forwarding, or provider configuration.

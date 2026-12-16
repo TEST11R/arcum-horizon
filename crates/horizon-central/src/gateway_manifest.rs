@@ -262,6 +262,41 @@ impl<'a> ApprovedManifest<'a> {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_publication(config: &RouteManifest, now_ms: u64) -> PublishedConfig<'_> {
+    use horizon_core::gateway_fence::{GatewayFence, RouteKey};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    let key = Ed25519KeyPair::from_seed_unchecked(&[89; 32]).unwrap();
+    let record = config.approval_record().unwrap();
+    let approval = ApprovedManifest::verify(
+        config,
+        key.public_key().as_ref().try_into().unwrap(),
+        key.sign(&record).as_ref(),
+    )
+    .unwrap();
+    let route = &config.route;
+    let fence = GatewayFence::reserve(
+        route.request.host.clone(),
+        route.owner.clone(),
+        1,
+        route.expires_at_ms,
+        now_ms,
+    )
+    .unwrap()
+    .publish(
+        RouteKey {
+            method: route.request.method,
+            path: route.request.path.clone(),
+        },
+        route.revision,
+        approval.digest(),
+        now_ms,
+    )
+    .unwrap();
+    approval.at_fence(&fence, now_ms).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use horizon_core::{

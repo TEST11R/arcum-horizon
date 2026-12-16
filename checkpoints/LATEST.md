@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-052
+# Current checkpoint: HZ-053
 
-See [HZ-052](HZ-052.md) and [test evidence](evidence/HZ-052/results.tsv).
-The local gateway candidate policy can use exact current Sentinel
-application-readiness evidence. Live application probing, forwarding,
-native runtime verification and formal acceptance (0/11) remain open.
+See [HZ-053](HZ-053.md) and [test evidence](evidence/HZ-053/results.tsv).
+Checked ingress binds exact HTTP framing and observed bounds to a current
+approved route before local Sentinel advice. There is no live forwarding.
+Formal acceptance remains 0/11.

@@ -282,3 +282,177 @@ impl PublishedRequest<'_> {
         Ok((self.published, key, ingress))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway_manifest::{fixture_publication, Exposure, Limits, RouteManifest};
+    use horizon_core::{
+        catalogue::{AppKey, Protocol, ServiceKey, ZoneKey},
+        gateway::{RouteSpec, RouteState},
+    };
+    use http::{HeaderValue, Request};
+
+    fn name(value: &str) -> Name {
+        Name::parse(value).unwrap()
+    }
+
+    fn peer() -> TrustedIngress {
+        TrustedIngress::from_authenticated_tls(
+            name("edge"),
+            PublicHost::parse("shop.example.test").unwrap(),
+        )
+    }
+
+    fn parts(uri: &str, host: &str) -> Parts {
+        Request::builder()
+            .method("POST")
+            .version(Version::HTTP_11)
+            .uri(uri)
+            .header(header::HOST, host)
+            .header(header::CONTENT_LENGTH, "3")
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0
+    }
+
+    fn manifest() -> RouteManifest {
+        let owner = name("a");
+        RouteManifest {
+            route: RouteSpec {
+                request: RequestKey {
+                    host: PublicHost::parse("shop.example.test").unwrap(),
+                    path: PublicPath::parse("/items").unwrap(),
+                    method: PublicMethod::Post,
+                },
+                owner: owner.clone(),
+                revision: 1,
+                state: RouteState::Published,
+                expires_at_ms: 5_000,
+                ingress: name("edge"),
+                protocol: Protocol::Http,
+                service_revision: 2,
+                primary: ServiceKey {
+                    app: AppKey {
+                        zone: ZoneKey {
+                            tenant: owner,
+                            zone: name("eu"),
+                        },
+                        app: name("shop"),
+                        deployment: name("one"),
+                    },
+                    service: name("items"),
+                },
+                read_replicas: vec![],
+                max_body_bytes: 3,
+            },
+            exposure: Exposure::AppAuthenticated {
+                policy: name("customers"),
+            },
+            limits: Limits {
+                header_bytes: 512,
+                timeout_ms: 100,
+                in_flight: 8,
+                requests_per_minute: 120,
+            },
+        }
+    }
+
+    #[test]
+    fn parser_accepts_only_exact_peer_authority_and_safe_request_framing() {
+        let peer = peer();
+        let valid = || parts("/items", "shop.example.test");
+        assert_eq!(
+            CheckedHead::parse(&valid(), &peer)
+                .unwrap()
+                .declared_body_bytes(),
+            3
+        );
+        assert_eq!(
+            CheckedHead::parse(&parts("/items", "other.example.test"), &peer).err(),
+            Some(Error::TrustedIngress)
+        );
+        for uri in [
+            "https://shop.example.test/items",
+            "/items?limit=2",
+            "/a%2Fb",
+            "//items",
+        ] {
+            assert_eq!(
+                CheckedHead::parse(&parts(uri, "shop.example.test"), &peer).err(),
+                Some(Error::RequestTarget)
+            );
+        }
+        let mut ambiguous = valid();
+        ambiguous
+            .headers
+            .append(header::HOST, HeaderValue::from_static("shop.example.test"));
+        assert_eq!(
+            CheckedHead::parse(&ambiguous, &peer).err(),
+            Some(Error::Authority)
+        );
+        let mut repeated = valid();
+        repeated
+            .headers
+            .append(header::CONTENT_LENGTH, HeaderValue::from_static("3"));
+        assert_eq!(
+            CheckedHead::parse(&repeated, &peer).err(),
+            Some(Error::Body)
+        );
+        for forbidden in [
+            "forwarded",
+            "x-forwarded-host",
+            "transfer-encoding",
+            "connection",
+            "x-http-method-override",
+        ] {
+            let mut head = valid();
+            head.headers
+                .insert(forbidden, HeaderValue::from_static("example"));
+            assert_eq!(CheckedHead::parse(&head, &peer).err(), Some(Error::Header));
+        }
+    }
+
+    #[test]
+    fn counted_request_cannot_move_to_another_published_config_or_outlive_its_deadline() {
+        let config = manifest();
+        let peer = peer();
+        let head = || CheckedHead::parse(&parts("/items", "shop.example.test"), &peer).unwrap();
+        assert_eq!(
+            head().check_manifest(&config, 100, 110, 4).err(),
+            Some(Error::Body)
+        );
+        assert_eq!(
+            head().check_manifest(&config, 100, 110, 2).err(),
+            Some(Error::Body)
+        );
+        assert_eq!(
+            head().check_manifest(&config, 100, 200, 3).err(),
+            Some(Error::Deadline)
+        );
+        assert_eq!(
+            head().check_manifest(&config, 100, 99, 3).err(),
+            Some(Error::Deadline)
+        );
+        let published = fixture_publication(&config, 110);
+        let checked = head()
+            .check_manifest(&config, 100, 110, 3)
+            .unwrap()
+            .bind_publication(&published, 110)
+            .unwrap();
+        assert_eq!(checked.selection(111).unwrap().1, &config.route.request);
+        assert!(checked.selection(200).is_err());
+        let mut other = config.clone();
+        other.limits.timeout_ms += 1;
+        let other = fixture_publication(&other, 110);
+        assert_eq!(
+            head()
+                .check_manifest(&config, 100, 110, 3)
+                .unwrap()
+                .bind_publication(&other, 110)
+                .err(),
+            Some(Error::Policy)
+        );
+    }
+}
