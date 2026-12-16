@@ -176,3 +176,118 @@ fn ordered_changes<'a>(
         [record, change]
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::catalogue::{AppKey, ZoneKey};
+
+    fn service() -> ServiceKey {
+        let name = |n| Name::parse(n).unwrap();
+        ServiceKey {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: name("owner"),
+                    zone: name("EU1"),
+                },
+                app: name("shop"),
+                deployment: name("one"),
+            },
+            service: name("items"),
+        }
+    }
+
+    #[test]
+    fn nonce_keys_are_app_scoped_and_disjoint_from_service_keys() {
+        let service = service();
+        let mut other = service.clone();
+        other.service = Name::parse("notes").unwrap();
+        let tenant = &service.app.zone.tenant;
+        let first = Publication {
+            service: &service,
+            revision: 1,
+            nonce: [1; 16],
+            digest: [2; 32],
+        };
+        let alias = Publication {
+            service: &other,
+            ..first
+        };
+        assert_eq!(receipt_key(tenant, &first), receipt_key(tenant, &alias));
+        assert_ne!(receipt_key(tenant, &first), scoped_key(tenant, &service));
+        let other_app = ServiceKey {
+            app: AppKey {
+                app: Name::parse("other").unwrap(),
+                ..service.app.clone()
+            },
+            service: service.service.clone(),
+        };
+        assert_ne!(
+            receipt_key(tenant, &first),
+            receipt_key(
+                tenant,
+                &Publication {
+                    service: &other_app,
+                    ..first
+                }
+            )
+        );
+        assert_eq!(
+            receipt_key(&Name::parse("foreign").unwrap(), &first),
+            Err(Error::Scope)
+        );
+    }
+
+    #[test]
+    fn changes_are_strictly_ordered_and_receipt_conflicts_fail_closed() {
+        let service = service();
+        let entry = Publication {
+            service: &service,
+            revision: 1,
+            nonce: [1; 16],
+            digest: [2; 32],
+        };
+        let key = receipt_key(&service.app.zone.tenant, &entry).unwrap();
+        let one = NonZeroU64::MIN;
+        let two = NonZeroU64::new(2).unwrap();
+        let row = receipt_values(&key, &entry);
+        assert!(matches!(
+            ordered_changes(two, Some(one), one, &row, &row).unwrap(),
+            [
+                Change::Insert { row: 1, .. },
+                Change::Update {
+                    row: 2,
+                    version: 1,
+                    ..
+                }
+            ]
+        ));
+        assert!(matches!(
+            ordered_changes(one, None, two, &row, &row).unwrap(),
+            [Change::Insert { row: 1, .. }, Change::Insert { row: 2, .. }]
+        ));
+        assert_eq!(
+            ordered_changes(one, None, one, &row, &row),
+            Err(Error::Rejected)
+        );
+        let mut record = [
+            Scalar::Text(key.clone()),
+            Scalar::Integer(1),
+            Scalar::Integer(0),
+            Scalar::Bytes(vec![2; 32]),
+            Scalar::Integer(0),
+            Scalar::Boolean(false),
+        ];
+        assert_eq!(
+            compare_receipt(&key, &entry, &record),
+            Ok(ReceiptState::Exact)
+        );
+        record[3] = Scalar::Bytes(vec![3; 32]);
+        assert_eq!(
+            compare_receipt(&key, &entry, &record),
+            Ok(ReceiptState::Conflicting)
+        );
+        record[2] = Scalar::Integer(1);
+        assert_eq!(compare_receipt(&key, &entry, &record), Err(Error::Schema));
+    }
+}

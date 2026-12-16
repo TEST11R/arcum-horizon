@@ -4,7 +4,10 @@ use horizon_core::advisory::{
 };
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
-use horizon_store::{Error, Manifest, Store, TABLE};
+use horizon_store::{
+    publication::{Publication, Target},
+    Error, Manifest, Store, TABLE,
+};
 use libssdb::client::{Outcome, ScalarRef, Session};
 use std::{collections::BTreeSet, env, num::NonZeroU64};
 
@@ -57,6 +60,57 @@ fn run() -> Result<(), Error> {
         max_payload_bytes: 64,
     };
     match action.as_str() {
+        "publication-atomic" | "publication-reopen" => {
+            let entry = Publication {
+                service: &key,
+                revision: 1,
+                nonce: [1; 16],
+                digest: [2; 32],
+            };
+            let nonce_row = NonZeroU64::new(43).unwrap();
+            if action == "publication-atomic" {
+                store.commit_publication(
+                    [201; 16],
+                    Target::Create(row),
+                    nonce_row,
+                    &entry,
+                    &manifest,
+                )?;
+                let alias = ServiceKey {
+                    service: name("notes"),
+                    ..key.clone()
+                };
+                let repeat = Publication {
+                    service: &alias,
+                    digest: [3; 32],
+                    ..entry
+                };
+                assert_eq!(
+                    store.commit_publication(
+                        [202; 16],
+                        Target::Create(NonZeroU64::new(44).unwrap()),
+                        NonZeroU64::new(45).unwrap(),
+                        &repeat,
+                        &manifest
+                    ),
+                    Err(Error::Rejected)
+                );
+                assert_eq!(store.read([203; 16], [204; 16], &alias)?, None);
+                assert_eq!(
+                    store.inspect_publication([205; 16], [206; 16], &repeat)?,
+                    ReceiptState::Conflicting
+                );
+            }
+            assert_eq!(
+                store.inspect_publication([207; 16], [208; 16], &entry)?,
+                ReceiptState::Exact
+            );
+            assert_eq!(
+                store.read([209; 16], [210; 16], &key)?.unwrap().revision(),
+                1
+            );
+            println!("{action}-metadata-and-receipt-exact");
+        }
         "create-update" => {
             store.register([1; 16], row, &key, &manifest)?;
             let first = store
