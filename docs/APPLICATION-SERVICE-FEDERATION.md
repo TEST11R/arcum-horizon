@@ -402,3 +402,22 @@ Both Horizon audits reject versions inconsistent with that ordering,
 including a NULL rewritten after publication. Stop for investigation on
 such a mismatch. A restored epoch requires a new assessment. Never reuse
 the old write plan or infer cutover authority from an offline pass.
+
+### Backfill after a lost reply
+
+A snapshot that receives an uncertain submission result stays read-only.
+Use fresh audit IDs to preview or verify the entire candidate. Neither a
+successful preview nor a remaining NULL authorizes another submission from
+that snapshot. Acknowledged batches bind the affected row IDs to the exact
+commit generation. A later read must find those versions and their expected
+markers before another batch can be prepared. These checks are in memory.
+After process loss, the portable commitment permits comparison only.
+
+The offline recovery fixture also exercises two independent disposable
+Racks. Each writer stages an active and a tombstone update, checks that a
+competing process receives Busy, then exits without running destructors.
+One writer exits before commit and one after commit. The observer receives
+the same exit status in both cases and reopens each Rack read-only to check
+the six original fields, marker state, row versions and indexes. This covers
+storage lock release and commit boundaries. Service restart and lost replies
+over the signed client transport still need a socket-capable lab.

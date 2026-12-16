@@ -271,6 +271,7 @@ if [ "$mode" = --schema-only ] || [ "$mode" = --offline-recovery ]; then
     fi
     if [ "$mode" = --offline-recovery ]; then
         run_grid_test horizon_catalogue_interrupted_backfill
+        run_grid_test horizon_catalogue_process_exit
         echo "HZ-CATALOGUE-OFFLINE-RECOVERY-PASS (engine test rows only, no serving)"
         exit 0
     fi

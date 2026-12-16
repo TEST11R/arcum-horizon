@@ -168,3 +168,141 @@ fn horizon_catalogue_interrupted_backfill() {
     }
     tx.verify_indexes(table).unwrap();
 }
+
+// Spawn only in this test binary. Never accept an existing database for
+// mutation. Each interruption creates a distinct new disposable deployment.
+fn run_exit_child(dir: &Path, phase: &str, code: i32) {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "deploy::catalogue_schema::catalogue_exit_child",
+        ])
+        .env("HZ_CHILD_DIR", dir)
+        .env("HZ_CHILD_PHASE", phase)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(code), "child phase {phase}");
+}
+
+#[test]
+#[ignore = "started only by horizon_catalogue_process_exit"]
+fn catalogue_exit_child() {
+    use ssdb_storage::{TableError, Value};
+    let dir = PathBuf::from(std::env::var_os("HZ_CHILD_DIR").unwrap());
+    let phase = std::env::var("HZ_CHILD_PHASE").unwrap();
+    let name = "interrupted";
+    let target = "horizon-services";
+    if phase == "contender" {
+        let app = load_app(&dir, name).unwrap();
+        let scope = app.data_scope(&load_engine(&dir).unwrap()).unwrap();
+        let key = secret_key(&app.dir(&dir).join("flat.key")).unwrap();
+        assert!(matches!(
+            TableTransaction::open(app.flat_dir(&dir), scope, &key),
+            Err(TableError::Storage(ssdb_storage::Error::Busy))
+        ));
+        std::process::exit(71);
+    }
+    assert!(matches!(phase.as_str(), "staged" | "committed"));
+    init(&dir).unwrap();
+    enroll(&dir, name, Profile::Private).unwrap();
+    let specs = ["!text", "integer", "integer", "bytes", "integer", "boolean"].map(String::from);
+    let table = nonzero(create_table(&dir, name, target, &specs).unwrap()).unwrap();
+    let app = load_app(&dir, name).unwrap();
+    let scope = app.data_scope(&load_engine(&dir).unwrap()).unwrap();
+    let key = secret_key(&app.dir(&dir).join("flat.key")).unwrap();
+    let open = || TableTransaction::open(app.flat_dir(&dir), scope, &key).unwrap();
+    let mut tx = open();
+    let keys = ["a|eu|shop|one|current", "a|eu|shop|one|retired"];
+    for (i, key) in keys.iter().enumerate() {
+        tx.put(
+            table,
+            nonzero(i as u64 + 1).unwrap(),
+            None,
+            &[
+                Value::Text(key),
+                Value::Integer(1),
+                Value::Integer(2),
+                Value::Bytes(b"sample"),
+                Value::Integer(64),
+                Value::Boolean(i == 0),
+            ],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    migrate_table(&dir, name, target, &["?text".into()]).unwrap();
+    let mut tx = open();
+    for (i, marker) in ["a|eu|shop|one|", "-"].into_iter().enumerate() {
+        let id = nonzero(i as u64 + 1).unwrap();
+        let row = tx.get(table, id).unwrap().unwrap();
+        assert_eq!(row.values[6], Value::Null);
+        let version = row.version;
+        let values = [
+            Value::Text(keys[i]),
+            Value::Integer(1),
+            Value::Integer(2),
+            Value::Bytes(b"sample"),
+            Value::Integer(64),
+            Value::Boolean(i == 0),
+            Value::Text(marker),
+        ];
+        tx.put(table, id, Some(version), &values).unwrap();
+    }
+    run_exit_child(&dir, "contender", 71);
+    if phase == "committed" {
+        tx.commit().unwrap();
+    }
+    // Same exit status either way. Skip destructors, disclose no commit
+    // generation to the observer, and never replay a mutation.
+    std::process::exit(72);
+}
+
+#[test]
+fn horizon_catalogue_process_exit() {
+    use ssdb_storage::Value;
+    for phase in ["staged", "committed"] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("db");
+        run_exit_child(&dir, phase, 72);
+        let app = load_app(&dir, "interrupted").unwrap();
+        let scope = app.data_scope(&load_engine(&dir).unwrap()).unwrap();
+        let key = secret_key(&app.dir(&dir).join("flat.key")).unwrap();
+        let tx = TableTransaction::open(app.flat_dir(&dir), scope, &key).unwrap();
+        let binding = app
+            .tables
+            .iter()
+            .find(|t| t.name == "horizon-services")
+            .unwrap();
+        let table = nonzero(binding.id).unwrap();
+        let revision = tx.schema(table).unwrap().0;
+        assert_eq!(revision, binding.revision);
+        for (i, marker) in ["a|eu|shop|one|", "-"].into_iter().enumerate() {
+            let row = tx
+                .get(table, nonzero(i as u64 + 1).unwrap())
+                .unwrap()
+                .unwrap();
+            let key = ["a|eu|shop|one|current", "a|eu|shop|one|retired"][i];
+            assert_eq!(
+                &row.values[..6],
+                &[
+                    Value::Text(key),
+                    Value::Integer(1),
+                    Value::Integer(2),
+                    Value::Bytes(b"sample"),
+                    Value::Integer(64),
+                    Value::Boolean(i == 0)
+                ]
+            );
+            if phase == "staged" {
+                assert_eq!(row.values[6], Value::Null);
+                assert!(row.version < revision);
+            } else {
+                assert_eq!(row.values[6], Value::Text(marker));
+                assert_eq!(row.version, tx.generation());
+                assert!(row.version > revision);
+            }
+        }
+        tx.verify_indexes(table).unwrap();
+    }
+}
