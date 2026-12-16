@@ -40,6 +40,8 @@ pub mod operator;
 #[cfg(target_os = "linux")]
 pub mod operator_plan;
 #[cfg(target_os = "linux")]
+pub mod regional_advisory;
+#[cfg(target_os = "linux")]
 pub mod release;
 #[cfg(target_os = "linux")]
 pub mod release_staging;
