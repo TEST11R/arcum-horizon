@@ -361,7 +361,13 @@ fn pending_backfill(
         let (_, marker) = classify(tenant, old)?;
         match new.values.get(6..) {
             Some([Scalar::Null]) => pending.push((index, marker)),
-            Some([Scalar::Text(actual)]) if actual == &marker => (),
+            // The marker was introduced as NULL. A persisted marker must
+            // have advanced this row, not just the table generation.
+            Some([Scalar::Text(actual)]) if actual == &marker => {
+                if new.version == old.version {
+                    return Err(Error::Rejected);
+                }
+            }
             _ => return Err(Error::Schema),
         }
     }
@@ -761,6 +767,11 @@ mod tests {
             rows,
             counts,
         };
+        assert_eq!(
+            pending_backfill(&t, &source, &candidate),
+            Err(Error::Rejected)
+        );
+        candidate.rows[0].version += 1;
         assert_eq!(
             pending_backfill(&t, &source, &candidate),
             Ok(vec![(1, "-".into())])
