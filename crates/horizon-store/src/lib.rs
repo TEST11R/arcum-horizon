@@ -802,6 +802,50 @@ mod tests {
     }
 
     #[test]
+    fn pinned_client_encodes_exactly_sixteen_and_rejects_seventeen_changes() {
+        use libssdb::client::{encode_request, Change, Endpoint, Operation, Profile, ScalarRef};
+        let endpoint = Endpoint {
+            socket: "/tmp/ssdb-test.sock".into(),
+            uid: 1,
+            gid: 1,
+            key: "/tmp/ssdb-test.key".into(),
+            reception: [2; 16],
+            principal: [3; 16],
+            read_delegation: [4; 16],
+            write_delegation: [14; 16],
+            building: [5; 16],
+            floor: [9; 16],
+            flat: [6; 16],
+            epoch: 1,
+            policy_epoch: 1,
+            table: 1,
+            request_bytes: 128,
+            output_bytes: 128,
+            records: 1,
+            profile: Profile::Private,
+            tables: Vec::new(),
+        };
+        let values = [ScalarRef::Integer(1)];
+        let changes: Vec<_> = (1..=17)
+            .map(|row| Change::Insert {
+                row,
+                values: &values,
+            })
+            .collect();
+        assert!(encode_request(
+            &endpoint,
+            [1; 16],
+            &Operation::Commit {
+                changes: &changes[..16]
+            }
+        )
+        .is_ok());
+        assert!(
+            encode_request(&endpoint, [1; 16], &Operation::Commit { changes: &changes }).is_err()
+        );
+    }
+
+    #[test]
     fn mutation_outcomes_do_not_authorize_automatic_retry() {
         assert_eq!(mutation(Ok(Outcome::Committed(9))), Ok(9));
         assert_eq!(mutation(Ok(Outcome::Missing)), Err(Error::Rejected));
