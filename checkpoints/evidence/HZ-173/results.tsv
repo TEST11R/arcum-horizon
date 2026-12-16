@@ -1,0 +1,5 @@
+check	exit	observation
+cargo test and strict Clippy for horizon-auth --locked --offline	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-2	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-3	0	    Checking horizon-auth v0.1.0 (/tmp/tmp.R0OFpr8yzU/src/crates/horizon-auth)

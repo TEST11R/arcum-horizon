@@ -132,6 +132,42 @@ impl WorkforceDecision {
     }
 }
 
+/// Current preflight and historical receipt disclosure are separate scopes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RegionalAction {
+    Preflight,
+    ReceiptRead,
+}
+
+impl RegionalAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preflight => "mcp.horizon.regional.preflight",
+            Self::ReceiptRead => "mcp.horizon.regional.receipt.read",
+        }
+    }
+
+    pub fn resource(self, digest: [u8; 32]) -> Result<String, Denial> {
+        use std::fmt::Write;
+        if digest == [0; 32] {
+            return Err(Denial::InvalidRequest);
+        }
+        let mut resource = format!("{}/", self.as_str());
+        for byte in digest {
+            write!(resource, "{byte:02x}").map_err(|_| Denial::InvalidRequest)?;
+        }
+        Ok(resource)
+    }
+}
+
+pub struct RegionalDecision(Decision);
+
+impl RegionalDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum CatalogueAction {
     Read,
@@ -141,6 +177,7 @@ enum CatalogueAction {
     MembershipRead,
     Gateway(GatewayAction),
     Workforce(WorkforceAction),
+    Regional(RegionalAction),
 }
 
 impl CatalogueAction {
@@ -153,6 +190,7 @@ impl CatalogueAction {
             Self::MembershipRead => MEMBERSHIP_READ_ACTION,
             Self::Gateway(action) => action.as_str(),
             Self::Workforce(action) => action.as_str(),
+            Self::Regional(action) => action.as_str(),
         }
     }
 }
@@ -474,6 +512,31 @@ impl Client {
             CatalogueAction::Workforce(action),
         )
         .map(WorkforceDecision)
+    }
+
+    /// Obtain the exact regional action from the existing Arcum Auth
+    /// introspection/authorization path. Both DPoP proofs must be supplied.
+    pub fn regional_authorize(
+        &self,
+        token: &str,
+        principal: &Name,
+        tenant: &Name,
+        target: (RegionalAction, [u8; 32]),
+        proofs: Proofs<'_>,
+    ) -> Result<RegionalDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        let (action, digest) = target;
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            tenant,
+            &action.resource(digest)?,
+            proofs,
+            CatalogueAction::Regional(action),
+        )
+        .map(RegionalDecision)
     }
 
     fn catalogue_authorize(
@@ -868,6 +931,57 @@ mod tests {
         }))
         .unwrap()
     }
+    #[test]
+    fn regional_preflight_and_receipt_read_require_different_scope_and_echo() {
+        use RegionalAction::{Preflight, ReceiptRead};
+        let owner = n("owner");
+        let subject = n("app-1");
+        let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
+        for (action, other) in [(Preflight, ReceiptRead), (ReceiptRead, Preflight)] {
+            let kind = CatalogueAction::Regional(action);
+            let resource = action.resource([6; 32]).unwrap();
+            assert_ne!(resource, other.resource([6; 32]).unwrap());
+            assert_eq!(action.resource([0; 32]), Err(Denial::InvalidRequest));
+            let mut pair = introspect();
+            pair.scope = Some(other.as_str().into());
+            assert_eq!(
+                check_introspection_for(pair, &owner, &subject, AUD, 100, kind),
+                Err(Denial::WrongScope)
+            );
+            let mut pair = introspect();
+            pair.scope = Some(action.as_str().into());
+            assert_eq!(
+                check_introspection_for(pair, &owner, &subject, AUD, 100, kind),
+                Ok(102)
+            );
+            let mut wire = decision();
+            wire.action = other.as_str().into();
+            wire.resource = resource.clone();
+            assert!(matches!(
+                check_decision_for(wire, &owner, &resource, kind),
+                Err(Denial::WrongScope)
+            ));
+            for proofs in [
+                Proofs::default(),
+                Proofs {
+                    introspect: Some("same"),
+                    authorize: Some("same"),
+                },
+            ] {
+                assert!(matches!(
+                    client.regional_authorize(
+                        "fixture",
+                        &subject,
+                        &owner,
+                        (action, [6; 32]),
+                        proofs
+                    ),
+                    Err(Denial::InvalidRequest)
+                ));
+            }
+        }
+    }
+
     #[test]
     fn workforce_actions_require_exact_scopes_resources_and_separate_proofs() {
         use WorkforceAction::*;
