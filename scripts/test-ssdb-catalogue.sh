@@ -91,12 +91,15 @@ if [ "$mode" = --nonce-ids-only ]; then
     intent_owner=$("$SSDB_BIN" enroll "$db" intenta private)
     "$SSDB_BIN" table "$db" zones create horizon-zones "!text" "!text" "!text" integer boolean
     "$SSDB_BIN" table "$db" intenta create horizon-intents "!text" text text text integer text bytes integer integer integer bytes integer integer boolean
-    for app in zones intenta; do
+    evidence=$("$SSDB_BIN" enroll "$db" evidence private)
+    "$SSDB_BIN" table "$db" evidence create horizon-evidence "!text" text bytes bytes integer integer integer boolean bytes
+    for app in zones intenta evidence; do
         test ! -e "$db/apps/$app/nsoe.sock" && test ! -L "$db/apps/$app/nsoe.sock" || exit 1
     done
     "$probe" zone-id-boundary "$zones"
     "$probe" intent-id-boundary "$intent_owner"
-    for app in zones intenta; do
+    "$probe" evidence-id-boundary "$evidence"
+    for app in zones intenta evidence; do
         test ! -e "$db/apps/$app/nsoe.sock" && test ! -L "$db/apps/$app/nsoe.sock" || exit 1
     done
     echo "HZ-NATIVE-NONCE-ID-PASS (native enrollment descriptors; no engine or data operation)"

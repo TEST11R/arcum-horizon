@@ -1,6 +1,9 @@
 //! Native checkpoint and nonce receipts for *already verified* Sentinel frames.
 //! This is not an evidence verifier, telemetry collector, or routing authority.
-use super::{ensure_origin, mutation, nonce::ReceiptState, open_private_table, read_error, Error};
+use super::{
+    ensure_origin, mutation, nonce::ReceiptState, open_private_table, read_error, read_ids,
+    request_id, Error,
+};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{
     decode_scalars, Change, Endpoint, Operation, Outcome, Scalar, ScalarRef, Session,
@@ -103,6 +106,7 @@ impl Ledger {
     /// Only a trusted enrollment owner may establish this checkpoint. No
     /// upsert, relocation, rekey, fallback or reactivation is implemented.
     pub fn register(&self, id: [u8; 16], row: NonZeroU64, binding: &Binding) -> Result<u64, Error> {
+        request_id(id)?;
         let key = self.node_key(binding)?;
         let state = State {
             binding: binding.clone(),
@@ -151,6 +155,7 @@ impl Ledger {
         current: &Checkpoint,
         observation: &Observation,
     ) -> Result<u64, Error> {
+        request_id(id)?;
         ensure_origin(&self.origin, &current.origin)?;
         let node_key = self.node_key(&current.state.binding)?;
         let (updated, nonce_key) = self.prepare(&current.state, observation)?;
@@ -165,6 +170,7 @@ impl Ledger {
 
     /// Revoke through the same version fence as evidence intake.
     pub fn revoke(&self, id: [u8; 16], current: &Checkpoint) -> Result<u64, Error> {
+        request_id(id)?;
         ensure_origin(&self.origin, &current.origin)?;
         if !current.state.active {
             return Err(Error::Withdrawn);
@@ -225,6 +231,7 @@ impl Ledger {
         read: [u8; 16],
         key: &str,
     ) -> Result<Option<(NonZeroU64, NonZeroU64, State)>, Error> {
+        read_ids(locate, read)?;
         let Some(row) = self
             .session
             .locate(locate, 0, ScalarRef::Text(key))

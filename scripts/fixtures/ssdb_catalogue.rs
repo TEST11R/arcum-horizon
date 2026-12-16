@@ -1383,6 +1383,20 @@ fn evidence_run(action: &str, endpoint: &str, zone: ZoneKey) -> Result<(), Error
     let some = |v: Option<_>| v.ok_or(Error::UnexpectedReply);
     match action {
         "evidence-enrollment" => println!("evidence-native-private-table-shape"),
+        "evidence-id-boundary" => {
+            assert_eq!(
+                ledger.register([0; 16], node, &binding),
+                Err(Error::Rejected)
+            );
+            for (locate, read) in invalid_read_id_pairs() {
+                assert!(matches!(
+                    ledger.checkpoint(locate, read, &binding),
+                    Err(Error::Rejected)
+                ));
+                assert_eq!(ledger.inspect(locate, read, &obs), Err(Error::Rejected));
+            }
+            println!("evidence-invalid-native-ids-denied-before-io");
+        }
         "evidence-insert" => {
             ledger.register([101; 16], node, &binding)?;
             let p = some(ledger.checkpoint([102; 16], [103; 16], &binding)?)?;
