@@ -89,3 +89,7 @@ This screening does not establish the license or ownership of the archive, its e
 ### Limited secret-pattern screening
 
 A local byte-pattern scan of every non-directory archive member found zero files matching PEM or OpenSSH private-key headers, AWS access-key ID patterns, GitHub classic-style token prefixes, or selected literal credential assignments. The scan did not print file contents. These four patterns are incomplete and cannot establish that the archive contains no credentials. Encoded, split, differently named, dynamically constructed and other provider secrets were outside this screening. Broader secret review remains open.
+
+### Workforce dependency license metadata
+
+`cargo metadata --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --format-version 1` reported 136 packages in the resolved metadata, including platform-specific dependencies. Five package manifests had neither a `license` nor a `license_file` field: local `horizon-auth`, `horizon-core`, `horizon-store` and `horizon-workforce`, and `libssdb` from GRID `c79369139058319d808599322df94fa7bd1aa439`. An exact root-tree name check found `LICENSE` in pinned Mini `2366bee760597e47dd683b11d387522b5d18d7a5`, and no LICENSE, COPYING or NOTICE-prefixed root entry in the inspected GRID or Horizon trees. This is metadata and root-name evidence only. It does not establish license absence in subdirectories, legal rights, the set shipped on a given platform, or license compatibility. Owner and dependency license review remains open.

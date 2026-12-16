@@ -430,3 +430,31 @@ PY
 ```
 
 Next builder: finish broader secret and dependency license review and owner rights clarification. Continue H07/H08 authenticated Mini handoff, worker isolation and live Auth/native verification under the existing sandbox and upstream restrictions. Formal acceptance 0/11.
+
+## H01 workforce dependency license metadata
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`. Offline locked workforce Cargo metadata reported 136 resolved packages and five with no `license` or `license_file`: local `horizon-auth`, `horizon-core`, `horizon-store`, `horizon-workforce`, and `libssdb` from GRID `c79369139058319d808599322df94fa7bd1aa439`. The pinned Mini root has a `LICENSE` entry. The inspected GRID and Horizon roots have no names beginning LICENSE, COPYING or NOTICE. This does not prove absence elsewhere, legal compatibility, or a platform-specific shipping set. See `docs/V37-SOURCE-INVENTORY.md`.
+
+Commands from repository root, each exit 0:
+
+```sh
+source /workspace/env
+cargo metadata --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --format-version 1 > /workspace/workforce-metadata.json
+python3 - <<'PY'
+import json,collections
+x=json.load(open('/workspace/workforce-metadata.json'))
+c=collections.Counter(p.get('license') or '<missing>' for p in x['packages'])
+print('packages',len(x['packages']))
+print('\n'.join(f'{k} {v}' for k,v in sorted(c.items())))
+for p in x['packages']:
+ if not p['license']: print(p['name'],p['version'],p['source'] or 'local',p['license_file'] or 'no license_file')
+PY
+python3 - <<'PY'
+import subprocess
+for label,path,ref in [('grid','/workspace/grid','c79369139058319d808599322df94fa7bd1aa439'),('mini','/workspace/mini','2366bee760597e47dd683b11d387522b5d18d7a5'),('horizon','.','HEAD')]:
+ names=subprocess.check_output(['git','-C',path,'ls-tree','--name-only',ref],text=True).splitlines()
+ print(label, [s for s in names if s.lower().startswith(('license','copying','notice'))])
+PY
+```
+
+Next builder: review actual license texts and dependency shipping set, clarify owner rights, and continue H07/H08 authenticated Mini integration, isolation and live Auth/native verification. Formal acceptance remains 0/11.

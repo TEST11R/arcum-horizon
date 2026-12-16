@@ -34,3 +34,5 @@ Codex heartbeat enrollment isolation evidence is in [the project evidence](evide
 Codex H01 license screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-v37-archive-licensing-metadata-screening). Canonical checkpoint remains HZ-146.
 
 Codex limited archive secret-pattern screening evidence is in [the project evidence](evidence/codex-project/README.md#h01-limited-archive-secret-pattern-screening). Canonical checkpoint remains HZ-146.
+
+Codex dependency license metadata evidence is in [the project evidence](evidence/codex-project/README.md#h01-workforce-dependency-license-metadata). Canonical checkpoint remains HZ-146.
