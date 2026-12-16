@@ -1,0 +1,2 @@
+check	exit	observed
+Central read with pinned SSDB and Auth packages	0	72 library, 1 CLI, 2 pinned package tests; strict Clippy and 42 TLS cases; matching native enrollment and bad lengths covered

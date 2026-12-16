@@ -27,6 +27,10 @@ use std::{
 use supervisor::Supervisor;
 
 const MAX_BINARY: u64 = 128 * 1024 * 1024;
+// Central's private managed components use only a small native table set.
+// Local admission policy, not a limit of the public libssdb descriptor.
+const MAX_MANAGED_DESCRIPTOR: u64 = 64 * 1024;
+const NATIVE_SEED_BYTES: u64 = 32;
 const STOP_DEADLINE: Duration = Duration::from_secs(2);
 
 fn invalid(message: &'static str) -> io::Error {
@@ -588,6 +592,10 @@ fn check_managed_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<
     let expected_socket = connection.with_file_name("nsoe.sock");
     let expected_seed = connection.with_file_name("seed");
     check_managed_socket(ssdb_state, &expected_socket)?;
+    let length = fs::symlink_metadata(private(connection, false)?)?.len();
+    if !(1..=MAX_MANAGED_DESCRIPTOR).contains(&length) {
+        return Err(invalid("managed SSDB descriptor length is out of policy"));
+    }
     let (socket, seed) = horizon_store::private_enrollment_paths(connection)
         .map_err(|_| invalid("invalid private SSDB enrollment descriptor"))?;
     if socket.as_os_str() != expected_socket.as_os_str()
@@ -597,7 +605,9 @@ fn check_managed_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<
             "SSDB descriptor references another application or state",
         ));
     }
-    private(&seed, false)?;
+    if fs::symlink_metadata(private(&seed, false)?)?.len() != NATIVE_SEED_BYTES {
+        return Err(invalid("managed SSDB seed has the wrong length"));
+    }
     Ok(())
 }
 
@@ -1004,6 +1014,25 @@ mod tests {
             run_id: NonZeroU128::MIN,
         };
         assert!(auth.command(instance).is_ok()); // no process or socket opened
+
+        let oversized = descriptor(&primary) + &"\n".repeat(MAX_MANAGED_DESCRIPTOR as usize);
+        write(&connection, oversized);
+        // The official parser deliberately allows blank lines. Our admission
+        // rejects an oversized otherwise valid file before asking it to read.
+        assert!(horizon_store::validate_private_enrollment(&connection).is_ok());
+        assert_eq!(
+            auth.command(instance).unwrap_err().to_string(),
+            "managed SSDB descriptor length is out of policy"
+        );
+
+        write(&connection, descriptor(&primary));
+        write(&key, [1u8; 33]);
+        assert_eq!(
+            auth.command(instance).unwrap_err().to_string(),
+            "managed SSDB seed has the wrong length"
+        );
+        write(&key, random_seed);
+        assert!(auth.command(instance).is_ok());
 
         write(&connection, descriptor(&secondary));
         assert!(horizon_store::validate_private_enrollment(&connection).is_ok());

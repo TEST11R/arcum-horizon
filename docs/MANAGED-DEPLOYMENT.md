@@ -178,7 +178,11 @@ SSDB-GRID layout `<deployment>/apps/<app>/`. The engine's `connection`,
 not merely to the same deployment. Auth checks the official private
 descriptor at admission and again when constructing its launch. It checks
 the descriptor's references and private seed path before asking libssdb
-to validate that enrollment. SSDB checks the socket of the bound native
+to validate that enrollment. For managed components, Central screens
+private descriptors at 1 to 65,536 bytes and requires the native seed
+file to be exactly 32 bytes before the official client reads it. These
+are local metadata checks, not a guarantee against concurrent edits by
+another writer with access to the same trusted state directory. SSDB checks the socket of the bound native
 session before readiness traffic. Neither another engine nor a sibling
 application can be substituted here.
 
