@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	89 library tests and 1 CLI; base-only and scope-lost cases; strict Clippy; 42 isolated TLS cases

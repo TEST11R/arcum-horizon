@@ -441,3 +441,8 @@ readiness boundary, not cancellation of I/O or automatic retry.
 effective readiness and last reaped exit separately for each component.
 A previous exit can appear alongside an unknown replacement. The
 snapshot is one local poll, not a durable record or proof of startup.
+
+`SignedDeployment::inspect_base` binds readiness to the exact signed
+manifest digest and sequence. It can report readiness of the running
+SSDB/Auth pair only. An unknown child or missing scope cannot be ready,
+and this result never qualifies Sentinel or the Horizon application.

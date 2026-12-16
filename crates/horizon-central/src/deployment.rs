@@ -12,7 +12,7 @@ use crate::{
 use horizon_auth::{Client, Proofs};
 use horizon_core::{
     catalogue::{Name, ServiceKey},
-    managed::{Action, Component, Goal, Instance, Managed, Status},
+    managed::{Action, Component, Goal, Instance, Managed, Process, Status},
 };
 use std::{
     io::{self, Read},
@@ -46,6 +46,23 @@ pub enum LaunchPreflight {
     EnrollmentRefused,
     EndpointUnavailable,
     Eligible,
+}
+
+/// Readiness of the signed SSDB/Auth pair only. Sentinel and Horizon
+/// application readiness are deliberately outside this result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BaseAvailability {
+    ScopeLost,
+    Waiting,
+    ReadyBasePair,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BaseInspection {
+    pub release_sequence: u64,
+    pub manifest_digest: [u8; 32],
+    pub availability: BaseAvailability,
+    pub components: [ComponentInspection; 4],
 }
 
 /// A trusted local operator selects these paths, not the package or a caller.
@@ -255,6 +272,18 @@ impl SignedDeployment {
     pub fn inspect_components(&mut self, now_ms: u64) -> [ComponentInspection; 4] {
         let _ = self.check_scope();
         self.supervisor.inspect(now_ms)
+    }
+
+    /// Bind the locally observed base status to the exact signed release.
+    pub fn inspect_base(&mut self, now_ms: u64) -> BaseInspection {
+        let scope_current = self.check_scope().is_ok();
+        let components = self.supervisor.inspect(now_ms);
+        BaseInspection {
+            release_sequence: self.release.sequence(),
+            manifest_digest: self.release.manifest_digest(),
+            availability: base_availability(scope_current, &components),
+            components,
+        }
     }
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
@@ -474,6 +503,28 @@ fn scoped_probe<T, E>(
     result
 }
 
+fn base_availability(
+    scope_current: bool,
+    components: &[ComponentInspection; 4],
+) -> BaseAvailability {
+    if !scope_current {
+        return BaseAvailability::ScopeLost;
+    }
+    if [Component::Ssdb, Component::Auth]
+        .into_iter()
+        .all(|component| {
+            let entry = &components[component as usize];
+            entry.component == component
+                && entry.status == Status::Ready
+                && matches!(entry.process, Process::Owned(_))
+        })
+    {
+        BaseAvailability::ReadyBasePair
+    } else {
+        BaseAvailability::Waiting
+    }
+}
+
 fn diagnose_launch(
     offered: Option<LaunchTarget>,
     expected: LaunchTarget,
@@ -629,6 +680,40 @@ mod tests {
             chosen.check_auth_client(),
             Err(OpenError::InvalidPolicy)
         ));
+    }
+
+    #[test]
+    fn base_report_never_accepts_custody_loss_or_an_unknown_process() {
+        let run = Instance {
+            digest: [7; 32],
+            run_id: std::num::NonZeroU128::MIN,
+        };
+        let mut found = Component::ALL.map(|component| ComponentInspection {
+            component,
+            status: Status::NotConfigured,
+            process: Process::Stopped,
+            last_observed_exit: None,
+        });
+        assert_eq!(base_availability(true, &found), BaseAvailability::Waiting);
+        for component in [Component::Ssdb, Component::Auth] {
+            let slot = &mut found[component as usize];
+            slot.status = Status::Ready;
+            slot.process = Process::Owned(run);
+        }
+        assert_eq!(
+            base_availability(true, &found),
+            BaseAvailability::ReadyBasePair
+        );
+        assert_eq!(
+            base_availability(false, &found),
+            BaseAvailability::ScopeLost
+        );
+        found[Component::Auth as usize].process = Process::Unknown;
+        assert_eq!(base_availability(true, &found), BaseAvailability::Waiting);
+        assert_eq!(
+            found[Component::Sentinel as usize].status,
+            Status::NotConfigured
+        );
     }
 
     #[test]
