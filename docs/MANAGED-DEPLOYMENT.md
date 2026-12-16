@@ -228,3 +228,13 @@ A briefly inherited descriptor does not extend the previous operator's
 lease. This is cooperative locking only: unlocking does not prove that
 owned processes have exited or let another operator skip empty-scope
 confirmation.
+
+### Sentinel diagnostics are not managed readiness (HZ-063)
+
+The original Sentinel CLI can report a real local kernel signal when its
+SSDB descriptor is missing. Conversely, its legacy `store Up` result only
+means it constructed a client from the descriptor; the offline fixture
+reproduces that line with no SSDB socket. Central must not use that
+display label as native store readiness. Keep the managed collector's
+fresh signed evidence and real native round trip separate from the
+standalone CLI's diagnostic observations.

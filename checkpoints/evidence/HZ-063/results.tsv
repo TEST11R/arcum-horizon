@@ -1,0 +1,9 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and exact local tree	0	4205cbf31485c5265d1263bd8b1a8c73295b78e2; 3646c7512239267900de857e9acd38146be02696
+provenance	git hash-object; verify committed lock and engine revision	0	52 source/build inputs at Sentinel 06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4; lock SHA256 0bd42b1c04ffc3cb646afe19710a5e549e381f73dda7ef4f9e430b9048adf1f2
+first build	cargo build -p sentinel --bin sentinel --locked --offline	101	missing cached ed25519-dalek 2.1.1; log SHA256 a2ff4005439a330172a04d131d0cc7c839214728127f52199796e0556df7ab50
+build	cargo fetch --locked; cargo build -p sentinel --bin sentinel --locked --offline	0	unchanged source and lock; canonical executable SHA256 011f914113e547b0acb91a166caeae420444ecbcf4e993083e0e0bb53146a9c6; log SHA256 ffc8d00143bbb1265513420162178a1a8d60d325cf7fbb7cde1e67486954c4f0
+CLI comparison	first script execution then exact comparison for canonical plan	0	first attempt expected lowercase hybrid; inspected actual HYBRID label and corrected test; no upstream change
+CLI final	sh scripts/test-sentinel-cli-offline.sh using pinned Sentinel and SSDB CLI	0	5 distinct local checks; store Up with descriptor and no socket is not native readiness; log SHA256 5285d17419fc3b87fe76e4e443e7e609a6cb0a3d91e8d6a1c4f4b31c2fbb372e
+upstream tests	cargo test -p sentinel-core -p sentinel-collect -p sentinel-store -p sentinel-health --locked --offline	0	13 passed; log SHA256 d6b5b66a761e3aa02ef83d3f693d1982f3ce4ed4d841c3a00c6007d1ebe8e1ab
+runtime	not run	n/a	no actual SSDB socket, telemetry persistence, Sentinel deployment, or runtime admission; formal acceptance 0/11

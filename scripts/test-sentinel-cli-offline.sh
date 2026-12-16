@@ -31,3 +31,19 @@ unavailable=$("$sentinel" posture "$work/absent.connection")
 printf '%s\n' "$unavailable" | grep -Fxq 'host Up'
 printf '%s\n' "$unavailable" | grep -Fxq 'store Down'
 printf '%s\n' 'sentinel-store-unavailable-does-not-zero-local-host-signal'
+ssdb=$(realpath "${SSDB_BIN:?set SSDB_BIN to the verified executable}")
+[ -f "$ssdb" ] && [ -x "$ssdb" ]
+test "$(sha256sum <"$ssdb" | cut -d ' ' -f1)" = "${SSDB_SHA256:?supply the verified SSDB binary digest}"
+deployment="$work/db"
+"$ssdb" init "$deployment"
+descriptor=$("$ssdb" enroll "$deployment" sentinel private)
+test "$descriptor" = "$deployment/apps/sentinel/connection"
+test -z "$(find "$deployment" -type s -print -quit)"
+# The upstream CLI labels successful Session construction as store Up.
+# No service has started, so this result is deliberately not readiness.
+descriptor_only=$("$sentinel" posture "$descriptor")
+printf '%s\n' "$descriptor_only" | grep -Fxq 'host Up'
+printf '%s\n' "$descriptor_only" | grep -Fxq 'store Up'
+test -z "$(find "$deployment" -type s -print -quit)"
+printf '%s\n' 'sentinel-legacy-store-up-is-descriptor-only-with-no-socket'
+printf '%s\n' 'HZ-SENTINEL-OFFLINE-CLI-PASS (no native store readiness)'
