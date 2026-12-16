@@ -54,6 +54,7 @@ pub struct RevisionWrite<'a> {
     pub revision: &'a AppRevision<'a>,
 }
 
+#[derive(Clone, Copy)]
 pub struct BatchEntry<'a> {
     pub target: Target<'a>,
     pub nonce_row: NonZeroU64,
@@ -79,10 +80,25 @@ impl<'a> WithdrawalEntry<'a> {
     }
 }
 
+/// Explicit member kinds share one deployment fence and one native commit.
+pub enum MixedEntry<'a> {
+    Publish(BatchEntry<'a>),
+    Withdraw(WithdrawalEntry<'a>),
+}
+
 #[derive(Clone, Copy)]
 enum BatchEffect {
     Activate,
     Tombstone,
+}
+
+impl BatchEffect {
+    fn active(self) -> bool {
+        match self {
+            Self::Activate => true,
+            Self::Tombstone => false,
+        }
+    }
 }
 
 type RevisionRecord = (NonZeroU64, NonZeroU64, Vec<Scalar>);
@@ -127,7 +143,7 @@ impl Store {
         request_id: [u8; 16],
         entries: &[BatchEntry<'_>],
     ) -> Result<u64, Error> {
-        self.commit_batch(request_id, entries, None, BatchEffect::Activate)
+        self.commit_batch(request_id, entries, None, |_| BatchEffect::Activate)
     }
 
     /// Advance a deployment-scoped fence, write its historical receipt,
@@ -138,7 +154,7 @@ impl Store {
         entries: &[BatchEntry<'_>],
         fence: &RevisionWrite<'_>,
     ) -> Result<u64, Error> {
-        self.commit_batch(request_id, entries, Some(fence), BatchEffect::Activate)
+        self.commit_batch(request_id, entries, Some(fence), |_| BatchEffect::Activate)
     }
 
     /// Tombstone only explicitly named services while advancing the same
@@ -153,7 +169,41 @@ impl Store {
             return Err(Error::Rejected);
         }
         let changes: Vec<_> = entries.iter().map(WithdrawalEntry::as_change).collect();
-        self.commit_batch(request_id, &changes, Some(fence), BatchEffect::Tombstone)
+        self.commit_batch(request_id, &changes, Some(fence), |_| {
+            BatchEffect::Tombstone
+        })
+    }
+
+    /// Publish and tombstone distinct services in one fenced commit.
+    /// The existing row/proof origin checks, nonce uniqueness and ordered
+    /// native CAS apply to the combined set, not independently per kind.
+    pub fn commit_fenced_mixed(
+        &self,
+        request_id: [u8; 16],
+        entries: &[MixedEntry<'_>],
+        fence: &RevisionWrite<'_>,
+    ) -> Result<u64, Error> {
+        if !(2..=MAX_FENCED_PUBLICATIONS).contains(&entries.len())
+            || !entries
+                .iter()
+                .any(|entry| matches!(entry, MixedEntry::Publish(_)))
+            || !entries
+                .iter()
+                .any(|entry| matches!(entry, MixedEntry::Withdraw(_)))
+        {
+            return Err(Error::Rejected);
+        }
+        let changes: Vec<_> = entries
+            .iter()
+            .map(|entry| match entry {
+                MixedEntry::Publish(entry) => *entry,
+                MixedEntry::Withdraw(entry) => entry.as_change(),
+            })
+            .collect();
+        self.commit_batch(request_id, &changes, Some(fence), |i| match &entries[i] {
+            MixedEntry::Publish(_) => BatchEffect::Activate,
+            MixedEntry::Withdraw(_) => BatchEffect::Tombstone,
+        })
     }
 
     fn commit_batch(
@@ -161,19 +211,20 @@ impl Store {
         request_id: [u8; 16],
         entries: &[BatchEntry<'_>],
         fence: Option<&RevisionWrite<'_>>,
-        effect: BatchEffect,
+        effect: impl Fn(usize) -> BatchEffect,
     ) -> Result<u64, Error> {
         let prepared = prepare_batch(&self.tenant, &self.origin, entries)?;
         let pairs: Vec<_> = prepared
             .iter()
-            .map(|entry| {
+            .enumerate()
+            .map(|(index, entry)| {
                 (
                     values(
                         &entry.service,
                         entry.entry.publication.revision,
                         entry.entry.manifest,
                         &entry.encoded,
-                        matches!(effect, BatchEffect::Activate),
+                        effect(index).active(),
                     ),
                     receipt_values(&entry.receipt, entry.entry.publication),
                 )
@@ -301,12 +352,9 @@ impl Store {
             nonce_row,
             withdrawal,
         };
-        self.commit_batch(
-            request_id,
-            &[entry.as_change()],
-            None,
-            BatchEffect::Tombstone,
-        )
+        self.commit_batch(request_id, &[entry.as_change()], None, |_| {
+            BatchEffect::Tombstone
+        })
     }
 
     /// Independent read only. A result does not grant permission to replay
@@ -590,6 +638,24 @@ mod tests {
                 deployment: name("one"),
             },
             service: name("items"),
+        }
+    }
+
+    #[test]
+    fn publication_and_tombstone_encode_distinct_native_active_flags() {
+        use horizon_core::advisory::OperationName;
+        let manifest = Manifest {
+            protocol: horizon_core::catalogue::Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /").unwrap()]),
+            max_payload_bytes: 64,
+        };
+        let encoded = encode_operations(&manifest).unwrap();
+        for (effect, expected) in [
+            (BatchEffect::Activate, true),
+            (BatchEffect::Tombstone, false),
+        ] {
+            let row = values("key", 2, &manifest, &encoded, effect.active());
+            assert!(matches!(row[5], ScalarRef::Boolean(value) if value == expected));
         }
     }
 
