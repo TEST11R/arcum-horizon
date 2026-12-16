@@ -172,3 +172,50 @@ impl<'a> ApprovedManifest<'a> {
         self.digest
     }
 }
+
+/// A readback observation, not a bearer capability. The caller must use an
+/// independently authorized, fresh native read immediately before relying
+/// on it, and must still check transport policy, health and application access.
+pub struct PublishedConfig<'a> {
+    pub approved: &'a RouteManifest,
+    pub registry_revision: u64,
+    pub checked_at_ms: u64,
+}
+
+impl<'a> ApprovedManifest<'a> {
+    pub fn at_native_fence(
+        &self,
+        stored: &horizon_store::gateway_registry::StoredFence,
+        now_ms: u64,
+    ) -> Result<PublishedConfig<'a>, Error> {
+        self.at_fence(stored.state(), now_ms)
+    }
+
+    fn at_fence(
+        &self,
+        fence: &horizon_core::gateway_fence::GatewayFence,
+        now_ms: u64,
+    ) -> Result<PublishedConfig<'a>, Error> {
+        let route = &self.manifest.route;
+        let claim = fence.claim();
+        if claim.host != route.request.host
+            || claim.owner != route.owner
+            || now_ms >= route.expires_at_ms
+        {
+            return Err(Error::NotCurrent);
+        }
+        let key = horizon_core::gateway_fence::RouteKey {
+            method: route.request.method,
+            path: route.request.path.clone(),
+        };
+        let committed = fence.active_route(&key, now_ms).ok_or(Error::NotCurrent)?;
+        if committed.revision != route.revision || committed.config_digest != self.digest {
+            return Err(Error::WrongCommitment);
+        }
+        Ok(PublishedConfig {
+            approved: self.manifest,
+            registry_revision: claim.revision,
+            checked_at_ms: now_ms,
+        })
+    }
+}
