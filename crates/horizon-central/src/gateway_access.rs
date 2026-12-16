@@ -55,3 +55,129 @@ pub fn access_rule(
         _ => Err(Error::Denied),
     }
 }
+
+use crate::gateway_ingress::PublishedRequest;
+use horizon_auth::{Client, Denial, GatewayDecision, Proofs};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Facts from the established local application session, never raw headers
+/// interpreted by the gateway. The configured Auth issuer verifies both proofs.
+pub enum Caller<'a> {
+    Anonymous,
+    Session {
+        tenant: &'a Name,
+        principal: &'a Name,
+        token: &'a str,
+        proofs: Proofs<'a>,
+    },
+}
+
+pub struct ApplicationGate {
+    auth: Client,
+}
+
+/// Short-lived access evidence bound to one exact checked request instance.
+/// This is not cloneable or reusable for a different request.
+pub struct RequestAccess<'a> {
+    request: &'a PublishedRequest<'a>,
+    class: AccessClass,
+    decision: Option<GatewayDecision>,
+}
+
+impl ApplicationGate {
+    pub fn new(auth: Client) -> Self {
+        Self { auth }
+    }
+
+    pub fn authorize<'a>(
+        &self,
+        request: &'a PublishedRequest<'a>,
+        caller: Caller<'_>,
+    ) -> Result<RequestAccess<'a>, Error> {
+        let (published, _, _) = request
+            .selection(wall_ms()?)
+            .map_err(|_| Error::StaleRequest)?;
+        let manifest = published.manifest();
+        let owner = &manifest.route.owner;
+        let rule = access_rule(
+            &manifest.exposure,
+            owner,
+            published.digest(),
+            matches!(&caller, Caller::Session { .. }),
+        )?;
+        let (class, decision) = match (rule, caller) {
+            (AccessRule::AnonymousRead, Caller::Anonymous) => (AccessClass::AnonymousRead, None),
+            (
+                AccessRule::Authenticated {
+                    class,
+                    action,
+                    resource,
+                },
+                Caller::Session {
+                    tenant,
+                    principal,
+                    token,
+                    proofs,
+                },
+            ) if tenant == owner => {
+                let decision = self
+                    .auth
+                    .gateway_authorize(token, principal, tenant, (action, resource), proofs)
+                    .map_err(auth_error)?;
+                (class, Some(decision))
+            }
+            _ => return Err(Error::Denied),
+        };
+        let result = RequestAccess {
+            request,
+            class,
+            decision,
+        };
+        result.current()?;
+        Ok(result)
+    }
+}
+
+impl RequestAccess<'_> {
+    pub fn class(&self) -> AccessClass {
+        self.class
+    }
+
+    pub fn current(&self) -> Result<u64, Error> {
+        let now = wall_ms()?;
+        self.request
+            .selection(now)
+            .map_err(|_| Error::StaleRequest)?;
+        if self
+            .decision
+            .as_ref()
+            .is_some_and(|decision| !decision.is_unexpired())
+        {
+            return Err(Error::Denied);
+        }
+        Ok(now)
+    }
+
+    /// Trusted local callers may inspect the exact request for advisory
+    /// evaluation. This does not release the request to a backend.
+    pub fn request(&self) -> &PublishedRequest<'_> {
+        self.request
+    }
+}
+
+fn auth_error(error: Denial) -> Error {
+    match error {
+        Denial::Unavailable
+        | Denial::InvalidReply
+        | Denial::NotReady
+        | Denial::InvalidConfiguration => Error::Unavailable,
+        _ => Error::Denied,
+    }
+}
+
+fn wall_ms() -> Result<u64, Error> {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Unavailable)?;
+    u64::try_from(duration.as_millis()).map_err(|_| Error::Unavailable)
+}
