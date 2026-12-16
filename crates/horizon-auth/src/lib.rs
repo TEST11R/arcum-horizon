@@ -82,6 +82,48 @@ impl GatewayAction {
     }
 }
 
+/// Each operation needs an independent exact Arcum Auth decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkforceAction {
+    Heartbeat,
+    Preview,
+    Assign,
+    Revoke,
+    Receipt,
+}
+
+impl WorkforceAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Heartbeat => "mcp.horizon.workforce.heartbeat",
+            Self::Preview => "mcp.horizon.workforce.preview",
+            Self::Assign => "mcp.horizon.workforce.assign",
+            Self::Revoke => "mcp.horizon.workforce.revoke",
+            Self::Receipt => "mcp.horizon.workforce.receipt",
+        }
+    }
+
+    pub fn resource(self, digest: [u8; 32]) -> Result<String, Denial> {
+        use std::fmt::Write;
+        if digest == [0; 32] {
+            return Err(Denial::InvalidRequest);
+        }
+        let mut resource = format!("{}/", self.as_str());
+        for byte in digest {
+            write!(resource, "{byte:02x}").map_err(|_| Denial::InvalidRequest)?;
+        }
+        Ok(resource)
+    }
+}
+
+pub struct WorkforceDecision(Decision);
+
+impl WorkforceDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum CatalogueAction {
     Read,
@@ -90,6 +132,7 @@ enum CatalogueAction {
     RevisionRead,
     MembershipRead,
     Gateway(GatewayAction),
+    Workforce(WorkforceAction),
 }
 
 impl CatalogueAction {
@@ -101,6 +144,7 @@ impl CatalogueAction {
             Self::RevisionRead => REVISION_READ_ACTION,
             Self::MembershipRead => MEMBERSHIP_READ_ACTION,
             Self::Gateway(action) => action.as_str(),
+            Self::Workforce(action) => action.as_str(),
         }
     }
 }
@@ -397,6 +441,31 @@ impl Client {
             CatalogueAction::Gateway(action),
         )
         .map(GatewayDecision)
+    }
+
+    /// The trusted coordinator computes the request digest. Never forward
+    /// a resource selected by the requester or cache the decision.
+    pub fn workforce_authorize(
+        &self,
+        token: &str,
+        principal: &Name,
+        tenant: &Name,
+        target: (WorkforceAction, [u8; 32]),
+        proofs: Proofs<'_>,
+    ) -> Result<WorkforceDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        let (action, digest) = target;
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            tenant,
+            &action.resource(digest)?,
+            proofs,
+            CatalogueAction::Workforce(action),
+        )
+        .map(WorkforceDecision)
     }
 
     fn catalogue_authorize(
@@ -791,6 +860,61 @@ mod tests {
         }))
         .unwrap()
     }
+    #[test]
+    fn workforce_actions_require_exact_scopes_resources_and_separate_proofs() {
+        use WorkforceAction::*;
+        let owner = n("owner");
+        let subject = n("app-1");
+        let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
+        for action in [Heartbeat, Preview, Assign, Revoke, Receipt] {
+            let kind = CatalogueAction::Workforce(action);
+            assert_eq!(action.resource([0; 32]), Err(Denial::InvalidRequest));
+            let resource = action.resource([1; 32]).unwrap();
+            for proofs in [
+                Proofs::default(),
+                Proofs {
+                    introspect: Some("one"),
+                    authorize: None,
+                },
+                Proofs {
+                    introspect: Some("one"),
+                    authorize: Some("one"),
+                },
+            ] {
+                assert!(matches!(
+                    client.workforce_authorize("abc", &subject, &owner, (action, [1; 32]), proofs),
+                    Err(Denial::InvalidRequest)
+                ));
+            }
+            assert_eq!(
+                check_introspection_for(introspect(), &owner, &subject, AUD, 100, kind),
+                Err(Denial::WrongScope)
+            );
+            let mut input = introspect();
+            input.scope = Some(action.as_str().into());
+            assert_eq!(
+                check_introspection_for(input, &owner, &subject, AUD, 100, kind),
+                Ok(102)
+            );
+            for other in [Heartbeat, Preview, Assign, Revoke, Receipt] {
+                let mut wire = decision();
+                wire.action = other.as_str().into();
+                wire.resource = resource.clone();
+                assert_eq!(
+                    check_decision_for(wire, &owner, &resource, kind).is_ok(),
+                    action == other
+                );
+            }
+            let mut wire = decision();
+            wire.action = action.as_str().into();
+            wire.resource = action.resource([2; 32]).unwrap();
+            assert_eq!(
+                check_decision_for(wire, &owner, &resource, kind),
+                Err(Denial::WrongScope)
+            );
+        }
+    }
+
     #[test]
     fn origin_must_be_static_https_without_credentials_or_redirectable_path() {
         for url in [

@@ -22,6 +22,7 @@ pub mod migration_audit;
 pub mod migration_evidence;
 pub mod nonce;
 pub mod publication;
+pub mod worker_approval;
 pub mod zone;
 
 pub const TABLE: &str = "horizon-services";

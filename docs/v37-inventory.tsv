@@ -1,0 +1,199 @@
+path	bytes	sha256	review target	static findings (line numbers only)	top-level Python definitions
+API_ROUTER_MANAGER_V2.md	3562	d424b1db61b498bc8ce8cb627981bc0f2b47ae47eef009544930f1dd1d09de34	H01 provenance and documentation	-	-
+API_ROUTER_MANAGER_V22.md	3206	6f6d9fe9363e6444c4ecfef2bba2d248cae197abcb9f18d0b373b8cbd47ef7f7	H01 provenance and documentation	-	-
+API_ROUTER_MANAGER_V23.md	3115	e0bda51653137bc0b941a1291b6066e01f3377902105d3235b322f2b5dab9da8	H01 provenance and documentation	-	-
+API_ROUTER_MANAGER_V24.md	2781	589db2c0e9ddf3f519ef9d8a252683fab9bcf1a074b59787247af96b7d937570	H01 provenance and documentation	-	-
+HORIZON_CENTRAL_SERVICE_V35.mmd	800	80bf2e3e613d76892bc35b7d60655272212463a806a51102ff17eff3ad7d435a	H01 provenance and documentation	-	-
+HORIZON_LOGICAL_PIPELINE_V31.md	4187	a7d91e5bb911161a158bab2e342edcc8e243c2da0843f17b2c2dc60625c68d69	H01 provenance and documentation	-	-
+HORIZON_LOGICAL_PIPELINE_V31.mmd	1385	dc8d1fc6ebc6cd114ae992bb8ef96e7af84f513fcc3dc810434337d37db5e727	H01 provenance and documentation	-	-
+HORIZON_TRUST_TRACE_V29.mmd	1031	c4b3279f0977a4226056955b1b55fa0d563ec2f71209e80e9cdb086bffebee56	H01 provenance and documentation	-	-
+HORIZON_WITNESS_EVIDENCE_V32.mmd	1357	762540733417cba16ceee77ea39b5279fda22d0bf60d2e051fa73d8ae65d966b	H01 provenance and documentation	-	-
+README.md	5194	6f67cc9907c54cf979aa0038851cd55064f0a2e6025c04579fb19046709ef925	H01 provenance and documentation	-	-
+README_HORIZON_V27.md	4310	005b5af0d15ffeec4715203abada7f8f2aaf00177a617ea4858f3e61f85b3575	H01 provenance and documentation	-	-
+README_HORIZON_V28.md	2014	733fefea50f7f18af4ef303e03d35814b26269f9438ac136542ccd0f502d50a8	H01 provenance and documentation	-	-
+README_HORIZON_V29.md	3017	3814f0f7697f7aff982e2a672b8e2c79f623cb511a86d7e964fa17f44dc06b83	H01 provenance and documentation	-	-
+README_HORIZON_V30.md	3776	fc0f1bca8bcfe8da4f6c4a303ff2717e74c6f390c1237e373d85e266d1484f7e	H01 provenance and documentation	-	-
+README_HORIZON_V32.md	2948	f4a37bb69f79acf5d52efaa25dd8517b173ee8862f3e54d4f9e15157126a00dd	H01 provenance and documentation	-	-
+README_HORIZON_V33.md	4941	1fc38a35629f88ae5d0336b3b9311084e1264aefcacbe6d1e77fa100a9ee4193	H01 provenance and documentation	-	-
+README_HORIZON_V34.md	5159	a116d71ba64539ac8488eb04d17bd43ba4871e083036f06632ba587f4cfa0896	H01 provenance and documentation	-	-
+README_HORIZON_V35.md	4676	c435d2ae0a1fca2d7840c42276cc096d7830555d4011f61b3b8a8b4e65caf18b	H01 provenance and documentation	-	-
+README_HORIZON_V36.md	4376	6697d43b37ff5a563bcbfd9ac4be08ab1e5e4a9be2e0931bf9b331e847de976f	H01 provenance and documentation	-	-
+README_HORIZON_V37.md	3409	12cea075cc70475aed24c64bd8e3883000d05a9d9bd860958a81210cea402c37	H01 provenance and documentation	-	-
+README_V24.md	1485	b3b08db4d9c649dab1e0ed51ffc72573cd3cc33ce10fedfb0a86a8ba7ccd3cfc	H01 provenance and documentation	-	-
+README_V25.md	4573	cdbef5626c9397fab53776266bb7101b26252554baafbada08ec4b9ea9ffe0a5	H01 provenance and documentation	-	-
+README_V26.md	2430	d6e7d758346c17487832477e9c1b39f17a9a9d7b115f20db90ee1e5d4d340665	H01 provenance and documentation	-	-
+RELEASE_NOTES.md	1098	9ffef88b17e867134dbd924ff971862589b1a0ce30bd42f43ac9dc2db16fff48	H01 provenance and documentation	-	-
+RELEASE_NOTES_V21.md	1334	909a3641571ea653acfd47e37fc16f2b44d648089014e75ed66d92724ae846e8	H01 provenance and documentation	-	-
+RELEASE_NOTES_V22.md	846	582698710cedf447b48c7e3c538b13e1bf760c87c4634b0a3a3f245667ca4bb6	H01 provenance and documentation	-	-
+RELEASE_NOTES_V23.md	1459	e9c57db444b3f9008b329b498be5c3ffe9517d5f1eab1357d4e56e15e3da3465	H01 provenance and documentation	-	-
+RELEASE_NOTES_V24.md	1795	1978a8c286cce05f518c82f884291e7655bb1b005db92e6dc4e0564eef81703d	H01 provenance and documentation	-	-
+RELEASE_NOTES_V25.md	1098	9ffef88b17e867134dbd924ff971862589b1a0ce30bd42f43ac9dc2db16fff48	H01 provenance and documentation	-	-
+RELEASE_NOTES_V33.md	4941	1fc38a35629f88ae5d0336b3b9311084e1264aefcacbe6d1e77fa100a9ee4193	H01 provenance and documentation	-	-
+ROUTER_MANAGER_ARCHITECTURE.md	6002	5515b7ade8d6b026af883667dbdcec92007cb3e300c137183aad11e735f89870	H01 provenance and documentation	-	-
+SECURITY_ROUTER_MANAGER_V2.md	2215	95ba4809ea7e2a87c7471ef2bedc033f3e6f701726e9e72f16f33e55b9342d2c	H01 provenance and documentation	-	-
+SECURITY_ROUTER_MANAGER_V22.md	1975	daf609b6b4c937905266c24efbdd3e7c4142422e6fd4ce8bc988d40debefaef8	H01 provenance and documentation	-	-
+SECURITY_ROUTER_MANAGER_V23.md	3123	e9864a1f21bd673a65287b7dec2fa1e2e37dbee2448e8579efa37c4f32ea5d51	H01 provenance and documentation	-	-
+SECURITY_ROUTER_MANAGER_V24.md	2250	d2a5c4b58e7dc8fbf7215356e078304fe12b1f431fe8073aa84262c60515b27e	H01 provenance and documentation	-	-
+VERIFICATION_HORIZON_V27.md	652	2e83d78cd7837483d638de744a097e8cf3601e33f33b146c4744aa9dd72980ea	H01 provenance and documentation	-	-
+VERIFICATION_HORIZON_V28.md	1341	d052028664842932a9ed6063bc49db28ada60cef8c9ed0de70901a3fafcbb88d	H01 provenance and documentation	-	-
+VERIFICATION_HORIZON_V30.md	2194	b7615c9566870c068dd5d8e46f7782ffe31ca7790c574a8c0fb86dd543dfe88a	H01 provenance and documentation	-	-
+VERIFICATION_HORIZON_V33.md	845	c74d41e7e8800116857458f4c55aa21db459c8b9dd53fa10f265064281c4d0df	H01 provenance and documentation	-	-
+VERIFICATION_HORIZON_V34.md	1526	ffd70f41103b34e1620cd388d694e96a10bdd7366cae443c81ec0890df8882a9	H01 provenance and documentation	-	-
+VERIFICATION_V21.md	979	2405496988b8b34153690d81d53355d871b00edd9265610b46ed28c0e026fe25	H01 provenance and documentation	-	-
+VERIFICATION_V22.md	2251	532687eb7c27f403ecc57c282d50539fc9aea3932d7f18a3781028fd03e0c9e8	H01 provenance and documentation	-	-
+VERIFICATION_V23.md	1154	872311f7aab7b41a0663edf71d7220cff61963e0112ed789efe79220c7a4892c	H01 provenance and documentation	-	-
+VERIFICATION_V24.md	854	f2985994ba2f310cb12b9c985c5b2403e71fc65600225ccde435291e2eaf6da9	H01 provenance and documentation	-	-
+VERIFICATION_V26.md	897	e1cf2cf07c8d30f73240e6fc9bc1502d89ec34f53ff7a2ef74e67055310fb223	H01 provenance and documentation	-	-
+app-router-sdk/arcum_app_router/active_probe.py	3805	33006e38a7341655c71733bac0fb6cef2188f27e768ea84329966222e4547942	H04 independent evidence and freshness	-	_timestamp,_verify,inspect_active_probe
+app-router-sdk/arcum_app_router/horizon.py	5076	3212c3ff0af87c2ec024d56b8f5341aa15bbdd7ed235c2b8eb5bdaaa5c653d1b	H05 advisory policy and plan validation	-	HorizonRejected,_bytes,_time,inspect_horizon_plan
+app-router-sdk/arcum_app_router/logical_trace.py	4827	96b90f98d13fb604dd3ea3fb2ecfad805902a8393b39625c263e2180fc976cc1	H05 advisory policy and plan validation	-	LogicalTraceRejected,_when,inspect_logical_trace
+app-router-sdk/arcum_app_router/registry_preview.py	7301	679ac5d7adbc7205c84079d33ff82ef85736dae730a7091ad628d69049d88cb9	H05 advisory policy and plan validation	-	RegistryPreviewRejected,_date,inspect_registry_preview
+app-router-sdk/docs/HORIZON_WITNESS_V32.md	427	561ebd68c3452772698038c127dbb2ae4d18476057bc426f109f56c26f0874e6	H01 provenance and documentation	-	-
+app-router-sdk/tests/test_active_probe_v33.py	2879	d9f576d781662f6c68123d28a578463cf21030c765c805eed8ef2c10070c52f4	H01 historical regression reference	-	b64,pub,canon,iso,ProofTest
+app-router-sdk/tests/test_horizon_sdk.py	3962	434121d634ef00a73b939d2546023d008c43ba38993bca051cf2975035be96b4	H01 historical regression reference	-	Verify
+app-router-sdk/tests/test_horizon_v30_telemetry.py	3436	b50f9ea497f868cb179f081a84cf9924de76e556ad244f768c589d4023578090	H01 historical regression reference	-	ProvenanceOnSignedAdvisory
+app-router-sdk/tests/test_logical_trace_v31.py	3482	3393c6757e380f872e8d836f81f41c6a7e2ad46a9ada66cd2cb1660434a50c5b	H01 historical regression reference	-	fixture,LogicalTraceSDK
+app-router-sdk/tests/test_registry_preview.py	4431	50ed934cb6fad04a6fbcc861833aa776dbb1ce3a8c52a603aff0840d78feb5c0	H01 historical regression reference	-	SignedRegistryPreview
+arcum-workers-v9/API.md	10562	c921530836502eead9383ec01528f3af2457bcc7835372a5463aaeee99714dea	H01 provenance and documentation	-	-
+arcum-workers-v9/MANIFEST.json	1040	562826afe8c2f3b930384cdaa6b641dc5ad0dcf3146371f0b7785d80330768b8	H01 provenance and documentation	-	-
+arcum-workers-v9/README.md	14268	056cb05e92d2705b18773d93a62b5ce03b7a1b2d652e426fea090847259a4b78	H01 provenance and documentation	-	-
+arcum-workers-v9/RELEASE_NOTES.md	1438	36e334f559b9b0fd38f4b93e6c9b894af5c9395ec7eefb0b4e3e110ddd6e45fd	H01 provenance and documentation	-	-
+arcum-workers-v9/SECURITY.md	8946	0cbd058ecf56d27b2b842ad41e3d1d270927a8af977748c129aaca916353ad4b	H01 provenance and documentation	-	-
+arcum-workers-v9/VERIFICATION.md	1735	ba8f6485c91e26172e24db3f3005ab673b3236d667a33f9965826852b01f5d90	H01 provenance and documentation	-	-
+arcum-workers-v9/adaptation_live.py	8363	f5002047611efe85a31d2f2373f871f4b54f382b1605c043a3d9fe52303a6f52	H06 canonical carrier and adapter policy	-	Denied,canonical,digest,ident,granted,exact,catalogue,gate_native,gate_mcp,gate_cargo,gate_agp,process
+arcum-workers-v9/adapter_pilots.py	5735	92a3b5c15d30097a3b299e97439bafb835f3701ead92d48a018b45f0ee10a3d8	H06 disabled research and pilot review	-	stamp,schema,_view,list_all,propose,record_evidence,request_review,close
+arcum-workers-v9/adapters.py	1881	d24424ca92c4bfec8d85a44ea4849b0789c7f1aad4888c6ee5e5caa740c271cf	H06 canonical carrier and adapter policy	-	BoundaryPlan,plan,NetworkTransportUnavailable,ANPTransport,AGPEdgeTransport,SafeLocalAdapter
+arcum-workers-v9/anp_native.py	15896	5743f5bfc2a36d434be9e5f6ec8d793c0f09ef390a7690cb60888c897496eda7	H09 historical wire reference only	-	ANPError,ANPClosed,_unique_pairs,recv_exact,read_frame,write_frame,require_version,verify,signed,checked_response,_RuntimeBridge,ANPHandler,ANPServer,ANPClient
+arcum-workers-v9/app_anp.py	14269	a1539af1d14f51e3046df274f5dd5b5524fb9f38cbf5ede5c95e906cc94d86c5	H09 historical wire reference only	-	AppSession,_TLSServer,AppANPServer
+arcum-workers-v9/app_client.py	2430	94f074ce549312af275ba527b987ab1b9b6f7b75e4d9ad05e1ee3e0e54b8b8ab	H09 historical wire reference only	-	-
+arcum-workers-v9/arcum_horizon/__init__.py	78	b7c662edaf1e9a1beac312e3036e82de2a3d58034b63a4aada84a383ad932991	H11 legacy build and package boundary	-	-
+arcum-workers-v9/arcum_horizon/active_echo.py	11485	cdea4c501dc6dd7ea1de928d52ebcd30fcdca8fd7ca8fb04adf323d282434466	H04 independent evidence and freshness	-	canonical,b64,unb64,worker_context,ActiveProbeDenied,_pairs,_recv_exact,read_frame,write_frame,_time,_ident,request_for,target_respond,verify_target_receipt,witness_probe,inspect_two_party_proof
+arcum-workers-v9/arcum_horizon/authorized_probe.py	10868	4166d1efba5321b8ea012386df0b273719c4176b4471da3284b7a7e08bf8ce1e	H04 independent evidence and freshness	-	_timestamp,_verify_sig,issue_authorization,verify_authorization,witness_proof,verify_witness_proof,ensure_journal,reserve_once,target_respond_authorized,witness_probe_authorized
+arcum-workers-v9/arcum_horizon/logic.py	7474	17f16cde7307f8ea8b83343006dbb0065b5c9f28a6b8f7418a572caea1c14753	H05 advisory policy and plan validation	-	LogicRejected,build_trace_from_registry
+arcum-workers-v9/build_site.py	734	96233b643c36b4ec3db064f0de7cf6216b70253fc7709db37e59730c7ba456af	H11 legacy build and package boundary	-	-
+arcum-workers-v9/docs/HORIZON_AUTHORIZED_PROBE_V34.mmd	1561	824b1dfe0d20ceee2f1e0152cfefa2995bd81cd8d03999f786941eea1f6f9329	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/HORIZON_OBSERVATORY_PIPELINE.mmd	1371	fb0f8355128581913fabe85d63093b7503bef7ee4763443206d8cfa1d3ebd2c2	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/HORIZON_REGION_SERVICE_PREFLIGHT_V37.mmd	1017	1f81e9a769de788fcb8a0f62da7bd6c071b2c9498cf0c54b1a4d720119fee534	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/HORIZON_SERVICE_OPERATION_INTENT_V36.mmd	852	904e03d4b4ac73002432eab5bd19991c3c508c4d01422abf7575aed884fdb24d	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/HORIZON_V30_TELEMETRY.md	3776	fc0f1bca8bcfe8da4f6c4a303ff2717e74c6f390c1237e373d85e266d1484f7e	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/HORIZON_WITNESS_EVIDENCE_V32.mmd	1357	762540733417cba16ceee77ea39b5279fda22d0bf60d2e051fa73d8ae65d966b	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/MESH_QUICKSTART.md	7599	5e10245c2eaea64f26efe95117cc116ed8ce9d786627164af20542344e1bf2ab	H01 provenance and documentation	-	-
+arcum-workers-v9/docs/MESH_V9_QUICKSTART.md	4490	53b1e5a317e1c4da244de5cb051bab186fd25236867a1d22cdda11224c1ec050	H01 provenance and documentation	-	-
+arcum-workers-v9/embedded_data.py	4564	c80bd7d1096eac0a4c149957ff1893277d408f0c9d3857f9e34631b877d7e615	H09 historical wire reference only	-	AppRoute,main
+arcum-workers-v9/embedded_router_connect.py	5099	42dce0eec3254dac8f75d4c3406fe23e52a7e8325e9968fff17335d3e8ed29a3	H08 regional enrollment and heartbeat	-	EmbeddedRouter,main
+arcum-workers-v9/embedded_router_pair.py	2869	1d3a9aee048f9099c5e7a43ff72b9fab0e289b95489c631da7a50922a50e3590	H08 regional enrollment and heartbeat	-	b64e,api,main
+arcum-workers-v9/horizon_active_probe.py	7060	78b8177f2cfa0566891853e5746a958807fccdf5d46b7aa436cc0d1f67809757	H04 independent evidence and freshness	-	ActiveProbeDenied,_pairs,_recv_exact,read_frame,write_frame,_time,_ident,request_for,target_respond,verify_target_receipt,witness_probe
+arcum-workers-v9/horizon_authority.py	10441	1b111fd5ebea92315841f94ac03788d14ce5d502cf33e866466de5a5ff7fac78	H05 advisory policy and plan validation	-	health_recent,worker_ready,AuthorityDenied,_record,preview
+arcum-workers-v9/horizon_fabric.py	9712	8b31b37ff41f93d29a815b4a5f2e396066c635519bb30bd883f1cd649f8e806a	H05 advisory policy and plan validation	-	Denied,canonical,text,exact,names,integer,iso,plan,signed_plan
+arcum-workers-v9/horizon_nonce.py	2120	9c179cf0708cb5241c6a2d65adbbd68083ee14be4b00dfeb7e6f313661aa1a2f	H03 identity and replay controls	-	ReplayDenied,schema,reserve
+arcum-workers-v9/horizon_pipeline.py	426	3b089fe381a5b3563289d725010a6bfe76178cd76a07547631955ccf0b21d088	H05 advisory policy and plan validation	-	evaluate
+arcum-workers-v9/horizon_probe_evidence.py	16818	7f277e9bd65b6c45f09d637c0fe3bb6114cabcf7d60f3bfa5e5c2d8b6ecd5542	H04 independent evidence and freshness	-	ProbeDenied,_id,_time,_utc,_epoch,schema,register,challenge,accept,snapshot,revoke
+arcum-workers-v9/horizon_service_admission.py	7157	107c6ae1c40d0de25a43a9ebda79ffbf94c7c5c9bbf347691747e035b80fc301	H05 H09 intent and destination revalidation	-	RegionalAdmissionDenied,schema,_nowstamp,inspect_region
+arcum-workers-v9/horizon_service_directory.py	8810	6cd4a3d64c5a8d29967fd65ebc873ef6e8bc35f02cff0586081e2d4afb84d0e7	H06 scoped service metadata	-	stamp,verify,ServiceAnnouncementDenied,_name,_timestamp,schema,accept,read
+arcum-workers-v9/horizon_service_intent.py	10706	d4a4e3b751a633b28789653a22c9dc21aaaf51694904fd0885317a9553283e7e	H05 H09 intent and destination revalidation	-	ServiceIntentDenied,schema,_stamp,_service,manage_grant,preflight
+arcum-workers-v9/horizon_telemetry.py	7714	92c27bd64b7b04a63dc78053ff9c1223936360932d5a6fcc25598b460ba52d85	H04 independent evidence and freshness	-	TelemetryDenied,iso,schema,_percent,accept_signed_report,declare_operator,snapshot
+arcum-workers-v9/local_tls.py	5385	1949af62bed8b4c47d768d11b050dc198aa00a1ff5e3029f80d340c330499ed9	H03 identity and replay controls	-	_safe_regular,_exclusive,_subject_alt,ensure_certificate,server_context,worker_context
+arcum-workers-v9/mesh_control.py	17375	afab76ee3c0458ed93f6cb2cc73ac9dc58f8261c8846baaf9d35ed86af96b283	H09 historical wire reference only	-	check_endpoint,cert_check,setup,MeshControl
+arcum-workers-v9/mesh_e2e.py	4318	3f3e4f4e780b2c834ea77892aeaa848a3d909b313d7a85ac67e742496bd08c32	H09 historical wire reference only	-	EnvelopeError,enc,dec,key_public,check_public,keyfile,ensure_key,_derive,seal,unseal
+arcum-workers-v9/mesh_node.py	17428	f778cd300fbb661335e1e02bc984dfdde77ba0534170637dff68a642136b9c47	H09 historical wire reference only	-	MeshError,utc,digest,validate_ticket,validate_result,send_packet,route_aad,online_authorize,source_send,MeshHandler,MeshServer,run_cli
+arcum-workers-v9/public/horizon.html	18805	2354a2644546b5775c580a2f9850ba8003f870af61259e101bbfef1dc5e15cf9	H11 operator UI reference	license-notice@13,license-notice@25	-
+arcum-workers-v9/public/index.html	306880	5d97a630d6b45f92e88b495e5ce95581e066c5c383fc9c705830039d917b75be	H11 operator UI reference	-	-
+arcum-workers-v9/public/research-console.html	21554	2f006cf08e0c493227cf93469f14fee87ea014566629b22e1472c2de9a12e42a	H11 operator UI reference	-	-
+arcum-workers-v9/public/v2-base.html	117007	d8f13a10883b3b0a11a6f903e25e47b61f24aa92d853199d90c43bfe5510a4b9	H11 operator UI reference	-	-
+arcum-workers-v9/public/v3.css	5909	dd0a38cb7c4f155ff45943833c3b0be0f78e09edb3295d6f673450dfe3670495	H11 operator UI reference	-	-
+arcum-workers-v9/public/v3.js	24569	689ddaf36217c54ea415450e1c4d4741ce6d7424c12da350498dbf296beb39cd	H11 operator UI reference	-	-
+arcum-workers-v9/public/v4.css	2817	363b36f9d4bc2e9639d2ded08d0a389e227a4cf692606721dc19ddeb53726667	H11 operator UI reference	-	-
+arcum-workers-v9/public/v4.js	6815	8e639ab368168de145eda5a066abe7f9b75493c5a35d8d0b341ba73455263d56	H11 operator UI reference	-	-
+arcum-workers-v9/public/v5.css	4830	1ecee2be26d7d590d4df923356f5403744ab065a891ee5e2a6d55d21c2a6d8a0	H11 operator UI reference	-	-
+arcum-workers-v9/public/v5.js	5218	ee91fc89c1689e5cced36e031193ca1b330433a4b97692030ac9d278f0867739	H11 operator UI reference	-	-
+arcum-workers-v9/public/v6.css	3000	88bdc731555af9412e7dce946484c75256ff6b50099b196d54d272839f8b17a8	H11 operator UI reference	-	-
+arcum-workers-v9/public/v6.js	5380	e82fafaf93379e249283c20a967249190cb4a685dad7c579b50770c372e2c8dd	H11 operator UI reference	-	-
+arcum-workers-v9/public/v7.css	4352	c9b18d92e855aaa30de7a8770172d4af32baf9a55063000cd9198c89ccd8ee7b	H11 operator UI reference	-	-
+arcum-workers-v9/public/v7.js	8450	66ae15ac6beef4f61d8b8ba8491d1d6d855f15a313f7e3aadd7d700dd75e9b44	H11 operator UI reference	-	-
+arcum-workers-v9/public/v8.css	5066	18a077f44656ac3c938b8cf3d19b8e6b602fef78073730e06d0fbec45682ea34	H11 operator UI reference	-	-
+arcum-workers-v9/public/v8.js	10426	dc4e6d2f273ed6fe09ce53eb928d1acc7a3d5c7b679f24afee858bde4c1ccbbf	H11 operator UI reference	-	-
+arcum-workers-v9/public/v9-source.html	209754	09ac22c889fa34f596b513c3114dfb15edd56993c0982240058d00f3731a9a48	H11 operator UI reference	-	-
+arcum-workers-v9/public/v9.css	2447	b5a2eb808f74a44ee05efcc7d4dd1cfd10329a42980e35cfdbe8ec09fcea0620	H11 operator UI reference	-	-
+arcum-workers-v9/public/v9.js	3411	99a385fcda3729c525a889eb6afc2ef0c89b5b01e41e55bc3bef68efdda818e8	H11 operator UI reference	-	-
+arcum-workers-v9/regional_control.py	17163	c3ecaedb806df441f4f57c219e16099f0e6e360fd77b15966f89cd19759ce716	H08 regional enrollment and heartbeat	-	schema,health_recent,clean_region,worker_ready,current_bindings,scope,heartbeat,plan,invitation,dispatch
+arcum-workers-v9/regional_data.py	9374	c8d6ed4137445db11b1085b35a36be7ebf9eb75c5c013c5f14c0778c983620a2	H09 historical wire reference only	-	RegionDataHandler,_TLSServer,RegionalDataServer,main
+arcum-workers-v9/regional_router_connect.py	4946	1a54bc5fef019481820031e75cf9e8ae754fac3c2be40aed33553e0434475a7c	H08 regional enrollment and heartbeat	-	RegionalRouter,main
+arcum-workers-v9/regional_router_pair.py	2889	3b2f38a8f343247fb165a4970eaa9ef671233bebb0cbacc297a391a2fff04cac	H08 regional enrollment and heartbeat	-	b64e,api,main
+arcum-workers-v9/requirements.txt	21	1269c63fffd72074e8c2d390547d460034655aa7dad940a2f23729de38313ff0	H01 provenance and documentation	-	-
+arcum-workers-v9/research/adapters.json	47051	136aae31b0aab63bd53ea5cbb004bbc5ce3625ec9a23feb685dbc7f45074fa5c	H06 disabled research	-	-
+arcum-workers-v9/research/sdk_carrier_policy_reference.py	2666	e3d2f8a9d43f22e5a2e2b6036f525fb2deb06f33ede0b6aab14319ba64831a69	H06 canonical carrier and adapter policy	-	RouteDenied,_text,inspect_native_carrier
+arcum-workers-v9/research/verify_catalogue.py	962	a939f4a0359534add64c939cbddd5680b334ca03e1ae330fd7dc675c119669dd	H06 disabled research and pilot review	-	verify
+arcum-workers-v9/route_sessions.py	8718	d1c591300b8b704fe85a6c1c6e7850046d7050b64afa9fec643196ebedb40ffd	H09 scoped session and revocation	-	schema,_digest,_fresh,issue,check,revoke,summary
+arcum-workers-v9/route_worker_agent.py	4178	3bcbfa9b127c7a5c8b6057e5044fb3abe5453745c7c31d9fd96bf27a22b2112c	H07 worker approval, lease and receipts	-	verify,once,main
+arcum-workers-v9/route_worker_jobs.py	11076	eda38eb338ebcefd23bef1f2d7eae074613209a301f4d695c9042be092c6f7d2	H07 worker approval, lease and receipts	-	schema,visible,_policy,dispatch,status,_expire,next_job,complete,cancel,summary
+arcum-workers-v9/router_registry.py	23116	f36d4296d4b4c0ea8220030ff9713668da3bf8396203bb372fc3ad53c03bfc9b	H02 registry and revisions	-	clock,stamp,digest,token,ident,serial,RegistryInvalid,b64d,b64e,schema,own_scope,router_heartbeat,router_intent,txt,fault,event,clean_app,clean_region,state,make_invitation,graph_validate,preflight,dispatch
+arcum-workers-v9/runtime.py	19086	875da878f3fc4d0a789e9c60f1476fcbdd0824d019667be1a9bb017bc571e1d2	H07 worker approval, lease and receipts	-	utc_now,iso,canonical,b64,unb64,raw_public,prepare_schema,Runtime
+arcum-workers-v9/scripts/horizon_probe_hosts.py	4869	4d0001dc025c4a0cb3622504eec2011b98e079ac1540b6ef8ec80885d34ccc75	H04 independent evidence and freshness	-	priv,main
+arcum-workers-v9/server.py	61765	2c58380e47cd192bee7f694efa9826fd17506686791b89715998028f4341470c	H02 H03 H07 control API and store	-	now,iso,hash_token,mint,ident,parse_json,dump,reasonable_text,APIError,Store,alive,exposed_worker,exposed_app,exposed_lease,lease_live,evaluate,Server,RequestHandler,TLSWorkerHandler,TLSWorkerServer,main
+arcum-workers-v9/start_local.bat	334	89253e0c93195aaf379ed4350bf39f51da173171675660d4f342d92263415bda	H11 retired launcher	-	-
+arcum-workers-v9/start_local.sh	62	c95660f5434f6073b6b7dac7898e0e0880466a24876ba5ed06fc7d0f7c120d18	H11 retired launcher	-	-
+arcum-workers-v9/tests/browser_smoke_v3.py	8592	6c8394535bebcd4eba5a9f6f1b553430fea40786f2109cc3a2ab74a67c6ec2a2	H01 historical regression reference	-	_cleanup,serve_routes,api
+arcum-workers-v9/tests/browser_smoke_v4.py	7230	a436783724741f610a1ba06077825a5df6fce60e05d42fa338116893f3c63ab2	H01 historical regression reference	-	api
+arcum-workers-v9/tests/browser_smoke_v5.py	7159	d21db4139418856359bdd8762c735e81e1a2a713b064691f7151a6ddc99a69b4	H01 historical regression reference	-	api
+arcum-workers-v9/tests/browser_smoke_v6.py	5310	bb623e26cad2772f126d10c922604759cae50cfe543061586f6dcbaac5a69355	H01 historical regression reference	-	-
+arcum-workers-v9/tests/browser_smoke_v7.py	4531	6c977ea1c5338ffcdc58cf5ecfdd96cbd5ff2176da171a31a125840281b9d8f5	H01 historical regression reference	-	-
+arcum-workers-v9/tests/browser_smoke_v8.py	4577	cddbb9ed8fc3624cfe9790d3370b809f4de6ee68cd344986d44a3819473f4103	H01 historical regression reference	-	-
+arcum-workers-v9/tests/browser_smoke_v9.py	5219	5d4d3456cbecb0508eccb5e94acacd19e2ff6447970f6ba166f4625bca7dccc8	H01 historical regression reference	-	-
+arcum-workers-v9/tests/test_adaptation_v25.py	8267	bef9d1fbf6adb4705a3f5825c2d115b9c9446ed61b377cec4b32730db50404fc	H01 historical regression reference	-	PolicyUnit,ManagerHTTP
+arcum-workers-v9/tests/test_adapter_pilots_v26.py	5421	006d17183d280d384ef9fdefa6713d15e96600cd41e86f2cc5178b0f1a3e466f	H01 historical regression reference	-	Pilots,PilotHTTP
+arcum-workers-v9/tests/test_anp_v7.py	10011	3f5a90cef797a5fbf8a389ecee7a68fc272baf3e660b4f2addccf8f5b78a4d8f	H01 historical regression reference	-	NativeANPTests
+arcum-workers-v9/tests/test_api.py	8208	a7019ad0517a45d3b798cbb415d4f08ad582795ff8c690bb8290c4ac0070e624	H01 historical regression reference	-	free_port,APIIntegration
+arcum-workers-v9/tests/test_horizon_active_probe_v33.py	9753	290d6034e26e2243382359b730e376cbb17c3a28649c752613883b8e7575af69	H01 historical regression reference	literal-review@148	pub,LocalEchoTarget,ActiveProofTests,ManagerHTTPProof
+arcum-workers-v9/tests/test_horizon_authorized_probe_v34.py	10872	bcca06d9f790364d1f560007e81a7ea9482bc8bae3eaae38dabaa2dda7b9b1d7	H01 historical regression reference	literal-review@157	pub,iso,AuthorizedProbeTests
+arcum-workers-v9/tests/test_horizon_logic_core_v31.py	2782	76d4de958d4f362a18c4003b64894b1a6075bb5576c985f2fba7ca0c090ed3b2	H01 historical regression reference	-	example,HorizonPortableLogicTests
+arcum-workers-v9/tests/test_horizon_nonce_v28.py	2340	82263a428d27e6db88019993ad9ced73a356fb8551ca6f7279bee3ca5d3f9618	H01 historical regression reference	-	Journal
+arcum-workers-v9/tests/test_horizon_pipeline_v31.py	6100	bb92383686ac9af93dca818066325e88447b768e296397339cf0451bfa63bb98	H01 historical regression reference	literal-review@77	HorizonLogicTests,HorizonPipelineHTTP
+arcum-workers-v9/tests/test_horizon_portable_echo_v33.py	3566	6a20b37bd1b3a105c9c7c8541db79d2113a19c6ec11e7280b9f59a80d5c67c32	H01 historical regression reference	-	iso,pub,DualProofVerifier
+arcum-workers-v9/tests/test_horizon_probe_v32.py	9026	869ffd2cbbda2c510e99db440d3cebf4a90d850813f31872ba337c96e893fece	H01 historical regression reference	literal-review@126	now_epoch,ProbesTest,ProbeHttpTest
+arcum-workers-v9/tests/test_horizon_registry_v29.py	9224	478190610f87ab3869b425cf75e357190bfa55e6ff6e0c6c31a378dc356b63e5	H01 historical regression reference	literal-review@104	seed,intent,HorizonAuthorityUnit,HorizonAuthorityHTTP
+arcum-workers-v9/tests/test_horizon_service_admission_v37.py	7661	cd04901c67d97ee00e7535847841e33db6ec13ec08b839f41bf2b31dd0e7b268	H01 historical regression reference	-	RegionalServiceTests
+arcum-workers-v9/tests/test_horizon_service_directory_v35.py	8482	1e01c9f2a1de55fc70d8f83cc54b44269ebcc8f39df136d1d8b1d7670c3a68cb	H01 historical regression reference	-	pub,ts,ServiceDirectoryTests
+arcum-workers-v9/tests/test_horizon_service_intent_v36.py	11051	9ba2005e50a014133becb47b1a2a11785bb8d9258901e44de646571abe2ce194	H01 historical regression reference	-	ServiceIntentTests
+arcum-workers-v9/tests/test_horizon_telemetry_v30.py	10033	1b7beb8967970003873cc330a1e5fa0e16d2a932c5f4dc0bff6b041941c79593	H01 historical regression reference	literal-review@85	SignedObservations,LocalManagerHTTP,LiveTLSWorkerTelemetry
+arcum-workers-v9/tests/test_horizon_v27.py	10137	2c8e86e6ccdf7205c4d8c37674e8499fbb5190ea8999d819e281173576721c0f	H01 historical regression reference	literal-review@129	b64d,HorizonUnit,HorizonHTTP
+arcum-workers-v9/tests/test_mesh_security_v9.py	3635	5603ba829f23c9294a1fd2fe7fbdb20696bf9f7dc7cee19c06258486cdd4ff78	H01 historical regression reference	-	MeshSecurityV9
+arcum-workers-v9/tests/test_mesh_v8.py	7119	62bbc58f2532a7dd1530e301b70ad97a3cf2d2e7aab95b6a86004c36bfbf3c62	H01 historical regression reference	-	MeshV8Tests
+arcum-workers-v9/tests/test_remote_v6.py	8589	1107de6939adaf493bc2676f81e2342f30fc86c4ddaf4aca046612992c67af9f	H01 historical regression reference	-	private_ip,port,RemoteTransport
+arcum-workers-v9/tests/test_runtime.py	7688	c3266cd40b048a260f249cdab100f49b4855712f662e4e8c88bda957fa6d7f4a	H01 historical regression reference	-	port_open,RuntimeIntegration
+arcum-workers-v9/tests/test_sdk_carrier_reference_v25.py	1616	9932f4882125618cf60ee9623d251be616c5b26e90c21889a25f0b4f47707cfb	H01 historical regression reference	-	CarrierPolicyTest
+arcum-workers-v9/tests/test_tls_v5.py	8501	f4fdf51042e6e49c5031b6761bb655b31577b796e24a4265e942189ba9986f30	H01 historical regression reference	-	free_port,SecureRuntime
+arcum-workers-v9/worker_agent.py	23998	d7a5ed40df2f0f6c8222c4f76bd988259d89f02fd905a2885e557de17c058b30	H07 worker approval, lease and receipts	-	TransportUnavailable,NeverRedirect,trusted_open,call,read_bootstrap,verify_remote_gateway,endpoint_for,private_public,proof,read_credential,signed_key,heartbeat,execute,verify_envelope,cached_result,save_result,poll_one,anp_one,anp_cli,main
+browser_check.py	1875	923e503b84379deb726525305b40a2d2745561d374780e4064888dd8168e9dbd	H11 operator UI regression	-	-
+build_router_manager.py	713	36546be96d2ddf66a32bd6bef0b03b08aedea8a4ed81ae5038566d165d1c6c6d	H11 legacy build and package boundary	-	-
+check_boundaries.py	2003	241afefd277f28c07b4310db4576355624900aa7765bc88799aa1befa8ebd799	H11 legacy build and package boundary	-	main
+docs/APP_ROUTER_V21_QUICKSTART.md	4417	74e0da6ba1ba91e8c762565a6e0d3c4b39b724049d37aaae83167100cf7fb393	H01 provenance and documentation	-	-
+docs/REGIONAL_V22_QUICKSTART.md	1561	54c8dc75b1e058b058af23a78483e657b6942bc0342d258b0ab5f0155d6d983a	H01 provenance and documentation	-	-
+docs/ROUTE_SESSIONS_V23.md	8395	eff779de96c54c25b72bba9ef04b8d42cd98f43a4acfbe021a11d40ca3b5e5ee	H01 provenance and documentation	-	-
+docs/ROUTE_WORKERS_V24.md	4770	971f6ba3a3a1ba3d05552a8a0afef208727e969b16926c9b4d377093ea98a9fa	H01 provenance and documentation	-	-
+horizon-check.js	5081	95ccf179181da391ba8c583288e68e08bf98bf1c0b0c3d61ed5baa66a4609e7b	H11 operator UI reference	-	-
+horizon-script-check.js	5130	55e5d300106328029f446a15a09ff14ae1c6ce729398791c9b4433bcb39c85eb	H11 operator UI reference	-	-
+index.html	306278	bfe2f033978680b81e27f002bcfc56bc9d56a47e8b25a6799301c3c813446380	H11 operator UI reference	-	-
+preview-v24-desktop.png	340601	5fddacf26386064d70f09a41638e9982be37399a69b886198f88d0ef4b1f1326	H11 operator UI reference	-	-
+preview-v24-mobile.png	217606	8e7378cdb484b4e052e62d5bca1d138cfc2a4764a17a6a31d0181271c064e5e1	H11 operator UI reference	-	-
+router-manager-ui.css	11977	d128c66a11d7c2a37104bf5ced26b0a4ceb3261ae098d4eb0012b5db3ce799bf	H11 operator UI reference	-	-
+router-manager-ui.js	63249	997601253b6fecbc033521b6bf71b81a5df47b82d1e8d5eea8c3295a11437591	H11 operator UI reference	-	-
+sdk-extension/README.md	1370	ffd52ddacbc17535a4b154615e58e9c9a641940e0f9713fbb5c221e697a358a7	H01 provenance and documentation	-	-
+sdk-extension/arcum_app_router/service_adapters.py	6353	9fd1f398798263a1f88b0bea5ab6d53e8cb11b2eaca5010a78727a39bc6f5182	H10 app-owned local dispatch	-	_handlers,HTTPAdapter,MCPAdapter,CustomAdapter
+sdk-extension/arcum_app_router/service_catalogue.py	7988	8f3e1a36c8d4472571a037153c305773e411d1a66751a6cbb01b30296c90516b	H06 scoped service metadata	-	_time,_iso,announce_services,inspect_service_announcement,CentralServiceCatalogue
+sdk-extension/arcum_app_router/service_registry.py	4562	318796f4b0a3b0ccb64b80f501be6a57f00248a8625d89c11cd531775d983aaf	H06 scoped service metadata	-	ServiceDenied,_name,_operations,ServiceSpec,ServiceRegistry
+sdk-extension/arcum_app_router/service_runtime.py	5188	6b069f8c0b7a8a32c1678645e2b8645e9e25d31fc55b2de4b4e396918a2868b5	H10 app-owned local dispatch	-	_canonical,Principal,LocalAppRouter
+sdk-extension/tests/test_service_catalogue.py	4608	299ab0563a791fe6e67f35f45632b866e21cf3f81d5f1bbc46155bdde86062a0	H01 historical regression reference	-	ServiceCatalogueTests
+sdk-extension/tests/test_service_dispatch.py	10386	99c0ae09f4f406631b415e80b5e8ad36ca0ccbaeb3de22aec6ac2a2762334a22	H01 historical regression reference	-	digest,TestLocalDispatch
+test_research_browser.py	2657	7005cc7cfee322add972f2647800930af2dc8b6bf911d359588c28241d6044f7	H11 operator UI regression	-	-
+test_ui.py	3639	a51b74078251c3a95bc896d015041465f023235b00eb0aead51585295a785021	H11 operator UI regression	-	main
+test_ui_local.py	3639	3e2f2616a9ce1ede85f0d7f45c8464d5c60a644dfab46bd49b6fe851c66ff70a	H11 operator UI regression	-	main
+tests/browser_connections_v21.py	7365	6c942b42a3afdee107e93a5b0319a7503c80e861328ce8ce0324d8544dff9912	H01 historical regression reference	-	b64e,api,enroll,main
+tests/browser_regional_v22.py	9408	0692090078c806869bec2186608db093c16a5f5026974bbaea6eef6d0cf70375	H01 historical regression reference	-	b64e,api,pair_region,pair_app,main
+tests/browser_registry_v2.py	6593	a0813c2f727282f4b86f2eb538c7989cf33cfa7f26796bd093c10ec18c25294c	H01 historical regression reference	-	main
+tests/browser_route_sessions_v23.py	2884	53c9b5ce0b40fdd9e6575e8348a35bdc80cedbb6a0c40be9ea482866a7c57ea1	H01 historical regression reference	-	main
+tests/browser_worker_ops_v24.py	3428	ba240ef514ad56add1c3396990d471bfec761c1264dc3793d18d632d387d0793	H01 historical regression reference	-	-
+tests/test_app_control_v21.py	8020	d3a01027f7b406b527e0ec0b1b590877994748120e84081f6798a76e73fc1b60	H01 historical regression reference	-	b64e,flow,AppControlTest
+tests/test_regional_v22.py	8069	6e62c5c67037279b210c5eaa5e363cd53abc72f38724a118e1331571e46626ea	H01 historical regression reference	-	RegionalTest
+tests/test_registry_v2.py	6100	374a255172a6f40c1b96fb76118ad6a483c6dd6e9209da3bf21072573bc7aba9	H01 historical regression reference	-	b64e,makeflow,RegistryTest
+tests/test_route_jobs_v24.py	5826	36d46732ecdfa4023030008660a9ba0a5f1aff1ae594de90ef3deaa430243941	H01 historical regression reference	-	RouteJobTest
+tests/test_route_sessions_v23.py	8457	b7aedac5ad21a631fea486de43bbf1b224136ad302fe12036aabbc1ed1a4a87c	H01 historical regression reference	-	SessionTest

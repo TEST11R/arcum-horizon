@@ -2,7 +2,7 @@
 # Disposable native SSDB proof only. Never use a production connection or data directory.
 set -eu
 mode=${1:-full}
-case "$mode" in full|--compile-only|--schema-only|--nonce-ids-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--nonce-ids-only]" >&2; exit 2;; esac
+case "$mode" in full|--compile-only|--schema-only|--offline-recovery|--nonce-ids-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--offline-recovery|--nonce-ids-only]" >&2; exit 2;; esac
 [ "$#" -le 1 ] || exit 2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
@@ -52,10 +52,11 @@ fi
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$SSDB_SOURCE" "$dir/verified" with-lock
 mkdir "$dir/src"
 cp -R "$root/crates/horizon-store/src/nonce" "$dir/src/"
+cp -R "$root/crates/horizon-store/src/worker_approval" "$dir/src/"
 cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
 cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
-   "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
+   "$root/crates/horizon-store/src/worker_approval.rs" "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
    "$root/crates/horizon-store/src/membership.rs" "$root/crates/horizon-store/src/migration_audit.rs" \
    "$root/crates/horizon-store/src/migration_evidence.rs" "$root/crates/horizon-store/src/gateway_registry.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
@@ -172,8 +173,16 @@ grep -Eqi 'already|duplicate|exists' "$dir/duplicate.log" || {
 "$probe" evidence-enrollment "$evidence"
 "$probe" preflight-enrollment "$preflight"
 echo "catalogue-two-private-racks-tables-and-duplicate-denial"
-if [ "$mode" = --schema-only ]; then
+if [ "$mode" = --schema-only ] || [ "$mode" = --offline-recovery ]; then
+    approvals=$("$SSDB_BIN" enroll "$db" approvals private)
+    "$SSDB_BIN" table "$db" approvals create horizon-worker-approvals "!text" integer bytes boolean
+    "$probe" approval-boundary "$approvals"
+    "$probe" approval-wrong-table "$zones"
     source_shape=$("$probe" schema-legacy-shape "$backfill_catalogue")
+    "$SSDB_BIN" backup "$db" backfillcatalogue "$dir/legacy.backup"
+    "$SSDB_BIN" restore "$db" backfillcatalogue "$dir/legacy.backup" legacycopy >/dev/null
+    legacy_copy=$("$SSDB_BIN" reconnect "$db" legacycopy legacycopy)
+    test "$("$probe" schema-legacy-shape "$legacy_copy")" = "$source_shape"
     source_descriptor=$(sha256sum < "$backfill_catalogue")
     untouched_shape=$("$probe" schema-legacy-shape "$audit_catalogue")
     if "$SSDB_BIN" migrate "$db" backfillcatalogue horizon-services text >"$dir/nonnullable.log" 2>&1; then
@@ -215,11 +224,63 @@ if [ "$mode" = --schema-only ]; then
     "$SSDB_BIN" table "$db" offlinemixed create horizon-members "!text" integer integer bytes integer boolean text >/dev/null
     "$probe" schema-ambiguous-denied "$ambiguous"
     "$SSDB_BIN" backup "$db" backfillcatalogue "$dir/migrated.backup"
+    # The CLI checks the source scope and current generation. A prior
+    # generation is not an in-place rollback mechanism. Failed restores
+    # may leave a directory, so also prove they cannot be reconnected.
+    deny_restore() {
+        if "$SSDB_BIN" restore "$db" "$1" "$2" "$3" >"$dir/deny.log" 2>&1; then
+            echo "unexpected restore: $3" >&2
+            exit 1
+        fi
+        grep -Fq 'backup manifest or ciphertext failed verification' "$dir/deny.log"
+        if "$SSDB_BIN" reconnect "$db" "$3" "$3" >"$dir/reconnect.log" 2>&1; then
+            echo "unexpected reconnect: $3" >&2
+            exit 1
+        fi
+        test ! -e "$db/apps/$3"
+        test "$("$probe" schema-migrated-shape "$backfill_catalogue")" = "$migrated_shape"
+    }
+    deny_restore backfillcatalogue "$dir/legacy.backup" stalecopy
+    deny_restore auditcatalogue "$dir/migrated.backup" foreigncopy
+    # Replace the authenticated recovery point with zeroes, preserving file length.
+    cp "$dir/migrated.backup" "$dir/damaged.backup"
+    dd if=/dev/zero of="$dir/damaged.backup" bs=56 count=1 conv=notrunc 2>/dev/null
+    deny_restore backfillcatalogue "$dir/damaged.backup" damagedcopy
+    echo "catalogue-offline-stale-foreign-damaged-recovery-denied"
     "$SSDB_BIN" restore "$db" backfillcatalogue "$dir/migrated.backup" offlinecopy >/dev/null
     restored=$("$SSDB_BIN" reconnect "$db" offlinecopy offlinecopy)
     test "$("$probe" schema-migrated-shape "$restored")" = "$migrated_shape"
     test -z "$(find "$db" -type s -print -quit)"
-    echo "catalogue-offline-restored-schema-exact-and-still-not-active"
+    echo "catalogue-offline-restored-descriptor-shape-and-still-not-active"
+    if [ "$mode" = --offline-recovery ] || [ "${HZ_EXACT_SCHEMA:-0}" = 1 ]; then
+        # Run an engine-side unit test in a private archive. Never link
+        # storage crates into the Horizon client or edit the upstream checkout.
+        pin=c79369139058319d808599322df94fa7bd1aa439
+        mkdir "$dir/grid"
+        git --no-replace-objects -C "$SSDB_SOURCE" archive "$pin" > "$dir/grid.tar"
+        tar -xf "$dir/grid.tar" -C "$dir/grid"
+        src="$dir/grid/crates/ssdb-reception/src"
+        cp "$root/scripts/fixtures/catalogue_schema.rs" "$src/catalogue_schema.rs"
+        printf '\n#[cfg(test)] mod catalogue_schema { include!("catalogue_schema.rs"); }\n' >> "$src/deploy.rs"
+        run_grid_test() {
+            HZ_FIXTURE_DB="$db" cargo test --manifest-path "$dir/grid/Cargo.toml" \
+                --locked --offline -p ssdb-reception --lib \
+                "deploy::catalogue_schema::$1" -- --exact > "$dir/schema.log" || {
+                cat "$dir/schema.log" >&2
+                exit 1
+            }
+            grep -F 'test result: ok. 1 passed' "$dir/schema.log"
+        }
+        run_grid_test horizon_catalogue_physical_schema
+        echo "catalogue-offline-exact-legacy-candidate-and-recovered-columns"
+    fi
+    if [ "$mode" = --offline-recovery ]; then
+        run_grid_test horizon_catalogue_interrupted_backfill
+        run_grid_test horizon_catalogue_process_exit
+        run_grid_test horizon_worker_approval_recovery
+        echo "HZ-CATALOGUE-OFFLINE-RECOVERY-PASS (engine test rows only, no serving)"
+        exit 0
+    fi
     echo "HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving or application-row operations)"
     exit 0
 fi

@@ -47,3 +47,35 @@ accepted legacy values. The composed codec regression uses the original
 45-second cutoff and shows that a decoded row does not outlive revocation
 or a rotated application key. This is local proof of predicates only; the
 native runtime and origin of its current snapshots remain unqualified.
+
+## Reproducible local review
+
+[The member inventory](v37-inventory.tsv) lists every archive-relative path,
+uncompressed size, SHA-256 digest, review target, static findings and
+top-level Python classes and functions. A review target identifies where
+to check compatibility. It does not indicate that behavior has been ported.
+The test and browser references retain their original paths. The historical
+transport, SQL stores, demo launchers and cryptography remain reference only.
+
+Run `python3 scripts/fixtures/v37_inventory.py` at the repository root.
+The offline review fixture checks the exact archive before parsing, reads
+each member through its CRC check in memory and compares the generated
+inventory byte for byte. It also rejects truncation and a same-size edit.
+It never extracts, imports or runs archived code. Use `--print` to inspect
+the generated TSV without replacing the checked-in evidence.
+
+### Review findings
+
+* All 198 members matched the pinned input. All 103 Python members parsed.
+* The two notice matches in `arcum-workers-v9/public/horizon.html` are
+  a CSS class and a research attribution. No dedicated license file or
+  explicit license grant was identified by these checks. Owner provenance
+  alone does not establish rights to redistribute third-party content.
+  Review the research sources, assets and native dependencies separately.
+* The seven literal findings are test token expressions in the worker
+  test suite. Each constructs a fixture value using repeated characters.
+  No matching private key header or supported token format was detected.
+  The scan covers specific patterns only. It cannot exclude encoded,
+  split, unusual or unrecognized credentials. No matched values are stored.
+* H01 remains open for dependency and license review, compatibility tests
+  and behavior-level verification against the referenced modules.

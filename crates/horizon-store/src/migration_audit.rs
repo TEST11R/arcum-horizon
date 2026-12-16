@@ -80,6 +80,7 @@ impl LegacyCatalogueAudit {
             tenant: self.tenant.clone(),
             binding,
             source,
+            writes: BackfillWrites::default(),
             source_audit_ids: *ids,
         })
     }
@@ -90,6 +91,7 @@ pub struct LegacySnapshot {
     pub(crate) tenant: Name,
     pub(crate) binding: AuditBinding,
     pub(crate) source: Captured,
+    writes: BackfillWrites,
     source_audit_ids: [[u8; 16]; AUDIT_REQUESTS],
 }
 
@@ -123,10 +125,66 @@ impl BackfillPreview {
     }
 }
 
+// Scope this history to the non-cloneable source snapshot. Each successful
+// batch permanently removes at least one row from the pending set.
+#[derive(Default)]
+struct BackfillWrites {
+    uncertain: bool,
+    requests: BTreeSet<[u8; 16]>,
+    acknowledged: Vec<(u64, u64)>,
+}
+
+impl BackfillWrites {
+    fn submit_once(
+        &mut self,
+        request: [u8; 16],
+        generation: u64,
+        rows: &[(ProjectedRow, String)],
+        submit: impl FnOnce() -> Result<u64, Error>,
+    ) -> Result<u64, Error> {
+        if self.uncertain {
+            return Err(Error::MutationUnknown);
+        }
+        if !self.requests.insert(request) {
+            return Err(Error::Rejected);
+        }
+        // Fail closed even if the submission unwinds. Only a definite
+        // rejection or an advancing acknowledgement permits more work.
+        self.uncertain = true;
+        let committed = match submit() {
+            Ok(version) if version > generation => version,
+            Err(Error::Rejected) => {
+                self.requests.remove(&request);
+                self.uncertain = false;
+                return Err(Error::Rejected);
+            }
+            _ => return Err(Error::MutationUnknown),
+        };
+        self.acknowledged
+            .extend(rows.iter().map(|(row, _)| (row.row, committed)));
+        self.uncertain = false;
+        Ok(committed)
+    }
+
+    fn check_readback(&self, candidate: &Captured) -> Result<(), Error> {
+        for &(id, version) in &self.acknowledged {
+            let index = candidate
+                .rows
+                .binary_search_by_key(&id, |row| row.row)
+                .map_err(|_| Error::Rejected)?;
+            let row = &candidate.rows[index];
+            if row.version != version || !matches!(row.values.get(6), Some(Scalar::Text(_))) {
+                return Err(Error::Rejected);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One native maintenance commit, not reusable or cloneable. No cutover
 /// or serving permission accompanies the result. Dropping sends nothing.
 pub struct BackfillBatch<'a> {
-    _exclusive_snapshot: &'a mut LegacySnapshot,
+    exclusive_snapshot: &'a mut LegacySnapshot,
     session: Session,
     expected_generation: u64,
     audit_ids: [[u8; 16]; AUDIT_REQUESTS],
@@ -139,11 +197,13 @@ impl BackfillBatch<'_> {
     }
 
     /// Consumes the batch regardless of outcome. On any error, especially a
-    /// lost reply, reconcile with a fresh full preview; never replay this batch.
+    /// lost reply, reconcile with a fresh full preview. MutationUnknown
+    /// permanently limits this snapshot to read-only diagnostics. Never
+    /// replay this batch, including after a process restart.
     pub fn submit(self, request_id: [u8; 16]) -> Result<u64, Error> {
         if !fresh_commit_id(
             request_id,
-            &self._exclusive_snapshot.source_audit_ids,
+            &self.exclusive_snapshot.source_audit_ids,
             &self.audit_ids,
         ) {
             return Err(Error::Rejected);
@@ -163,14 +223,17 @@ impl BackfillBatch<'_> {
                 values,
             })
             .collect::<Vec<_>>();
-        let committed = mutation(
-            self.session
-                .submit(request_id, &Operation::Commit { changes: &changes }),
-        )?;
-        if committed <= self.expected_generation {
-            return Err(Error::MutationUnknown);
-        }
-        Ok(committed)
+        self.exclusive_snapshot.writes.submit_once(
+            request_id,
+            self.expected_generation,
+            &self.rows,
+            || {
+                mutation(
+                    self.session
+                        .submit(request_id, &Operation::Commit { changes: &changes }),
+                )
+            },
+        )
     }
 }
 
@@ -269,6 +332,9 @@ impl LegacySnapshot {
         candidate_endpoint: impl AsRef<Path>,
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<Option<BackfillBatch<'_>>, Error> {
+        if self.writes.uncertain {
+            return Err(Error::MutationUnknown);
+        }
         let (session, candidate) = self.read_candidate(candidate_endpoint, ids)?;
         let pending = pending_backfill(&self.tenant, &self.source, &candidate)?;
         if pending.is_empty() {
@@ -276,7 +342,7 @@ impl LegacySnapshot {
         }
         let rows = first_chunk(&candidate, pending)?;
         Ok(Some(BackfillBatch {
-            _exclusive_snapshot: self,
+            exclusive_snapshot: self,
             session,
             expected_generation: candidate.generation,
             audit_ids: *ids,
@@ -290,20 +356,21 @@ impl LegacySnapshot {
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<(Session, Captured), Error> {
         // The same private Rack replay scope spans the source and candidate.
-        if !all_fresh(ids) || ids.iter().any(|id| self.source_audit_ids.contains(id)) {
+        if !all_fresh(ids)
+            || ids
+                .iter()
+                .any(|id| self.source_audit_ids.contains(id) || self.writes.requests.contains(id))
+        {
             return Err(Error::Rejected);
         }
         let session = open_private_table(candidate_endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
         let binding = audit_binding(&session)?;
-        if binding.rack != self.binding.rack
-            || binding.schema_revision <= self.binding.schema_revision
-        {
+        if binding.rack != self.binding.rack || binding.schema_revision <= self.source.generation {
             return Err(Error::Scope);
         }
         let candidate = capture_native(&self.tenant, &session, ids, &CANDIDATE_COLUMNS)?;
-        if binding.schema_revision > candidate.generation {
-            return Err(Error::Schema);
-        }
+        candidate.check_migration_versions(self.source.generation, binding.schema_revision)?;
+        self.writes.check_readback(&candidate)?;
         Ok((session, candidate))
     }
 }
@@ -362,16 +429,22 @@ fn preview_captured(
     candidate: &Captured,
 ) -> Result<BackfillPreview, Error> {
     let pending_rows = pending_backfill(tenant, source, candidate)?.len();
-    let progress = match (source.rows.len(), pending_rows) {
-        (0, _) => BackfillProgress::EmptySource,
-        (rows, 0) => BackfillProgress::MarkersPresent { rows },
-        (_, rows) => BackfillProgress::NeedsMarkers { rows },
-    };
-    Ok(BackfillPreview {
-        candidate_generation: candidate.generation,
-        pending_rows,
-        progress,
-    })
+    Ok(BackfillPreview::from_capture(candidate, pending_rows))
+}
+
+impl BackfillPreview {
+    pub(crate) fn from_capture(candidate: &Captured, pending_rows: usize) -> Self {
+        let progress = match (candidate.rows.len(), pending_rows) {
+            (0, _) => BackfillProgress::EmptySource,
+            (rows, 0) => BackfillProgress::MarkersPresent { rows },
+            (_, rows) => BackfillProgress::NeedsMarkers { rows },
+        };
+        Self {
+            candidate_generation: candidate.generation,
+            pending_rows,
+            progress,
+        }
+    }
 }
 
 fn compare_backfill(
@@ -548,6 +621,28 @@ pub(crate) struct Captured {
     pub(crate) generation: u64,
     pub(crate) rows: Vec<ProjectedRow>,
     pub(crate) counts: AuditCounts,
+}
+
+impl Captured {
+    // GRID rewrites rows with NULL before publishing the new schema in
+    // a separate commit. Only a subsequent write can persist a marker.
+    // A later unrelated Rack commit cannot establish either transition.
+    pub(crate) fn check_migration_versions(&self, baseline: u64, schema: u64) -> Result<(), Error> {
+        if schema <= baseline || schema > self.generation {
+            return Err(Error::Schema);
+        }
+        for row in &self.rows {
+            if row.version <= baseline || row.version > self.generation {
+                return Err(Error::Rejected);
+            }
+            match row.values.get(6..) {
+                Some([Scalar::Null]) if row.version < schema => {}
+                Some([Scalar::Text(_)]) if row.version > schema => {}
+                _ => return Err(Error::Schema),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Validated legacy row families. Audit output never discloses names,
@@ -821,12 +916,98 @@ mod tests {
                 schema_revision: 7,
             },
             source,
+            writes: BackfillWrites::default(),
             source_audit_ids: ids(),
         };
         assert_eq!(
             baseline.verify_backfill("/dev/null/never-open", &ids()),
             Err(Error::Schema)
         );
+    }
+
+    #[test]
+    fn unknown_submission_permanently_blocks_writes_but_allows_readback() {
+        let batch = [(service(true), String::from("a|eu|shop|one|"))];
+        for outcome in [
+            Err(Error::MutationUnknown),
+            Err(Error::Unavailable),
+            Ok(9),
+            Ok(8),
+        ] {
+            let mut writes = BackfillWrites::default();
+            assert_eq!(
+                writes.submit_once([250; 16], 9, &batch, || outcome),
+                Err(Error::MutationUnknown)
+            );
+            assert_eq!(
+                writes.submit_once([2; 16], 9, &batch, || panic!("replayed")),
+                Err(Error::MutationUnknown)
+            );
+            let mut snapshot = LegacySnapshot {
+                tenant: tenant(),
+                binding: AuditBinding {
+                    rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+                    schema_revision: 7,
+                },
+                source: Captured {
+                    generation: 8,
+                    rows: vec![service(true)],
+                    counts: Default::default(),
+                },
+                source_audit_ids: ids(),
+                writes,
+            };
+            let fresh = ids().map(|mut id| {
+                id[0] ^= 0x80;
+                id
+            });
+            let mut collision = fresh;
+            collision[0] = [250; 16];
+            assert_eq!(
+                snapshot.preview_backfill("/dev/null/closed", &collision),
+                Err(Error::Rejected)
+            );
+            assert!(matches!(
+                snapshot.prepare_backfill_batch_in_quiesced_scope("/dev/null/closed", &fresh),
+                Err(Error::MutationUnknown)
+            ));
+            assert_eq!(
+                snapshot.preview_backfill("/dev/null/closed", &fresh),
+                Err(Error::Unavailable)
+            );
+        }
+    }
+
+    #[test]
+    fn acknowledged_rows_cannot_reappear_as_pending_or_advance_again() {
+        let mut writes = BackfillWrites::default();
+        let batch = [(service(true), String::from("a|eu|shop|one|"))];
+        assert_eq!(
+            writes.submit_once([1; 16], 9, &batch, || Err(Error::Rejected)),
+            Err(Error::Rejected)
+        );
+        assert_eq!(writes.submit_once([2; 16], 9, &batch, || Ok(10)), Ok(10));
+        assert_eq!(
+            writes.submit_once([2; 16], 10, &batch, || panic!("duplicate")),
+            Err(Error::Rejected)
+        );
+        let mut candidate = Captured {
+            generation: 11,
+            rows: vec![],
+            counts: Default::default(),
+        };
+        assert_eq!(writes.check_readback(&candidate), Err(Error::Rejected));
+        let mut row = service(true);
+        row.version = 10;
+        row.values.push(Scalar::Null);
+        candidate.rows.push(row);
+        assert_eq!(writes.check_readback(&candidate), Err(Error::Rejected));
+        candidate.rows[0].values[6] = Scalar::Text(batch[0].1.clone());
+        assert_eq!(writes.check_readback(&candidate), Ok(()));
+        for version in [9, 11] {
+            candidate.rows[0].version = version;
+            assert_eq!(writes.check_readback(&candidate), Err(Error::Rejected));
+        }
     }
 
     #[test]
@@ -850,6 +1031,7 @@ mod tests {
                     ..AuditCounts::default()
                 },
             },
+            writes: BackfillWrites::default(),
             source_audit_ids: source_ids,
         };
         let mut reused = candidate_ids;
@@ -997,6 +1179,31 @@ mod tests {
         row.version = 2;
         row.values[6] = Scalar::Text("wrong".into());
         assert_eq!(backfill_fields(&row, "-"), Err(Error::Schema));
+    }
+
+    #[test]
+    fn migration_requires_rewrite_then_publication_then_marker() {
+        let mut pending = service(false);
+        pending.version = 11;
+        pending.values.push(Scalar::Null);
+        let mut filled = service(true);
+        filled.version = 13;
+        filled.values.push(Scalar::Text("a|eu|shop|one|".into()));
+        let mut candidate = Captured {
+            generation: 14,
+            rows: vec![pending, filled],
+            counts: Default::default(),
+        };
+        assert_eq!(candidate.check_migration_versions(10, 12), Ok(()));
+        for schema in [10, 11, 13, 15] {
+            assert!(candidate.check_migration_versions(10, schema).is_err());
+        }
+        for (index, version) in [(0, 10), (0, 13), (1, 11), (1, 15)] {
+            let saved = candidate.rows[index].version;
+            candidate.rows[index].version = version;
+            assert!(candidate.check_migration_versions(10, 12).is_err());
+            candidate.rows[index].version = saved;
+        }
     }
 
     #[test]

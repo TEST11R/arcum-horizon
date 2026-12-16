@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "horizon-workforce"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+horizon-core = { path = "../horizon-core" }
+mh-release = { git = "https://github.com/TEST11R/mini-horizon", rev = "2366bee760597e47dd683b11d387522b5d18d7a5" }
+mh-workload = { git = "https://github.com/TEST11R/mini-horizon", rev = "2366bee760597e47dd683b11d387522b5d18d7a5" }
+ring = "=0.17.14"
+horizon-store = { path = "../horizon-store" }
+horizon-auth = { path = "../horizon-auth" }

@@ -106,3 +106,152 @@ delayed probes and backward polls cannot resurrect expired readiness. If a
 stop adapter returns an error, polling reports the unconfirmed request for that
 exact invocation while it survives. That state never permits a second stop
 request; only observed exit advances the dependency shutdown.
+
+### Central workforce eligibility
+
+The advisory calculation in `horizon-core::workforce` ports the v3.7
+`arcum-workers-v9/server.py` rank matrix, 120-second heartbeat upper bound,
+three-active-lease ceiling, duplicate check and exact existing lease check.
+The owner concurrency limit can lower the ceiling. Workload classes and
+named capabilities are checked separately. A future heartbeat, external
+boundary, Sentinel definition or missing artifact digest fails closed.
+
+The caller must supply fresh, independently verified approval, worker and
+application data and a complete consistent worker lease snapshot. The
+calculation cannot establish their provenance or reserve a slot. Its
+result is advisory. H07 still requires signed package verification, live
+Auth and owner authority, atomic idempotent assignment and revocation
+under SSDB-GRID, resource enforcement, worker isolation and receipts.
+
+### Signed worker preview and native approval revision
+
+The isolated Central library `crates/horizon-workforce` checks the pinned
+Mini Horizon `mh-release` ML-DSA-65 signature, version and actual package
+bytes. The fixture signs synthetic bytes and never installs or runs them.
+An independently provisioned Ed25519 owner key signs `signing_payload`.
+Its HZWORK01 input binds the release-key digest, artifact digest, type,
+version, tenant, zone, app, deployment, worker, capability, rank, workload,
+sorted definition capabilities, revision, validity and budgets. Only
+internal Arcum scopes are representable. Names and labels have one-byte
+lengths. Capability count is big-endian u16. Revision, Unix seconds and
+limits are big-endian u64. Signature generation stays outside Central.
+
+Provision a distinct private operator enrollment for
+`horizon-worker-approvals` with ordered columns `!text integer bytes boolean`.
+These hold the unique scope key, positive owner revision, 32-byte commitment
+and revoked flag. The commitment is SHA-256 over HZWFNC01, the owner public
+key and verified signing payload. Package rotation keeps the same scope
+key. Register starts at revision one. Revocation preserves the digest and
+revision. Replacement requires a new commitment at exactly the next revision.
+Updates consume an observation from that registry with the exact row
+version. Never retry an uncertain write. Re-read the original key with
+fresh request IDs and investigate any mismatch or intervening change.
+
+The low-level registry trusts its operator. Use separate read and write
+custody. A caller of `preview_current` must independently establish the
+owner key, current revision, local ceilings, Auth, complete live worker
+and lease evidence. The preview checks the owner record, Mini signature,
+capability intersection and lease conditions before consulting SSDB. It
+rejects a missing or revoked fence, a changed commitment, clock rewind,
+expiry or insufficient remaining time. A single job must fit concurrency,
+wall time, memory and output limits. It issues no token and reserves no
+capacity. A later assignment requires fresh authority and atomic capacity
+enforcement. Zonal isolation and destination approval remain mandatory.
+
+The separate locked build uses `mh-release` and `mh-contracts` at
+`2366bee760597e47dd683b11d387522b5d18d7a5`, aws-lc-rs 1.19.0,
+aws-lc-sys 0.47.0 and ring 0.17.14. These include native dependencies.
+Cargo resolved zeroize 1.8.2 after adding the pinned official client via
+horizon-store. It matches both upstream lockfiles. No dependency override
+or Central lockfile change was used. This does not resolve ANP compatibility.
+
+### Authenticated workforce accounting
+
+The isolated Central workforce library now calls the Arcum Auth client for
+each preview, assignment, revocation and receipt read. The exact actions are
+`mcp.horizon.workforce.preview`, `mcp.horizon.workforce.assign`,
+`mcp.horizon.workforce.revoke` and `mcp.horizon.workforce.receipt`.
+Each resource is its action, a slash and 64 lowercase SHA-256 hex digits.
+Operators must provision exact grants independently. Auth performs its own
+native health check, introspection and authorization with distinct proofs.
+A receipt or a preview confers no grant for another action.
+
+The HZWREQ01 digest binds the verified owner commitment, principal,
+optional existing lease and requested concurrency, milliseconds, memory
+bytes and output bytes. HZWLS001 binds that request digest to the lease
+name and Unix expiry. Keep the original signed inputs, named lease and
+original public pins available for reconstruction before submitting.
+Never save bearer tokens or proof material in receipts. An independently
+authorized revoker or reader can refer to the original assignment even
+after the owner approval expires. The caller must still supply fresh
+authoritative worker state and the complete lease snapshot.
+
+The private approval table now reserves two additional key prefixes.
+`|capacity|` binds tenant, zone and worker. Its positive revision advances
+with occupancy changes. A slot holds the 32-byte assignment digest,
+32-byte application/deployment/workload digest and signed big-endian
+eight-byte Unix expiry. Up to three slots fit in one bytes column.
+`|lease|` adds the permanent lease ID to the worker identity. It retains
+expiry, assignment digest and terminal revocation bit. Neither prefix
+can collide with the original approval keys, which start with a tenant.
+
+One sorted native transaction checks the exact approval and worker row
+versions, updates or inserts occupancy, and inserts a unique receipt. A separate
+two-row transaction updates occupancy and marks the receipt revoked.
+Both consume fresh request IDs and use exact observed update versions.
+Use one authoritative enrollment and keep raw operator writes private.
+A repeated matching operation can observe an existing receipt. A changed
+lease digest conflicts, and revocation cannot be reversed. A stale or
+expired receipt is historical only. After an unknown outcome, perform
+only a separately authorized receipt read with new IDs. Absence alone
+does not authorize another write.
+
+This boundary accounts for capacity. It does not install software, run
+a job, enforce OS quotas, deliver a destination permit or issue a result
+receipt. Live Auth and native client concurrency, process isolation and
+end-to-end recovery remain open.
+
+### Worker enrollment, heartbeat and retirement
+
+Central uses the Mini Horizon `mh-workload::WorkerId` contract at
+`2366bee760597e47dd683b11d387522b5d18d7a5`. The operator resolves
+the current active zone, worker key, Auth principal and approved package
+independently of the report. The HZWRKR01 identity digest includes tenant,
+zone, physical Zero, Mini, worker, principal, type, version, rank, Ed25519
+public key, artifact digest and the ordered declared capabilities and
+workloads. A declaration must fit the catalogue definition. The heartbeat
+key cannot act as the owner key for placement.
+
+The operator inserts a private `|worker|tenant|zone|worker` row in the same
+approval table. Only the worker identity digest is populated at enrollment.
+The integer holds a nonnegative sequence. The 73-byte payload contains
+32 identity bytes, an eight-byte big-endian Unix timestamp, a load byte
+and the 32-byte signed-message digest. The boolean marks terminal retirement.
+An empty sequence cannot establish readiness. Reusing the same identity key
+after retirement is forbidden. No in-place key or package rotation is
+implemented.
+
+The signed input is exactly 57 bytes. HZWHBT01 is followed by the identity
+digest, positive big-endian i64 sequence, big-endian u64 Unix timestamp and
+load from 0 to 100. The sequence starts at one and advances by exactly one
+as the replay nonce. Times must increase. The original v3.7 signed report
+window is 90 seconds. Central also rejects future timestamps. Only the
+enrolled principal can present a report with an exact Arcum Auth
+`mcp.horizon.workforce.heartbeat` grant over the identity digest.
+The worker signature and Auth checks serve different purposes. The reported
+load is self-reported data, never independent Sentinel evidence.
+
+After an uncertain write, inspect the latest row with fresh read IDs.
+Compare the expected sequence, signed timestamp, load and payload digest.
+A missing or later row cannot establish what happened to a prior request.
+Do not resubmit. Raw enrollment, retirement, inspection and update functions
+are for trusted private storage custody only.
+
+A preview needs four fresh request IDs. An accounting attempt reserves
+nine. New assignment checks the exact live worker row in the four-change
+native commit, so a simultaneous heartbeat or retirement invalidates a
+stale attempt. Placement requires a matching timestamp no more than 120
+seconds old. The timestamp is checked with subsecond observation precision.
+Revocation and historical receipt reads remain possible after retirement.
+The caller still supplies trusted current zone data. This is separate
+from proving a live Mini connection or enforcing worker isolation.

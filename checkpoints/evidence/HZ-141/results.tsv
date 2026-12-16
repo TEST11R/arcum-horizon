@@ -1,0 +1,9 @@
+command	exit	observation
+sh scripts/build-local.sh	0	40 core tests
+cargo test horizon-auth --locked --offline --lib	0	8 Auth tests; initial missing cache exit 101
+cargo test horizon-workforce --locked --offline (proof copy)	0	14 workforce tests; initial workspace and registry index exits 101
+cargo clippy horizon-workforce --locked --offline --all-targets -- -D warnings (proof copy)	0	strict workforce lint; initial proof setup exit 101
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	68 store tests; native offline schema backup/restore and stale/foreign/damaged denials
+sh scripts/test-central-read.sh	0	109 library tests, 1 CLI test, 3 pinned optional fixtures, 42 isolated TLS cases and strict Clippy
+GRID engine transaction recovery	NOT RUN	full pinned engine archive unavailable; no attempt to bypass sandbox listener denial
+formal acceptance	NOT RUN	0/11; sandbox only; no deployment

@@ -373,3 +373,73 @@ test enrollment. The fixture never makes these rows active. No service
 listener or application-row operations, audited backfill, or cutover are
 verified by this lane. Use the full, separately authorized native fixture
 to qualify row-level behavior and restart where actual serving is supported.
+
+### Offline catalogue recovery checks
+
+With a full SSDB-GRID Git checkout in SSDB_SOURCE, a separately built
+SSDB_BIN, its verified SSDB_PACKAGE_SHA256 and cached locked dependencies,
+run from the Horizon root:
+
+```sh
+HZ_EXACT_SCHEMA=1 sh scripts/test-ssdb-catalogue.sh --schema-only
+sh scripts/test-ssdb-catalogue.sh --offline-recovery
+```
+
+Both commands use a disposable Git archive of the reference pin for an
+engine-side test. Only the test module is added to the archive. Horizon
+continues to use the client alone. Without HZ_EXACT_SCHEMA the schema-only
+lane checks descriptor shape and CLI behavior only. Nullable integer and
+nullable text have indistinguishable widths. The engine test checks all
+ordered kinds, unique flags and nullability against the physical schema.
+The CLI requires a backup matching the source Rack and current generation.
+A legacy backup restored before migration cannot be assumed usable for
+rollback once that source advances. A failed restore can leave a directory.
+
+The second command also exercises synthetic rows inside GRID. In the
+pinned forward migration, the engine rewrites existing rows with NULL
+before it publishes the schema. A marker write must follow publication.
+Both Horizon audits reject versions inconsistent with that ordering,
+including a NULL rewritten after publication. Stop for investigation on
+such a mismatch. A restored epoch requires a new assessment. Never reuse
+the old write plan or infer cutover authority from an offline pass.
+
+### Backfill after a lost reply
+
+A snapshot that receives an uncertain submission result stays read-only.
+Use fresh audit IDs to preview or verify the entire candidate. Neither a
+successful preview nor a remaining NULL authorizes another submission from
+that snapshot. Acknowledged batches bind the affected row IDs to the exact
+commit generation. A later read must find those versions and their expected
+markers before another batch can be prepared. These checks are in memory.
+After process loss, the portable commitment permits comparison only.
+
+The offline recovery fixture also exercises two independent disposable
+Racks. Each writer stages an active and a tombstone update, checks that a
+competing process receives Busy, then exits without running destructors.
+One writer exits before commit and one after commit. The observer receives
+the same exit status in both cases and reopens each Rack read-only to check
+the six original fields, marker state, row versions and indexes. This covers
+storage lock release and commit boundaries. Service restart and lost replies
+over the signed client transport still need a socket-capable lab.
+
+### Read-only progress after restart
+
+Use `VerifiedMigrationBaseline::preview` with the verified signed baseline,
+tenant, private descriptor and fresh request IDs. Central applies the same
+maintenance deadline and clock checks as `reconcile`. The store checks
+the Rack, epoch, table, ordered row IDs, six original fields, versions and
+each existing marker before returning the candidate generation and pending
+count. The count includes publication receipts, revision fences and
+historical revision receipts. All three require the inactive marker,
+as do tombstones. An unchanged logical digest alone cannot prove this.
+
+A pending count of zero is an observation. Use `reconcile` for the separate
+completion check. Neither call reconstructs a write plan, certifies a
+physical type, retries an operation or enables serving.
+
+For sandbox checks without a listener, run
+`sh scripts/test-central-read.sh --offline-only` with the pinned catalogue
+fixture environment. This runs the Central tests, package checks and
+Clippy, then exits before the loopback TLS contract. With the verified
+SSDB executable it also exercises disposable Auth descriptor isolation.
+The default invocation still includes the TLS contract.

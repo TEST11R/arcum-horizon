@@ -1,0 +1,228 @@
+//! One-shot Central lease accounting with independent Auth actions.
+//! Keep the reference before submission. Reconcile uncertainty by reading
+//! it. A receipt is neither a destination permit nor proof of execution.
+use super::*;
+use horizon_auth::{WorkforceAction, WorkforceDecision};
+use horizon_store::worker_approval::{
+    assignment::{Assignment, Attempt, OperationKind, Receipt},
+    Registry,
+};
+use std::cell::Cell;
+
+pub struct Reference<'a> {
+    item: Assignment<'a>,
+    approval: [u8; 32],
+    principal: &'a Name,
+}
+
+impl Reference<'_> {
+    pub fn digest(&self) -> [u8; 32] {
+        self.item.commitment
+    }
+}
+
+/// Deterministically reconstructible from the original signed request even
+/// after expiry. It carries no usable authority by itself.
+pub fn reference<'a>(
+    authority: &Authority<'_>,
+    evidence: &Evidence<'_>,
+    request: &Request<'a>,
+    principal: &'a Name,
+    lease: &'a Name,
+    expires: i64,
+) -> Result<Reference<'a>, Error> {
+    if request.existing.is_some()
+        || request.scope != evidence.owner.scope
+        || expires <= 0
+        || expires as u64 > evidence.owner.expires
+        || expires as u64 <= evidence.owner.valid_from
+    {
+        return Err(Error::InvalidRecord);
+    }
+    let approval = commitment(
+        evidence.owner,
+        request.worker.definition,
+        authority,
+        evidence.signature,
+    )?;
+    let mut bytes = b"HZWLS001".to_vec();
+    bytes.extend(request_digest(approval, principal, request));
+    field(&mut bytes, lease.as_str());
+    bytes.extend(expires.to_be_bytes());
+    let commitment = digest(&SHA256, &bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 length");
+    Ok(Reference {
+        item: Assignment {
+            scope: request.scope,
+            lease,
+            commitment,
+            expires,
+        },
+        approval,
+        principal,
+    })
+}
+
+fn authorize(
+    c: Credentials<'_>,
+    reference: &Reference<'_>,
+    action: WorkforceAction,
+) -> Result<WorkforceDecision, Error> {
+    c.client
+        .workforce_authorize(
+            c.token,
+            c.principal,
+            &reference.item.scope.app.zone.tenant,
+            (action, reference.digest()),
+            c.proofs,
+        )
+        .map_err(|_| Error::Authorization)
+}
+
+fn outcome(result: Result<Receipt, horizon_store::Error>, valid: bool) -> Result<Receipt, Error> {
+    match result {
+        Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
+        Err(_) => Err(Error::Storage),
+        Ok(_) if !valid => Err(Error::MutationUnknown),
+        Ok(receipt) => Ok(receipt),
+    }
+}
+
+/// One native assignment attempt plus its independent placement observations.
+pub struct AssignmentAttempt<'a> {
+    pub operation: Attempt,
+    pub placement: &'a placement::PlacementChecks<'a>,
+}
+
+pub fn assign(
+    registry: &Registry,
+    checked: AssignmentAttempt<'_>,
+    reference: &Reference<'_>,
+    credentials: Credentials<'_>,
+    authority: &Authority<'_>,
+    evidence: &Evidence<'_>,
+    request: &Request<'_>,
+) -> Result<Receipt, Error> {
+    let AssignmentAttempt {
+        operation: attempt,
+        placement,
+    } = checked;
+    attempt.validate().map_err(|_| Error::InvalidRecord)?;
+    placement.validate(&attempt.ids)?;
+    let expected_worker = heartbeat::expected(authority, request.worker)?;
+    let expected = self::reference(
+        authority,
+        evidence,
+        request,
+        credentials.principal,
+        reference.item.lease,
+        reference.item.expires,
+    )?;
+    if reference.principal != credentials.principal || reference.digest() != expected.digest() {
+        return Err(Error::InvalidRecord);
+    }
+    let before = wall()?;
+    evaluate(before, authority, evidence, request)?;
+    verify_package(authority, evidence, request)?;
+    let valid_at = |now: Duration| {
+        let remaining = Duration::from_secs(reference.item.expires as u64).saturating_sub(now);
+        remaining >= Duration::from_millis(request.requested.wall_ms)
+            && evaluate(now, authority, evidence, request).is_ok()
+    };
+    let admitted = wall()?;
+    if admitted < before || !valid_at(admitted) {
+        return Err(Error::StaleApproval);
+    }
+    let decision = authorize(credentials, reference, WorkforceAction::Assign)?;
+    let now = wall()?;
+    if now < admitted || !valid_at(now) {
+        return Err(Error::StaleApproval);
+    }
+    let last = Cell::new(now);
+    let allowed = || {
+        decision.is_unexpired()
+            && wall().is_ok_and(|current| current >= last.replace(current) && valid_at(current))
+    };
+    let expected_zone = authority.enrollment.zone;
+    let before_placement = placement.before(expected_zone)?;
+    let operation = OperationKind::Assign {
+        expected_worker,
+        revision: evidence.owner.revision,
+        approval: reference.approval,
+        limit: usize::from(
+            evidence
+                .owner
+                .limit
+                .intersect(authority.local_limit)
+                .concurrent,
+        ),
+    };
+    let result = registry.account_while(
+        attempt,
+        &reference.item,
+        now.as_secs() as i64,
+        operation,
+        &allowed,
+    );
+    let receipt = outcome(result, allowed())?;
+    let unchanged = placement.unchanged(expected_zone, &before_placement);
+    placement::finish(receipt, unchanged && allowed(), true)
+}
+
+/// Revocation is separately authorized and must work after owner withdrawal.
+pub fn revoke(
+    registry: &Registry,
+    attempt: Attempt,
+    reference: &Reference<'_>,
+    credentials: Credentials<'_>,
+) -> Result<Receipt, Error> {
+    attempt.validate().map_err(|_| Error::InvalidRecord)?;
+    let decision = authorize(credentials, reference, WorkforceAction::Revoke)?;
+    let now = i64::try_from(wall()?.as_secs()).map_err(|_| Error::Clock)?;
+    let result = registry.account_while(
+        attempt,
+        &reference.item,
+        now,
+        OperationKind::Revoke,
+        &|| decision.is_unexpired(),
+    );
+    outcome(result, decision.is_unexpired())
+}
+
+pub fn receipt(
+    registry: &Registry,
+    ids: [[u8; 16]; 2],
+    reference: &Reference<'_>,
+    credentials: Credentials<'_>,
+) -> Result<Option<Receipt>, Error> {
+    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
+        return Err(Error::InvalidRecord);
+    }
+    let decision = authorize(credentials, reference, WorkforceAction::Receipt)?;
+    let result = registry
+        .receipt_while(ids, &reference.item, &|| decision.is_unexpired())
+        .map_err(|_| Error::Storage)?;
+    if !decision.is_unexpired() {
+        return Err(Error::Authorization);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lost_or_expired_reply_needs_readback() {
+        assert_eq!(
+            outcome(Err(horizon_store::Error::MutationUnknown), true),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(
+            outcome(Ok(Receipt::Recorded), false),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(outcome(Ok(Receipt::Revoked), true), Ok(Receipt::Revoked));
+    }
+}
