@@ -478,3 +478,14 @@ PY
 ```
 
 A prior attempted `git -C /workspace/grid show c79369139058319d808599322df94fa7bd1aa439:crates/libssdb/Cargo.toml` exited 128 because the client is at `libssdb/Cargo.toml`; the corrected command above exited 0. Next builder: complete owner rights and dependency license review, and continue H07/H08 authenticated Mini handoff and lab verification. Formal acceptance 0/11.
+
+## Combined offline verification at 6a9fba4
+
+Source `6a9fba41910061f484cb428aee33b567e6206b19`, canonical `043758b532a53f91750a84db81156e8ad9fe92bf`. Logs and SHA-256 hashes are in `integration-6a9fba4/`. These three checks ran concurrently after `source /workspace/env` from the repository root:
+
+- `sh scripts/test-central-read.sh --offline-only` — 0. Main library 111 passed and 3 ignored, CLI 1 passed, selected offline native fixture passed, strict Clippy passed.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0. Store 70 passed, four isolated GRID engine fixture tests passed, strict client Clippy passed.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 20 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+
+Pinned GRID `c79369139058319d808599322df94fa7bd1aa439`, Mini `2366bee760597e47dd683b11d387522b5d18d7a5`. No service listener or live data path was run. The combined check does not exercise real Auth decisions, worker process isolation, signed Central-to-Mini transport or live receipt readback. Next builder: continue those H07/H08 gaps in an authorized lab, retain unknown outcomes and upstream release gates, and continue H01 rights review. Formal acceptance 0/11.
