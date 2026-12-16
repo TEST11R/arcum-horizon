@@ -503,3 +503,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: verify cross-tenant and application isolation through real Auth and native services in an authorized lab, and continue authenticated Central-to-Mini handoff and worker process isolation. Never replay uncertain writes or bypass upstream ANP and ZERO gates. Formal acceptance 0/11.
+
+## Pinned native client transaction limit
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, test commit `ebcf6e0b221f84d1f4325b9e6f8ef55d2d414b24`. The official pinned libssdb encoder accepts an ordered 16-change commit and rejects 17 changes without a socket. The pinned upstream `client_wire` suite independently passes its 17-change rejection and ordered-row checks. This proves encoding boundaries only, not a live commit or column types. GRID source `c79369139058319d808599322df94fa7bd1aa439`; upstream `libssdb/tests/client_wire.rs` SHA-256 `ca7af3a937069f648710612cc3ea6ff8c97c8db125e943768a95b873d9e59e71`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `cargo test --manifest-path /workspace/grid/Cargo.toml -p libssdb --features client --test client_wire --locked --offline` — 0, 5 pinned upstream tests.
+- `rustfmt --edition 2021 crates/horizon-store/src/lib.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0, 72 store tests, strict Clippy and offline descriptor/restore checks. No listener.
+- `git diff --check` — 0.
+
+Next builder: continue native recovery and authenticated H07/H08 integration, preserve 16-row bounds, exact versions, read-only audits and unknown write outcomes. Live Auth, Mini transport, worker isolation and current schema type verification on a live system remain unverified. Formal acceptance 0/11.

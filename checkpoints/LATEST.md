@@ -42,3 +42,5 @@ Codex Mini and GRID license-source evidence is in [the project evidence](evidenc
 Codex combined offline verification is in [the project evidence](evidence/codex-project/README.md#combined-offline-verification-at-6a9fba4). Canonical checkpoint remains HZ-146.
 
 Codex workforce scope isolation evidence is in [the project evidence](evidence/codex-project/README.md#workforce-accounting-scope-isolation). Canonical checkpoint remains HZ-146.
+
+Codex pinned native client transaction-limit evidence is in [the project evidence](evidence/codex-project/README.md#pinned-native-client-transaction-limit). Canonical checkpoint remains HZ-146.
