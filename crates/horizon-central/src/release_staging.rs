@@ -254,6 +254,43 @@ pub fn place_sandbox_slot(
     })
 }
 
+/// Resolve the fixed sandbox slot from an independent manifest pin and
+/// re-verify its current owner-only file modes and signed bytes.
+pub fn verify_sandbox_slot(
+    root: &Path,
+    signer: &[u8; 32],
+    sequence: u64,
+    manifest: [u8; 32],
+) -> Result<SandboxInstalledBase, Error> {
+    let root = components::private(root, true).map_err(Error::Io)?;
+    let directory =
+        components::private(&root.join(sandbox_slot_name(&manifest)), true).map_err(Error::Io)?;
+    if fs::metadata(&directory).map_err(Error::Io)?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Manifest);
+    }
+    let files = FILES.map(|name| directory.join(name));
+    for (file, expected_mode) in files.iter().zip([0o400, 0o400, 0o500, 0o500]) {
+        let opened = components::open_operator_staging(file).map_err(Error::Io)?;
+        let md = opened.metadata().map_err(Error::Io)?;
+        if md.mode() & 0o7777 != expected_mode || md.nlink() != 1 {
+            return Err(Error::Manifest);
+        }
+    }
+    let paths = ReleasePaths {
+        manifest: &files[0],
+        signature: &files[1],
+        ssdb_binary: &files[2],
+        auth_binary: &files[3],
+    };
+    let release = paths
+        .verify_private_staging(signer, sequence)
+        .map_err(Error::Verify)?;
+    if release.manifest_digest() != manifest {
+        return Err(Error::Manifest);
+    }
+    Ok(SandboxInstalledBase { directory, release })
+}
+
 /// Reopen the fixed-layout inert candidate and verify its current bytes.
 /// The result is suitable for comparison, not execution or activation.
 pub fn verify_staged_base(
@@ -369,6 +406,14 @@ mod tests {
         assert!(place_sandbox_slot(staged.directory(), &root, signer, 3, exact).is_err());
         assert_eq!(fs::metadata(placed.directory()).unwrap().ino(), before);
         assert!(!root.join("sandbox-selection.record").exists());
+        assert!(verify_sandbox_slot(&root, signer, 3, exact).is_ok());
+        let installed_auth = placed.directory().join("auth.elf");
+        fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(
+            verify_sandbox_slot(&root, signer, 3, exact),
+            Err(Error::Manifest)
+        ));
+        fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o500)).unwrap();
         let received = verify_staged_base(staged.directory(), signer, 3, exact).unwrap();
         assert_eq!(received.manifest_digest(), exact);
         fs::write(staged.directory().join("auth.elf"), b"\x7fELFchanged").unwrap();

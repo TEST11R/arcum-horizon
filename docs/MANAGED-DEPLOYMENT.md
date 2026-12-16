@@ -696,3 +696,8 @@ A prepared sandbox directory can be published to a fixed
 directory sync. The slot may not overwrite an existing directory. A sync
 failure after the rename requires an observation of the slot rather than
 an automatic retry. Publishing a slot does not select or run it.
+
+Offline observation resolves the sandbox selector against its exact
+digest-named slot and re-verifies the owner-only modes and signed bytes.
+A missing, altered or substituted slot, or a replaced selector root,
+does not yield an installed-package observation. It is not live readiness.

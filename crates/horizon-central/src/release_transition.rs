@@ -223,6 +223,7 @@ pub fn compare(
 /// directory. Nothing in the runtime consumes this selector.
 pub struct SandboxSelector {
     root: std::fs::File,
+    path: std::path::PathBuf,
 }
 
 #[derive(Debug)]
@@ -231,6 +232,7 @@ pub enum SelectorError {
     Policy(SelectionError),
     /// Rename completed; consult the observed record before trying again.
     SyncUnknown(std::io::Error),
+    Installed(crate::release_staging::Error),
 }
 
 const SELECTOR_NAME: &str = "sandbox-selection.record";
@@ -242,7 +244,7 @@ impl SandboxSelector {
         let path = crate::components::private(path, true).map_err(SelectorError::Io)?;
         let root = std::fs::File::from(
             open(
-                path,
+                &path,
                 OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
@@ -256,7 +258,7 @@ impl SandboxSelector {
         flock(&root, FlockOperation::NonBlockingLockExclusive)
             .map_err(std::io::Error::from)
             .map_err(SelectorError::Io)?;
-        Ok(Self { root })
+        Ok(Self { root, path })
     }
 
     pub fn inspect(&self) -> Result<Selection, SelectorError> {
@@ -282,6 +284,35 @@ impl SandboxSelector {
         }
         let record = crate::deployment::record::<SELECTION_LEN>(file).map_err(SelectorError::Io)?;
         Selection::parse(&record).map_err(SelectorError::Policy)
+    }
+
+    fn require_original_directory(&self) -> Result<(), SelectorError> {
+        use std::os::unix::fs::MetadataExt;
+        let path = crate::components::private(&self.path, true).map_err(SelectorError::Io)?;
+        let held = self.root.metadata().map_err(SelectorError::Io)?;
+        let named = std::fs::symlink_metadata(path).map_err(SelectorError::Io)?;
+        if (held.dev(), held.ino()) != (named.dev(), named.ino()) {
+            return Err(SelectorError::Policy(SelectionError::Stale));
+        }
+        Ok(())
+    }
+
+    /// A selector pathname alone is not an installed package. Reopen the
+    /// exact slot while the selector's cooperative lock is held.
+    pub fn observe_selected_base(
+        &self,
+    ) -> Result<crate::release_staging::SandboxInstalledBase, SelectorError> {
+        self.require_original_directory()?;
+        let selection = self.inspect()?;
+        let base = crate::release_staging::verify_sandbox_slot(
+            &self.path,
+            &selection.authority,
+            selection.current_sequence,
+            selection.manifest,
+        )
+        .map_err(SelectorError::Installed)?;
+        self.require_original_directory()?;
+        Ok(base)
     }
 
     pub fn initialize(&mut self, release: &VerifiedRelease) -> Result<Selection, SelectorError> {
@@ -385,6 +416,10 @@ mod tests {
         drop(selector);
         let mut reopened = SandboxSelector::open(&root).unwrap();
         assert_eq!(reopened.inspect().unwrap(), selected);
+        assert!(matches!(
+            reopened.observe_selected_base(),
+            Err(SelectorError::Installed(_))
+        ));
         let pin = RollbackPin {
             current_manifest: new.manifest_digest(),
             target_manifest: old.manifest_digest(),
