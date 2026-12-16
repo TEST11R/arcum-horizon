@@ -761,6 +761,7 @@ mod tests {
         let state = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_STATE").unwrap());
         let private = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_CONNECTION").unwrap());
         let public = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_PUBLIC").unwrap());
+        let sibling = PathBuf::from(std::env::var_os("HZ_AUTH_FIXTURE_SIBLING").unwrap());
         let ssdb_state = private.ancestors().nth(3).unwrap();
         let (p, digest) = system_fixture();
         let bind = "127.0.0.1:18080".parse().unwrap();
@@ -814,6 +815,27 @@ mod tests {
         );
         assert_eq!(env.len(), 6);
         assert_eq!(cmd.get_args().count(), 0);
+
+        // Copy only within the freshly provisioned test deployment. Both
+        // descriptors are native private enrollments; the sibling is refused
+        // because it is not the selected application's custody boundary.
+        let primary_data = fs::read_to_string(&private).unwrap();
+        let sibling_data = fs::read_to_string(&sibling).unwrap();
+        fs::write(&private, sibling_data).unwrap();
+        assert!(auth.command(i).is_err());
+
+        let own_seed = private.with_file_name("seed");
+        let sibling_seed = sibling.with_file_name("seed");
+        let foreign_seed = primary_data.replace(
+            &format!("key={}\n", own_seed.display()),
+            &format!("key={}\n", sibling_seed.display()),
+        );
+        assert!(foreign_seed != primary_data);
+        fs::write(&private, foreign_seed).unwrap();
+        assert!(auth.command(i).is_err());
+
+        fs::write(&private, primary_data).unwrap();
+        assert!(auth.command(i).is_ok());
     }
 
     #[test]
