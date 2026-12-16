@@ -164,3 +164,30 @@ impl GatewayHealth<'_> {
         self.binding
     }
 }
+
+impl GatewayHealth<'_> {
+    /// Re-check the exact config and freshness before projecting into pure
+    /// gateway policy. A signed negative report stays negative.
+    pub fn for_manifest(
+        &self,
+        manifest_digest: [u8; 32],
+        now_ms: u64,
+    ) -> Result<horizon_core::gateway::HealthSample<'_>, Error> {
+        if manifest_digest != self.binding.manifest_digest {
+            return Err(Error::WrongManifest);
+        }
+        let observed_at_ms = self.observed_ms();
+        if now_ms
+            .checked_sub(observed_at_ms)
+            .is_none_or(|age| age > self.binding.max_age_ms)
+        {
+            return Err(Error::Stale);
+        }
+        Ok(horizon_core::gateway::HealthSample {
+            service: &self.binding.service,
+            service_revision: self.binding.service_revision,
+            observed_at_ms,
+            ready: self.ready,
+        })
+    }
+}
