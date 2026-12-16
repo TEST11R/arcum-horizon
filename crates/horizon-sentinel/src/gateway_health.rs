@@ -2,6 +2,7 @@
 //! No health endpoint, network probe execution, or routing authorization.
 use horizon_core::catalogue::ServiceKey;
 use sentinel_core::NodeId;
+use std::time::{Duration, Instant};
 
 const DOMAIN: &[u8; 8] = b"HZHTTP01";
 const MAX_AGE_MS: u64 = 30_000;
@@ -100,6 +101,9 @@ pub struct GatewayHealth<'a> {
     binding: &'a ProbeBinding,
     observation: crate::AuthenticObservation<'a>,
     ready: bool,
+    verified_at_ms: u64,
+    lifetime: Duration,
+    verified_clock: Instant,
 }
 
 pub fn verify<'a>(
@@ -110,6 +114,7 @@ pub fn verify<'a>(
     signature: &[u8; 64],
     now_ms: u64,
 ) -> Result<GatewayHealth<'a>, Error> {
+    let verified_clock = Instant::now();
     let role = &expected.producer;
     // Check deployment-role enrollment before consuming the canonical replay
     // admission. Merely being enrolled in this zone is not a probe role.
@@ -122,12 +127,12 @@ pub fn verify<'a>(
     {
         return Err(Error::WrongProducer);
     }
-    if now_ms
+    let age = now_ms
         .checked_sub(header.observed_unix_ms)
-        .is_none_or(|age| age > expected.max_age_ms)
-    {
-        return Err(Error::Stale);
-    }
+        .ok_or(Error::Stale)?;
+    let remaining_ms = expected.max_age_ms.checked_sub(age).ok_or(Error::Stale)?;
+    // Preserve the inclusive wall-clock boundary (the last millisecond).
+    let lifetime = Duration::from_millis(remaining_ms + 1);
     let ready = if payload == expected.payload(true) {
         true
     } else if payload == expected.payload(false) {
@@ -148,6 +153,9 @@ pub fn verify<'a>(
         binding: expected,
         observation,
         ready,
+        verified_at_ms: now_ms,
+        lifetime,
+        verified_clock,
     })
 }
 
@@ -177,9 +185,11 @@ impl GatewayHealth<'_> {
             return Err(Error::WrongManifest);
         }
         let observed_at_ms = self.observed_ms();
-        if now_ms
-            .checked_sub(observed_at_ms)
-            .is_none_or(|age| age > self.binding.max_age_ms)
+        if now_ms < self.verified_at_ms
+            || self.verified_clock.elapsed() >= self.lifetime
+            || now_ms
+                .checked_sub(observed_at_ms)
+                .is_none_or(|age| age > self.binding.max_age_ms)
         {
             return Err(Error::Stale);
         }
@@ -417,6 +427,23 @@ mod tests {
                 EvidenceError::Replay
             )))
         );
+    }
+
+    #[test]
+    fn authentic_evidence_cannot_be_revived_by_a_frozen_or_rewound_wall_clock() {
+        let Fixture {
+            binding,
+            signer,
+            mut verifier,
+            header,
+        } = fixture();
+        let payload = binding.payload(true);
+        let signature = signer.sign(&canonical_message(&header, &payload));
+        let mut report =
+            verify(&mut verifier, &binding, header, &payload, &signature, 120).unwrap();
+        assert_eq!(report.for_manifest([8; 32], 119).err(), Some(Error::Stale));
+        report.lifetime = Duration::ZERO;
+        assert_eq!(report.for_manifest([8; 32], 120).err(), Some(Error::Stale));
     }
 
     #[test]
