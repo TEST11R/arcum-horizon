@@ -1,0 +1,6 @@
+check	exit	observation
+sh scripts/test-central-read.sh	0	116 Central library tests; 1 CLI parser test; 3 pinned offline fixtures
+strict Clippy	0	warnings denied
+isolated Auth TLS	0	42 cases; no managed deployment
+real pinned offline pair	0	sandbox selection, damaged target denial, exact rollback, replay denial
+formal acceptance	NOT RUN	0/11; no live startup

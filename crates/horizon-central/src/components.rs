@@ -1439,6 +1439,87 @@ mod tests {
         );
         assert!(!sandbox.join("sandbox-selection.record").exists());
 
+        // Exercise the offline switch with the actual, independently pinned
+        // binaries. Sandbox test signatures grant no service activation.
+        use crate::release_staging::{place_sandbox_slot, stage_base};
+        use crate::release_transition::{BasePin, RollbackPin, SandboxSelector};
+        let first = place_sandbox_slot(staged.directory(), &sandbox, &key, 41, digest).unwrap();
+        let installed = BasePin {
+            signer: &key,
+            sequence: 41,
+            manifest: digest,
+        };
+        let (next_bytes, next_signature, _next_key) = fixture_release(42, ssdb_digest, auth_digest);
+        let next_manifest_path = sandbox.join("next.manifest");
+        let next_signature_path = sandbox.join("next.signature");
+        fs::write(&next_manifest_path, next_bytes).unwrap();
+        fs::write(&next_signature_path, next_signature).unwrap();
+        let next_manifest = Sha256::digest(next_bytes).into();
+        let staged_next = stage_base(
+            crate::deployment::ReleasePaths {
+                manifest: &next_manifest_path,
+                signature: &next_signature_path,
+                ..paths()
+            },
+            &sandbox,
+            &key,
+            42,
+            next_manifest,
+        )
+        .unwrap();
+        place_sandbox_slot(staged_next.directory(), &sandbox, &key, 42, next_manifest).unwrap();
+        let next_pin = BasePin {
+            signer: &key,
+            sequence: 42,
+            manifest: next_manifest,
+        };
+        let mut selector = SandboxSelector::open(&sandbox).unwrap();
+        assert_eq!(
+            selector
+                .initialize_installed(installed)
+                .unwrap()
+                .generation(),
+            1
+        );
+        assert_eq!(
+            selector
+                .select_installed(1, next_pin, None)
+                .unwrap()
+                .generation(),
+            2
+        );
+        drop(selector);
+        let mut selector = SandboxSelector::open(&sandbox).unwrap();
+        let rollback = RollbackPin {
+            current_manifest: next_manifest,
+            target_manifest: digest,
+            minimum_sequence: 41,
+        };
+        let installed_auth = first.directory().join("auth.elf");
+        fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o700)).unwrap();
+        let blocked = selector.select_installed(2, installed, Some(rollback));
+        assert!(blocked.is_err());
+        assert_eq!(selector.inspect().unwrap().generation(), 2);
+        fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(
+            selector
+                .select_installed(2, installed, Some(rollback))
+                .unwrap()
+                .generation(),
+            3
+        );
+        assert!(selector.select_installed(3, next_pin, None).is_err());
+        assert_eq!(
+            selector
+                .observe_selected_base()
+                .unwrap()
+                .release()
+                .manifest_digest(),
+            digest
+        );
+        assert!(!sandbox.join("current").exists());
+        drop(selector);
+
         let sibling = std::env::var_os("HZ_AUTH_FIXTURE_SIBLING").unwrap();
         let installed = Command::new(&cli)
             .args(["--installed-native-check", "41", &key_hex])

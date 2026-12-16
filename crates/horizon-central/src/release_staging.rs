@@ -24,6 +24,9 @@ pub enum Error {
         source: io::Error,
         attempt: SandboxPlacementAttempt,
     },
+    ObservationUnknown {
+        attempt: SandboxPlacementAttempt,
+    },
 }
 
 pub struct StagedBase {
@@ -233,6 +236,13 @@ pub fn observe_sandbox_placement(
     root: &Path,
     attempt: &SandboxPlacementAttempt,
 ) -> Result<(), Error> {
+    verify_placement(root, attempt).map(|_| ())
+}
+
+fn verify_placement(
+    root: &Path,
+    attempt: &SandboxPlacementAttempt,
+) -> Result<SandboxInstalledBase, Error> {
     let root = components::private(root, true).map_err(Error::Io)?;
     let destination = root.join(sandbox_slot_name(&attempt.manifest));
     let matches = || -> Result<bool, Error> {
@@ -244,11 +254,11 @@ pub fn observe_sandbox_placement(
     if !matches()? {
         return Err(Error::Manifest);
     }
-    verify_sandbox_slot(&root, &attempt.signer, attempt.sequence, attempt.manifest)?;
+    let base = verify_sandbox_slot(&root, &attempt.signer, attempt.sequence, attempt.manifest)?;
     if !matches()? {
         return Err(Error::Manifest);
     }
-    Ok(())
+    Ok(base)
 }
 
 /// Publish the prepared sandbox directory into a single content-addressed
@@ -321,11 +331,10 @@ fn place_sandbox_slot_and_sync(
     )
     .map_err(io::Error::from)
     .map_err(Error::Io)?;
-    sync_parent(&parent).map_err(|source| Error::SyncUnknown { source, attempt })?;
-    Ok(SandboxInstalledBase {
-        directory: root.join(slot),
-        release: prepared.release,
-    })
+    if let Err(source) = sync_parent(&parent) {
+        return Err(Error::SyncUnknown { source, attempt });
+    }
+    verify_placement(&root, &attempt).map_err(|_| Error::ObservationUnknown { attempt })
 }
 
 /// Resolve the fixed sandbox slot from an independent manifest pin and
@@ -706,7 +715,21 @@ mod tests {
         assert_eq!(fs::metadata(placed.directory()).unwrap().ino(), before);
         assert!(!root.join("sandbox-selection.record").exists());
         assert!(verify_sandbox_slot(&root, signer, 3, exact).is_ok());
-        let installed_auth = placed.directory().join("auth.elf");
+        let second_retired = root.join("second-placement");
+        fs::rename(placed.directory(), &second_retired).unwrap();
+        let auth = root.join(sandbox_slot_name(&exact)).join("auth.elf");
+        match place_sandbox_slot_and_sync(staged.directory(), &root, signer, 3, exact, |parent| {
+            parent.sync_all()?;
+            fs::set_permissions(&auth, fs::Permissions::from_mode(0o700))
+        }) {
+            Err(Error::ObservationUnknown { attempt }) => {
+                assert!(observe_sandbox_placement(&root, &attempt).is_err());
+                fs::set_permissions(&auth, fs::Permissions::from_mode(0o500)).unwrap();
+                assert!(observe_sandbox_placement(&root, &attempt).is_ok());
+            }
+            _ => panic!("wrong installed policy cannot be reported as successful placement"),
+        }
+        let installed_auth = auth;
         fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(
             verify_sandbox_slot(&root, signer, 3, exact),
