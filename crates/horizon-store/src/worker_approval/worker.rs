@@ -120,6 +120,21 @@ impl Entry {
     }
 }
 
+/// Hold the same authorization guard at the final send and receipt edges.
+fn mutate_while(
+    allowed: &dyn Fn() -> bool,
+    submit: impl FnOnce() -> Result<u64, Error>,
+) -> Result<u64, Error> {
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    let version = submit()?;
+    if !allowed() {
+        return Err(Error::MutationUnknown);
+    }
+    Ok(version)
+}
+
 impl Registry {
     pub fn enroll_worker(
         &self,
@@ -128,19 +143,24 @@ impl Registry {
         zone: &ZoneKey,
         worker: &Name,
         identity: [u8; 32],
+        allowed: &dyn Fn() -> bool,
     ) -> Result<u64, Error> {
         request_id(id)?;
         if identity == [0; 32] {
             return Err(Error::InvalidManifest);
         }
         let key = worker_key(&self.tenant, zone, worker)?;
-        mutation(self.session.submit(
-            id,
-            &Operation::Insert {
-                row: row.get(),
-                values: &fields(&key, 0, &pack(identity, None), false),
-            },
-        ))
+        let packed = pack(identity, None);
+        let values = fields(&key, 0, &packed, false);
+        mutate_while(allowed, || {
+            mutation(self.session.submit(
+                id,
+                &Operation::Insert {
+                    row: row.get(),
+                    values: &values,
+                },
+            ))
+        })
     }
 
     pub fn worker_while(
@@ -181,40 +201,80 @@ impl Registry {
     ) -> Result<u64, Error> {
         request_id(id)?;
         ensure_origin(&self.origin, &entry.origin)?;
-        if !entry.accepts(identity, next) || !allowed() {
+        if !entry.accepts(identity, next) {
             return Err(Error::Rejected);
         }
         let payload = pack(identity, Some(next));
-        mutation(self.session.submit(
-            id,
-            &Operation::Update {
-                row: entry.row.get(),
-                version: entry.version,
-                values: &fields(&entry.key, next.sequence, &payload, false),
-            },
-        ))
+        let values = fields(&entry.key, next.sequence, &payload, false);
+        mutate_while(allowed, || {
+            mutation(self.session.submit(
+                id,
+                &Operation::Update {
+                    row: entry.row.get(),
+                    version: entry.version,
+                    values: &values,
+                },
+            ))
+        })
     }
 
-    pub fn retire_worker(&self, id: [u8; 16], entry: Entry) -> Result<u64, Error> {
+    pub fn retire_worker(
+        &self,
+        id: [u8; 16],
+        entry: Entry,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<u64, Error> {
         request_id(id)?;
         ensure_origin(&self.origin, &entry.origin)?;
         if entry.retired {
             return Err(Error::Withdrawn);
         }
-        mutation(self.session.submit(
-            id,
-            &Operation::Update {
-                row: entry.row.get(),
-                version: entry.version,
-                values: &fields(&entry.key, entry.sequence(), &entry.bytes(), true),
-            },
-        ))
+        let payload = entry.bytes();
+        let values = fields(&entry.key, entry.sequence(), &payload, true);
+        mutate_while(allowed, || {
+            mutation(self.session.submit(
+                id,
+                &Operation::Update {
+                    row: entry.row.get(),
+                    version: entry.version,
+                    values: &values,
+                },
+            ))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_write_guard_checks_before_send_and_after_acknowledgement() {
+        use std::cell::Cell;
+        let sent = Cell::new(0);
+        let allowed = Cell::new(false);
+        let authority = || allowed.get();
+        let submit = || {
+            sent.set(sent.get() + 1);
+            allowed.set(false);
+            Ok(7)
+        };
+        assert_eq!(mutate_while(&authority, submit), Err(Error::Rejected));
+        assert_eq!(sent.get(), 0);
+        allowed.set(true);
+        assert_eq!(
+            mutate_while(&authority, submit),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(sent.get(), 1);
+        allowed.set(true);
+        assert_eq!(
+            mutate_while(&authority, || Err(Error::MutationUnknown)),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(mutate_while(&authority, || Ok(8)), Ok(8));
+    }
+
     #[test]
     fn canonical_encoding_and_replay_fence() {
         let identity = [4; 32];

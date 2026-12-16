@@ -1,0 +1,6 @@
+check	exit	observation
+cargo test --locked --offline (workforce)	0	27 passed with exact pinned Mini and libssdb client inputs
+cargo clippy --locked --offline --all-targets -- -D warnings (workforce)	0	warnings denied
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	74 store tests; native offline schema and restore
+initial catalogue compile	101	fixture argument punctuation; corrected before publication
+formal acceptance	NOT RUN	0/11; no live dispatch or native listener

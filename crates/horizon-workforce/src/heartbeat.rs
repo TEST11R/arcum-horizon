@@ -215,7 +215,7 @@ pub fn enroll(
     let guard = LiveGuard::new(wall()?);
     let allowed = || guard.check(wall(), |_| decision.is_unexpired());
     let before = placement.before(authority.enrollment.zone, &allowed)?;
-    let result = registry.enroll_worker(id, row, worker.zone, worker.id, identity);
+    let result = registry.enroll_worker(id, row, worker.zone, worker.id, identity, &allowed);
     let version = mutation_result(result, allowed())?;
     let unchanged = placement.unchanged(authority.enrollment.zone, &before, &allowed);
     placement::finish(version, unchanged && allowed(), true)
@@ -322,7 +322,7 @@ pub fn retire(
     if !retirement_matches(identity, entry.identity(), entry.retired()) {
         return Err(Error::WorkerIdentity);
     }
-    let result = registry.retire_worker(ids[2], entry);
+    let result = registry.retire_worker(ids[2], entry, &allowed);
     mutation_result(result, allowed())
 }
 

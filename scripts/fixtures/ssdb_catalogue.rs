@@ -106,7 +106,8 @@ fn run() -> Result<(), Error> {
                 NonZeroU64::MIN,
                 &scope.app.zone,
                 &scope.worker,
-                [5; 32]
+                [5; 32],
+                &|| true,
             ),
             Err(Error::Rejected)
         );
