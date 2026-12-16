@@ -3,7 +3,7 @@
 //! A trusted operator binds each private endpoint to its owning tenant and
 //! provisions the schema below; never accept endpoints from a network caller.
 use horizon_core::advisory::{CurrentService, OperationName};
-use horizon_core::catalogue::{Name, Protocol, ServiceKey};
+use horizon_core::catalogue::{Name, NamedServices, Protocol, ServiceKey};
 use libssdb::client::{
     decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
 };
@@ -122,6 +122,23 @@ impl Store {
     }
 
     /// Locate through the unique index; then independently check row identity.
+    /// Read only the exact requested keys, in the supplied order, against
+    /// one private enrollment. Any native error suppresses the whole result.
+    /// Individual native reads can observe different transaction moments.
+    pub fn read_named(
+        &self,
+        selection: &NamedServices<'_>,
+        ids: &[[[u8; 16]; 2]],
+    ) -> Result<Vec<Option<Stored>>, Error> {
+        validate_named_reads(&self.tenant, selection, ids)?;
+        selection
+            .keys()
+            .iter()
+            .zip(ids)
+            .map(|(key, [locate, read])| self.read(*locate, *read, key))
+            .collect()
+    }
+
     pub fn read(
         &self,
         locate_id: [u8; 16],
@@ -238,6 +255,28 @@ fn successor(revision: i64, active: bool) -> Result<i64, Error> {
         return Err(Error::Withdrawn);
     }
     revision.checked_add(1).ok_or(Error::InvalidManifest)
+}
+
+fn validate_named_reads(
+    tenant: &Name,
+    selection: &NamedServices<'_>,
+    ids: &[[[u8; 16]; 2]],
+) -> Result<(), Error> {
+    if tenant != &selection.app().zone.tenant {
+        return Err(Error::Scope);
+    }
+    if ids.len() != selection.keys().len() {
+        return Err(Error::InvalidManifest);
+    }
+    let mut seen = BTreeSet::new();
+    if ids
+        .iter()
+        .flatten()
+        .any(|id| *id == [0; 16] || !seen.insert(id))
+    {
+        return Err(Error::InvalidManifest);
+    }
+    Ok(())
 }
 
 fn scoped_key(tenant: &Name, key: &ServiceKey) -> Result<String, Error> {
@@ -383,6 +422,33 @@ mod tests {
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
     }
+    #[test]
+    fn named_reads_deny_scope_and_repeated_request_ids_before_lookup() {
+        let first = key();
+        let mut second = first.clone();
+        second.service = name("notes");
+        let selected = NamedServices::new(&[&second, &first]).unwrap();
+        let ids = [[[1; 16], [2; 16]], [[3; 16], [4; 16]]];
+        let tenant = &first.app.zone.tenant;
+        assert_eq!(validate_named_reads(tenant, &selected, &ids), Ok(()));
+        assert_eq!(
+            validate_named_reads(&name("foreign"), &selected, &ids),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            validate_named_reads(tenant, &selected, &ids[..1]),
+            Err(Error::InvalidManifest)
+        );
+        assert_eq!(
+            validate_named_reads(tenant, &selected, &[[[1; 16], [2; 16]], [[3; 16], [2; 16]]]),
+            Err(Error::InvalidManifest)
+        );
+        assert_eq!(
+            validate_named_reads(tenant, &selected, &[[[0; 16], [2; 16]], [[3; 16], [4; 16]]]),
+            Err(Error::InvalidManifest)
+        );
+    }
+
     fn key() -> ServiceKey {
         ServiceKey {
             app: AppKey {
