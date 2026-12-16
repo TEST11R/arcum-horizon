@@ -529,6 +529,58 @@ fn receipt_reference_is_stable_and_exact_even_after_revocation() {
 }
 
 #[test]
+fn assignment_reference_binds_zone_and_enrolled_key_without_legacy_fallback() {
+    fixture(|authority, evidence, request| {
+        let principal = name("issuer");
+        let lease = name("lease");
+        let build = |authority: &Authority<'_>| {
+            accounting::reference(authority, &evidence, &request, &principal, &lease, 150)
+                .unwrap()
+                .digest()
+        };
+        let legacy = |authority: &Authority<'_>| {
+            accounting::legacy_reference(authority, &evidence, &request, &principal, &lease, 150)
+                .unwrap()
+                .digest()
+        };
+        let pinned = build(&authority);
+        assert_ne!(pinned, legacy(&authority));
+        let mut zone = authority.enrollment.zone.clone();
+        zone.mini_id = name("replacement-mini");
+        let replacement = Authority {
+            enrollment: heartbeat::Enrollment {
+                zone: &zone,
+                ..authority.enrollment
+            },
+            ..authority
+        };
+        assert_ne!(build(&replacement), pinned);
+        assert_eq!(legacy(&replacement), legacy(&authority));
+        let changed_key = [42; 32];
+        let replacement = Authority {
+            enrollment: heartbeat::Enrollment {
+                public_key: &changed_key,
+                ..authority.enrollment
+            },
+            ..authority
+        };
+        assert_ne!(build(&replacement), pinned);
+        let changed_zero = horizon_core::catalogue::Zone {
+            zero_id: name("replacement-zero"),
+            ..authority.enrollment.zone.clone()
+        };
+        let replacement = Authority {
+            enrollment: heartbeat::Enrollment {
+                zone: &changed_zero,
+                ..authority.enrollment
+            },
+            ..authority
+        };
+        assert_ne!(build(&replacement), pinned);
+    });
+}
+
+#[test]
 fn worker_pulse_binds_exact_enrollment_time_sequence_and_load() {
     use heartbeat::{identity, verify, Pulse};
     fixture(|authority, _, request| {

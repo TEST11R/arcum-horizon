@@ -1,0 +1,5 @@
+check	exit	observation
+cargo test --locked --offline (workforce)	0	25 passed with exact pinned Mini and libssdb client inputs
+cargo clippy --locked --offline --all-targets -- -D warnings (workforce)	0	warnings denied
+initial proof setup	101	isolated copy missing root workspace manifest; corrected and reran
+formal acceptance	NOT RUN	0/11; no live dispatch or native listener

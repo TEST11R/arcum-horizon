@@ -227,6 +227,13 @@ a job, enforce OS quotas, deliver a destination permit or issue a result
 receipt. Live Auth and native client concurrency, process isolation and
 end-to-end recovery remain open.
 
+References for new assignments use `HZWLS002` and bind Central's exact
+enrolled worker identity, including its provisioned key and placement's
+Zero and Mini identities. Keep the original independently pinned enrollment
+with the reference for historical readback. Explicit `legacy_reference`
+reconstructs `HZWLS001` for independently authorized receipt/readback or
+revocation only. There is no fallback in new assignment or readback.
+
 ### Worker enrollment, heartbeat and retirement
 
 Central uses the Mini Horizon `mh-workload::WorkerId` contract at

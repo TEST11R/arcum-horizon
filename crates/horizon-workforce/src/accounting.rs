@@ -12,6 +12,7 @@ pub struct Reference<'a> {
     item: Assignment<'a>,
     approval: [u8; 32],
     principal: &'a Name,
+    enrollment_bound: bool,
 }
 
 impl Reference<'_> {
@@ -30,6 +31,47 @@ pub fn reference<'a>(
     lease: &'a Name,
     expires: i64,
 ) -> Result<Reference<'a>, Error> {
+    if request.worker.id != &request.scope.worker || request.worker.zone != &request.scope.app.zone
+    {
+        return Err(Error::WorkerIdentity);
+    }
+    let worker = heartbeat::identity(&authority.enrollment, request.worker)?;
+    build_reference(
+        authority,
+        evidence,
+        request,
+        principal,
+        lease,
+        expires,
+        Some(worker),
+    )
+}
+
+/// Reconstruct only a pre-HZ-162 receipt for authorized historical reads or
+/// revocation. Central never admits new assignments with this format, and
+/// normal lookup never falls back to it.
+pub fn legacy_reference<'a>(
+    authority: &Authority<'_>,
+    evidence: &Evidence<'_>,
+    request: &Request<'a>,
+    principal: &'a Name,
+    lease: &'a Name,
+    expires: i64,
+) -> Result<Reference<'a>, Error> {
+    build_reference(
+        authority, evidence, request, principal, lease, expires, None,
+    )
+}
+
+fn build_reference<'a>(
+    authority: &Authority<'_>,
+    evidence: &Evidence<'_>,
+    request: &Request<'a>,
+    principal: &'a Name,
+    lease: &'a Name,
+    expires: i64,
+    worker: Option<[u8; 32]>,
+) -> Result<Reference<'a>, Error> {
     if request.existing.is_some()
         || request.scope != evidence.owner.scope
         || expires <= 0
@@ -44,8 +86,14 @@ pub fn reference<'a>(
         authority,
         evidence.signature,
     )?;
-    let mut bytes = b"HZWLS001".to_vec();
+    let mut bytes = match worker {
+        Some(_) => b"HZWLS002".to_vec(),
+        None => b"HZWLS001".to_vec(),
+    };
     bytes.extend(request_digest(approval, principal, request));
+    if let Some(worker) = worker {
+        bytes.extend(worker);
+    }
     field(&mut bytes, lease.as_str());
     bytes.extend(expires.to_be_bytes());
     let commitment = digest(&SHA256, &bytes)
@@ -61,6 +109,7 @@ pub fn reference<'a>(
         },
         approval,
         principal,
+        enrollment_bound: worker.is_some(),
     })
 }
 
@@ -112,6 +161,9 @@ pub fn assign(
         operation: attempt,
         placement,
     } = checked;
+    if !reference.enrollment_bound {
+        return Err(Error::InvalidRecord);
+    }
     attempt.validate().map_err(|_| Error::InvalidRecord)?;
     placement.validate(&attempt.ids)?;
     let expected_worker = heartbeat::expected(authority, request.worker)?;
