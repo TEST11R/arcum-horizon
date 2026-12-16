@@ -225,3 +225,20 @@ fn preserves_http_operation_grammar_and_rejects_unbounded_names() {
     }
     assert!(OperationName::parse(&"a".repeat(161)).is_none());
 }
+
+#[test]
+fn zeroed_intent_binding_is_not_a_valid_advisory_input() {
+    for clear_nonce in [false, true] {
+        let mut fixture = Fixture::new();
+        let binding = &mut fixture.intent.binding;
+        if clear_nonce {
+            binding.intent_nonce = [0; 16];
+        } else {
+            binding.payload_sha256 = [0; 32];
+        }
+        assert_eq!(
+            evaluate(&fixture.intent.binding, [2; 32], fixture.snapshot(), 100),
+            Err(Denial::IntentBinding)
+        );
+    }
+}

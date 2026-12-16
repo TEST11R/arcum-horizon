@@ -79,6 +79,30 @@ pub struct IntentBinding {
     pub worker: Name,
 }
 
+impl IntentBinding {
+    /// Validate identifiers that must agree across advisory and native records.
+    /// This establishes shape only, never identity, freshness or permission.
+    pub fn check_shape(&self) -> Result<(), Denial> {
+        if self.scope.service.app.zone.tenant != self.scope.destination.tenant {
+            return Err(Denial::WrongTenant);
+        }
+        if [
+            self.catalogue_revision,
+            self.grant_revision,
+            self.workflow_revision,
+        ]
+        .into_iter()
+        .any(|revision| !(1..=MAX_REVISION).contains(&revision))
+        {
+            return Err(Denial::InvalidRevision);
+        }
+        if self.intent_nonce == [0; 16] || self.payload_sha256 == [0; 32] {
+            return Err(Denial::IntentBinding);
+        }
+        Ok(())
+    }
+}
+
 pub struct RecordedIntent {
     pub binding: IntentBinding,
     pub app_key: [u8; 32],
@@ -178,19 +202,7 @@ pub fn evaluate(
     now_seconds: u64,
 ) -> Result<Advisory, Denial> {
     let scope = &request.scope;
-    if scope.service.app.zone.tenant != scope.destination.tenant {
-        return Err(Denial::WrongTenant);
-    }
-    if [
-        request.catalogue_revision,
-        request.grant_revision,
-        request.workflow_revision,
-    ]
-    .into_iter()
-    .any(|rev| !(1..=MAX_REVISION).contains(&rev))
-    {
-        return Err(Denial::InvalidRevision);
-    }
+    request.check_shape()?;
     if current.destination != &scope.destination
         || current.current_region_key != Some(session_region_key)
     {
