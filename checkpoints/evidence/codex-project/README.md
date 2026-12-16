@@ -205,3 +205,21 @@ Commands from repository root after `source /workspace/env` and actual exit code
 - `git diff --check` — 0.
 
 Continuation: implement authenticated Central-to-Mini handoff, worker isolation and live revocation denial using pinned upstream contracts. Verify actual receipt readback and uncertainty against native services in an authorized environment; this sandbox denies the listener. No formal gate was evaluated, score 0/11.
+
+## Workforce placement authorization observations after HZ-142
+
+Canonical parent `3b1147888cd4b866f95535b0c577e3864c4c110e`, implementation merge `ef3cc7556cf1a56e1eacc6c5889fe0446c9525a7`. Pinned Mini `2366bee760597e47dd683b11d387522b5d18d7a5`, SSDB `c79369139058319d808599322df94fa7bd1aa439`. Preview, heartbeat and assignment now pass their existing expiry and eligibility guard into the native placement locate/read. If a post-write observation fails, the outcome remains unknown. This is not an atomic cross-table revocation fence or destination authority.
+
+Commands from the repository root after `source /workspace/env`, actual exit codes:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/zone.rs` — 0.
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 15 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0, 69 store tests and offline descriptor and restore checks.
+- `sh scripts/test-ssdb-catalogue.sh --nonce-ids-only` — 0, including denied authorization before native zone I/O, without a listener.
+- `git diff --cached --check` — 0.
+
+Post-I/O expiry, real signed Auth exchanges and concurrent zone retirement remain unverified. Mini CP-012 retains unqualified ANP and off-box dispatch, so no transport or execution is enabled. Formal acceptance remains 0/11.
+
+Next builder: continue H07/H08 with upstream-authenticated Central-to-Mini contracts, worker isolation and independently authorized revocation and receipt reconciliation. Add post-I/O and concurrent-denial evidence in an authorized lab when available. Preserve unknown outcomes and do not replay mutations.
