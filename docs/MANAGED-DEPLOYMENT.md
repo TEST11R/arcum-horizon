@@ -505,3 +505,9 @@ root-controlled, canonical plan path. Before checking native scope it
 requires the already authenticated installed manifest to match both the
 planned sequence and the independent full SHA-256. It never substitutes
 a staging copy or issues a start permission.
+
+An operator may open an explicitly confirmed empty local session from the
+trusted plan and an independently recorded catalogue expectation. The
+expectation's tenant must match the plan before any native descriptor
+is opened. The exact planned manifest digest is checked on the verified
+package handles again. This opens custody, not a child or listener.

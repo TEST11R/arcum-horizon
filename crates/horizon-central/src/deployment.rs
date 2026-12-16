@@ -209,6 +209,15 @@ impl SignedDeployment {
         policy: OperatorPolicy<'_>,
         ssdb_canary: NativeCanary,
     ) -> Result<Self, OpenError> {
+        Self::open_confirmed_empty_scope_pinned(paths, policy, ssdb_canary, None)
+    }
+
+    pub(crate) fn open_confirmed_empty_scope_pinned(
+        paths: DeploymentPaths<'_>,
+        policy: OperatorPolicy<'_>,
+        ssdb_canary: NativeCanary,
+        expected_manifest: Option<&[u8; 32]>,
+    ) -> Result<Self, OpenError> {
         policy.check_auth_client()?;
         let CheckedPackages {
             release,
@@ -221,6 +230,9 @@ impl SignedDeployment {
             auth_binary: paths.auth_binary,
         }
         .check(policy.release_key, policy.release_sequence)?;
+        if expected_manifest.is_some_and(|expected| expected != &release.manifest_digest()) {
+            return Err(OpenError::ManifestMismatch);
+        }
         let managed = policy_for_release(&release, policy.max_probe_age_ms)?;
         if paths.ssdb_state.starts_with(paths.auth_state)
             || paths.auth_state.starts_with(paths.ssdb_state)

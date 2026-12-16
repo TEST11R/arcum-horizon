@@ -19,6 +19,23 @@ pub enum TrustedPlanError {
     Io(io::Error),
     Plan(PlanError),
     Preflight(crate::deployment::OpenError),
+    CanaryScope,
+    Canary(horizon_store::Error),
+}
+
+/// Exact expectation held by the operator, not data returned by a canary.
+pub struct CatalogueExpectation {
+    pub key: horizon_core::catalogue::ServiceKey,
+    pub revision: i64,
+    pub manifest: horizon_store::Manifest,
+}
+
+/// Local Auth settings, kept outside the non-secret release plan.
+pub struct OperatorAuthSettings<'a> {
+    pub bind: std::net::SocketAddrV4,
+    pub trust_domain: &'a str,
+    pub client: horizon_auth::Client,
+    pub max_probe_age_ms: u64,
 }
 
 /// File custody is distinct from syntactic admission or service readiness.
@@ -41,6 +58,40 @@ impl TrustedOperatorPlan {
         )
         .map_err(TrustedPlanError::Preflight)?;
         Ok((seq, digest))
+    }
+
+    /// Operator explicitly confirms exclusive empty custody. Nothing is
+    /// launched. The release digest is rechecked on the held signed files.
+    pub fn open_confirmed_empty_session(
+        &self,
+        auth: OperatorAuthSettings<'_>,
+        expectation: CatalogueExpectation,
+    ) -> Result<crate::operator::OperatorSession, TrustedPlanError> {
+        use crate::deployment::{DeploymentPaths, OperatorPolicy};
+        let (release_sequence, release_key, expected_digest) = self.0.release_pins();
+        let canary = self.0.open_catalogue_canary(expectation)?;
+        crate::operator::OperatorSession::open_pinned(
+            DeploymentPaths {
+                manifest: &self.0.manifest,
+                signature: &self.0.signature,
+                ssdb_binary: &self.0.ssdb_binary,
+                ssdb_state: &self.0.ssdb,
+                auth_binary: &self.0.auth_binary,
+                auth_state: &self.0.auth,
+                auth_connection: &self.0.auth_enrollment,
+            },
+            OperatorPolicy {
+                release_key,
+                release_sequence,
+                max_probe_age_ms: auth.max_probe_age_ms,
+                auth_bind: auth.bind,
+                auth_trust_domain: auth.trust_domain,
+                auth_canary_client: auth.client,
+            },
+            canary,
+            Some(expected_digest),
+        )
+        .map_err(TrustedPlanError::Preflight)
     }
 }
 
@@ -139,6 +190,30 @@ impl OperatorPlan {
         })
     }
 
+    fn open_catalogue_canary(
+        &self,
+        expected: CatalogueExpectation,
+    ) -> Result<crate::components::NativeCanary, TrustedPlanError> {
+        use crate::components::{check_auth_enrollment, NativeCanary};
+        if self.tenant != expected.key.app.zone.tenant || expected.revision <= 0 {
+            return Err(TrustedPlanError::CanaryScope);
+        }
+        check_auth_enrollment(&self.ssdb, &self.catalogue_enrollment)
+            .map_err(TrustedPlanError::Io)?;
+        let store = match self.layout {
+            NativeCatalogueLayout::Classic => {
+                horizon_store::Store::open(self.tenant.clone(), &self.catalogue_enrollment)
+            }
+            NativeCatalogueLayout::Membership => horizon_store::Store::open_membership(
+                self.tenant.clone(),
+                &self.catalogue_enrollment,
+            ),
+        }
+        .map_err(TrustedPlanError::Canary)?;
+        NativeCanary::new(store, expected.key, expected.revision, expected.manifest)
+            .map_err(TrustedPlanError::Canary)
+    }
+
     pub fn release_pins(&self) -> (u64, &[u8; 32], &[u8; 32]) {
         (self.sequence, &self.signer, &self.manifest_digest)
     }
@@ -213,6 +288,36 @@ mod tests {
         assert!(read_bounded(&draft.as_bytes()[..draft.len() - 1]).is_err());
         assert!(read_bounded(&[0xff, 0xfe][..]).is_err());
         assert!(read_bounded(io::repeat(b'A')).is_err());
+    }
+
+    #[test]
+    fn wrong_tenant_cannot_be_used_to_open_the_planned_catalogue() {
+        use horizon_core::catalogue::{AppKey, Protocol, ServiceKey, ZoneKey};
+        let name = |s| Name::parse(s).unwrap();
+        let plan = OperatorPlan::parse(&draft()).unwrap();
+        let stale = CatalogueExpectation {
+            key: ServiceKey {
+                app: AppKey {
+                    zone: ZoneKey {
+                        tenant: name("other"),
+                        zone: name("zone"),
+                    },
+                    app: name("catalogue"),
+                    deployment: name("fixed"),
+                },
+                service: name("canary"),
+            },
+            revision: 1,
+            manifest: horizon_store::Manifest {
+                protocol: Protocol::Http,
+                operations: Default::default(),
+                max_payload_bytes: 64,
+            },
+        };
+        assert!(matches!(
+            plan.open_catalogue_canary(stale),
+            Err(TrustedPlanError::CanaryScope)
+        ));
     }
 
     #[test]

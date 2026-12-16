@@ -92,7 +92,21 @@ impl OperatorSession {
         policy: OperatorPolicy<'_>,
         canary: NativeCanary,
     ) -> Result<Self, OpenError> {
-        let deployment = SignedDeployment::open_confirmed_empty_scope(paths, policy, canary)?;
+        Self::open_pinned(paths, policy, canary, None)
+    }
+
+    pub(crate) fn open_pinned(
+        paths: DeploymentPaths<'_>,
+        policy: OperatorPolicy<'_>,
+        canary: NativeCanary,
+        expected_manifest: Option<&[u8; 32]>,
+    ) -> Result<Self, OpenError> {
+        let deployment = SignedDeployment::open_confirmed_empty_scope_pinned(
+            paths,
+            policy,
+            canary,
+            expected_manifest,
+        )?;
         Ok(Self {
             started: Instant::now(),
             deployment,
