@@ -7,7 +7,7 @@ use horizon_core::{
 };
 use horizon_store::{
     nonce::{
-        fenced::{AdviceLookup, AdviceObservation, Fence, PolicyStamp, Snapshot},
+        fenced::{AdviceEvidence, AdviceLookup, AdviceObservation, Fence, PolicyStamp, Snapshot},
         prepare_advisory, AdvisoryPreparationError,
     },
     Error as StorageError,
@@ -33,6 +33,14 @@ pub struct PolicyObservation<'a> {
     pub stamp: PolicyStamp,
     pub projection: RegionalSnapshot<'a>,
     pub still_authoritative: &'a dyn Fn() -> bool,
+}
+
+/// An independent authorization check for historical disclosure, not a
+/// current policy approval or permission to rerun an admission.
+pub struct ReceiptObservation<'a> {
+    pub original_stamp: PolicyStamp,
+    pub still_authorized: &'a dyn Fn() -> bool,
+    pub native_ids: [[u8; 16]; 2],
 }
 
 pub struct NativeAttempt<'a> {
@@ -131,6 +139,60 @@ impl RegionalAdvisory {
                 other => Error::Store(other),
             })
     }
+
+    /// Reconcile the exact original attempt after an uncertain write. Unlike
+    /// current admission, this does not check the old 45-second deadline or
+    /// require the old policy to still be installed. It never resubmits.
+    pub fn read_receipt(
+        &self,
+        fence: &Fence,
+        peer: &RegionalPeer<'_>,
+        original: &AdviceLookup<'_>,
+        credentials: Credentials<'_>,
+        observation: ReceiptObservation<'_>,
+    ) -> Result<AdviceEvidence, Error> {
+        match_peer(peer, original)?;
+        let ids = observation.native_ids;
+        if ids[0] == ids[1] || ids.contains(&[0; 16]) || !(observation.still_authorized)() {
+            return Err(Error::Policy);
+        }
+        let started = now().ok_or(Error::Clock)?;
+        let digest = original
+            .authorization_digest(
+                &peer.destination.tenant,
+                peer.principal,
+                observation.original_stamp,
+            )
+            .map_err(Error::Store)?;
+        let grant = self
+            .auth
+            .regional_authorize(
+                credentials.token,
+                peer.principal,
+                &peer.destination.tenant,
+                (RegionalAction::ReceiptRead, digest),
+                credentials.proofs,
+            )
+            .map_err(Error::Auth)?;
+        let allow = || grant.is_unexpired() && (observation.still_authorized)();
+        let allowed = read_window(started, &now, &allow);
+        if !allowed() {
+            return Err(Error::Policy);
+        }
+        let evidence = fence
+            .inspect_advisory_while(
+                ids[0],
+                ids[1],
+                observation.original_stamp,
+                original,
+                &allowed,
+            )
+            .map_err(Error::Store)?;
+        if !allowed() {
+            return Err(Error::Policy);
+        }
+        Ok(evidence)
+    }
 }
 
 fn now() -> Option<u64> {
@@ -159,6 +221,30 @@ fn match_peer(peer: &RegionalPeer<'_>, original: &AdviceLookup<'_>) -> Result<()
         return Err(Error::Identity);
     }
     Ok(())
+}
+
+fn read_window<'a>(
+    start: u64,
+    clock: &'a dyn Fn() -> Option<u64>,
+    allowed: &'a dyn Fn() -> bool,
+) -> impl Fn() -> bool + 'a {
+    let last = std::cell::Cell::new(start);
+    let closed = std::cell::Cell::new(false);
+    move || {
+        if closed.get() {
+            return false;
+        }
+        let open = allowed()
+            && clock().is_some_and(|time| {
+                if time < last.get() {
+                    return false;
+                }
+                last.set(time);
+                true
+            });
+        closed.set(!open);
+        open
+    }
 }
 
 #[cfg(test)]
@@ -236,6 +322,27 @@ mod tests {
             ..peer
         };
         assert_eq!(match_peer(&rotated, &original), Err(Error::Identity));
+    }
+
+    #[test]
+    fn a_recovered_clock_or_grant_cannot_reopen_historical_disclosure() {
+        use std::cell::Cell;
+        let instant = Cell::new(Some(102));
+        let authorization = Cell::new(true);
+        let clock = || instant.get();
+        let live = || authorization.get();
+        let first = read_window(100, &clock, &live);
+        assert!(first());
+        instant.set(Some(101));
+        assert!(!first());
+        instant.set(Some(105));
+        assert!(!first());
+        let second = read_window(104, &clock, &live);
+        assert!(second());
+        authorization.set(false);
+        assert!(!second());
+        authorization.set(true);
+        assert!(!second());
     }
 
     #[test]
