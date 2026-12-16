@@ -13,7 +13,10 @@ fn main() {
     let publish = args.get(2).is_some_and(|mode| mode == "--publish");
     let withdraw = args.get(2).is_some_and(|mode| mode == "--withdraw");
     let revision = args.get(2).is_some_and(|mode| mode == "--revision");
-    assert!(args.len() == 2 || publish || withdraw || revision);
+    let membership = args
+        .get(2)
+        .is_some_and(|mode| mode.starts_with("--membership"));
+    assert!(args.len() == 2 || publish || withdraw || revision || membership);
     let addr: std::net::SocketAddrV4 = args[0].parse().expect("loopback address");
     assert_eq!(*addr.ip(), Ipv4Addr::LOCALHOST);
     let origin = format!("https://{addr}");
@@ -42,7 +45,16 @@ fn main() {
     };
     let proofs = Proofs {
         introspect: Some("proof-introspect"),
-        authorize: Some("proof-authorize"),
+        authorize: Some(
+            if args
+                .get(2)
+                .is_some_and(|mode| mode == "--membership-reused")
+            {
+                "proof-introspect"
+            } else {
+                "proof-authorize"
+            },
+        ),
     };
     let result = if publish {
         client
@@ -50,6 +62,13 @@ fn main() {
             .map(|decision| {
                 assert!(decision.is_unexpired());
                 decision.id().to_owned()
+            })
+    } else if membership {
+        client
+            .catalogue_membership_read("at_fixture", &name("app-1"), &key.app, proofs)
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                "membership".to_owned()
             })
     } else if revision {
         client

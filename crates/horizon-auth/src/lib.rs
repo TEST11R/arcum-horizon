@@ -14,6 +14,7 @@ use ureq::{
 };
 
 pub const READ_ACTION: &str = "mcp.horizon.catalogue.read";
+const MEMBERSHIP_READ_ACTION: &str = "mcp.horizon.catalogue.membership.read";
 const REVISION_READ_ACTION: &str = "mcp.horizon.catalogue.revision.read";
 const WITHDRAW_ACTION: &str = "mcp.horizon.catalogue.withdraw";
 const PUBLISH_ACTION: &str = "mcp.horizon.catalogue.publish";
@@ -24,6 +25,7 @@ enum CatalogueAction {
     Publish,
     Withdraw,
     RevisionRead,
+    MembershipRead,
 }
 
 impl CatalogueAction {
@@ -33,6 +35,7 @@ impl CatalogueAction {
             Self::Publish => PUBLISH_ACTION,
             Self::Withdraw => WITHDRAW_ACTION,
             Self::RevisionRead => REVISION_READ_ACTION,
+            Self::MembershipRead => MEMBERSHIP_READ_ACTION,
         }
     }
 }
@@ -74,6 +77,16 @@ pub struct ReadDecision(Decision);
 pub struct RevisionReadDecision(Decision);
 
 impl RevisionReadDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
+
+/// Permission to disclose names from one exact deployment, not service details.
+#[derive(Debug, Eq, PartialEq)]
+pub struct MembershipReadDecision(Decision);
+
+impl MembershipReadDecision {
     pub fn is_unexpired(&self) -> bool {
         now_seconds().is_ok_and(|now| now < self.0.expires_at)
     }
@@ -258,6 +271,28 @@ impl Client {
         .map(RevisionReadDecision)
     }
 
+    /// Neither service reads nor revision reads imply membership enumeration.
+    pub fn catalogue_membership_read(
+        &self,
+        token: &str,
+        principal: &Name,
+        app: &AppKey,
+        proofs: Proofs<'_>,
+    ) -> Result<MembershipReadDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            &app.zone.tenant,
+            &deployment_resource_for("membership", app)?,
+            proofs,
+            CatalogueAction::MembershipRead,
+        )
+        .map(MembershipReadDecision)
+    }
+
     fn catalogue_authorize(
         &self,
         token: &str,
@@ -431,10 +466,14 @@ fn resource_for(key: &ServiceKey) -> Result<String, Denial> {
 }
 
 fn revision_resource_for(app: &AppKey) -> Result<String, Denial> {
+    deployment_resource_for("revision", app)
+}
+
+fn deployment_resource_for(kind: &str, app: &AppKey) -> Result<String, Denial> {
     let path = [&app.zone.tenant, &app.zone.zone, &app.app, &app.deployment]
         .map(Name::as_str)
         .join("/");
-    let resource = format!("horizon.catalogue.revision/{path}");
+    let resource = format!("horizon.catalogue.{kind}/{path}");
     if resource.len() > 128 {
         return Err(Denial::InvalidRequest);
     }

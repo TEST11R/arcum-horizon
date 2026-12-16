@@ -94,6 +94,22 @@ impl Catalogue {
         })
     }
 
+    /// Explicit operator opt-in for a fresh membership-aware private Rack.
+    /// Normal six-column deployments remain on the existing interface.
+    pub fn open_membership(
+        tenant: Name,
+        auth: Client,
+        endpoint: impl AsRef<Path>,
+    ) -> Result<Self, ReadError> {
+        let store =
+            Store::open_membership(tenant.clone(), endpoint).map_err(|_| ReadError::Unavailable)?;
+        Ok(Self {
+            tenant,
+            auth,
+            store,
+        })
+    }
+
     /// The caller supplies the expected principal from an independently bound
     /// application session. This method does not mint or authenticate sessions.
     /// Neither an Auth allow nor metadata is a destination execution grant.
@@ -205,6 +221,35 @@ impl Catalogue {
                     .map_err(|_| ReadError::Unavailable)
             },
         )
+    }
+
+    /// Returns only active names from one native Match, under a deployment-
+    /// specific membership grant. Empty is disclosed only after authorization.
+    pub fn read_deployment_membership(
+        &self,
+        token: &str,
+        principal: &Name,
+        app: &AppKey,
+        proofs: Proofs<'_>,
+    ) -> Result<Vec<Name>, ReadError> {
+        gated_scope(
+            &self.tenant,
+            &app.zone.tenant,
+            || {
+                self.auth
+                    .catalogue_membership_read(token, principal, app, proofs)
+                    .map_err(auth_error)
+            },
+            |decision| decision.is_unexpired(),
+            || {
+                let [request_id, _] = fresh_ids()?;
+                self.store
+                    .read_membership(request_id, app)
+                    .map(Some)
+                    .map_err(|_| ReadError::Unavailable)
+            },
+        )?
+        .ok_or(ReadError::Unavailable)
     }
 
     fn read_with<T>(
