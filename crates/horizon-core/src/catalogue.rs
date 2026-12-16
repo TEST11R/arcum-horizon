@@ -97,6 +97,119 @@ pub struct ServiceKey {
     pub app: AppKey,
     pub service: Name,
 }
+
+/// An ordered, bounded set of exact names in one deployment. This neither
+/// enumerates the app nor asserts an atomic snapshot or any authorization.
+#[derive(Debug)]
+pub struct NamedServices<'a> {
+    keys: Vec<&'a ServiceKey>,
+}
+
+pub const MAX_NAMED_SERVICES: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NamedServicesError {
+    Size,
+    Scope,
+    Duplicate,
+}
+
+impl<'a> NamedServices<'a> {
+    pub fn new(keys: &[&'a ServiceKey]) -> Result<Self, NamedServicesError> {
+        if !(1..=MAX_NAMED_SERVICES).contains(&keys.len()) {
+            return Err(NamedServicesError::Size);
+        }
+        let app = &keys[0].app;
+        let mut names = BTreeSet::new();
+        for key in keys {
+            if &key.app != app {
+                return Err(NamedServicesError::Scope);
+            }
+            if !names.insert(&key.service) {
+                return Err(NamedServicesError::Duplicate);
+            }
+        }
+        Ok(Self {
+            keys: keys.to_vec(),
+        })
+    }
+
+    pub fn app(&self) -> &'a AppKey {
+        &self.keys[0].app
+    }
+
+    pub fn keys(&self) -> &[&'a ServiceKey] {
+        &self.keys
+    }
+}
+
+#[cfg(test)]
+mod named_services_tests {
+    use super::*;
+
+    #[test]
+    fn exact_names_preserve_order_and_reject_mixed_coordinates() {
+        let n = |s| Name::parse(s).unwrap();
+        let key = ServiceKey {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: n("owner"),
+                    zone: n("EU1"),
+                },
+                app: n("shop"),
+                deployment: n("primary"),
+            },
+            service: n("first"),
+        };
+        let second = ServiceKey {
+            service: n("second"),
+            ..key.clone()
+        };
+        let keys = [&second, &key];
+        let selected = NamedServices::new(&keys).unwrap();
+        assert_eq!(selected.keys(), &keys);
+        assert_eq!(selected.app(), &key.app);
+        assert_eq!(
+            NamedServices::new(&[]).unwrap_err(),
+            NamedServicesError::Size
+        );
+        assert_eq!(
+            NamedServices::new(&[&key; MAX_NAMED_SERVICES + 1]).unwrap_err(),
+            NamedServicesError::Size
+        );
+        assert_eq!(
+            NamedServices::new(&[&key, &key]).unwrap_err(),
+            NamedServicesError::Duplicate
+        );
+        for mut outside in [
+            second.clone(),
+            second.clone(),
+            second.clone(),
+            second.clone(),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            match i {
+                0 => item.app.zone.tenant = n("other"),
+                1 => item.app.zone.zone = n("EU2"),
+                2 => item.app.app = n("other"),
+                _ => item.app.deployment = n("other"),
+            }
+            item
+        }) {
+            assert_eq!(
+                NamedServices::new(&[&key, &outside]).unwrap_err(),
+                NamedServicesError::Scope
+            );
+            outside.service = n("first");
+            assert_eq!(
+                NamedServices::new(&[&key, &outside]).unwrap_err(),
+                NamedServicesError::Scope
+            );
+        }
+    }
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServiceDefinition {
     pub key: ServiceKey,
