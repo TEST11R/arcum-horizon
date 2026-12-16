@@ -406,6 +406,81 @@ mod tests {
         assert_eq!(receipt(&values, &item), Err(Error::Scope));
     }
 
+    #[test]
+    fn capacity_and_receipt_keys_are_isolated_across_workforce_scopes() {
+        use horizon_core::{
+            catalogue::{AppKey, ZoneKey},
+            workforce::Workload,
+        };
+        let n = |s| Name::parse(s).unwrap();
+        let scope = Scope {
+            app: AppKey {
+                zone: ZoneKey {
+                    tenant: n("tenant"),
+                    zone: n("zone"),
+                },
+                app: n("app"),
+                deployment: n("deployment"),
+            },
+            worker: n("worker"),
+            workload: Workload::Request,
+            capability: n("read"),
+            package: [1; 32],
+            external: false,
+        };
+        let lease = n("lease");
+        let make = |scope: &Scope| {
+            let item = Assignment {
+                scope,
+                lease: &lease,
+                commitment: [2; 32],
+                expires: 200,
+            };
+            keys(&scope.app.zone.tenant, &item).unwrap()
+        };
+        let base = make(&scope);
+        let mut changed = scope.clone();
+        changed.app.zone.tenant = n("other-tenant");
+        let other_tenant = make(&changed);
+        assert_ne!(base.capacity, other_tenant.capacity);
+        assert_ne!(base.receipt, other_tenant.receipt);
+        let item = Assignment {
+            scope: &changed,
+            lease: &lease,
+            commitment: [2; 32],
+            expires: 200,
+        };
+        assert!(matches!(
+            keys(&scope.app.zone.tenant, &item),
+            Err(Error::Scope)
+        ));
+        for field in 0..2 {
+            let mut changed = scope.clone();
+            if field == 0 {
+                changed.app.zone.zone = n("other-zone");
+            } else {
+                changed.worker = n("other-worker");
+            }
+            let other = make(&changed);
+            assert_ne!(base.capacity, other.capacity);
+            assert_ne!(base.receipt, other.receipt);
+        }
+        for field in 0..3 {
+            let mut changed = scope.clone();
+            match field {
+                0 => changed.app.app = n("other-app"),
+                1 => changed.app.deployment = n("other-deployment"),
+                _ => changed.workload = Workload::Streaming,
+            }
+            let other = make(&changed);
+            // Capacity and lease identity belong to the same worker, while
+            // occupancy separately distinguishes application and workload.
+            assert_eq!(base.capacity, other.capacity);
+            assert_eq!(base.receipt, other.receipt);
+            assert_ne!(base.workload, other.workload);
+        }
+    }
+
     fn slot(i: u8) -> Slot {
         Slot {
             lease: [i; 32],
