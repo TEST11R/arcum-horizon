@@ -68,6 +68,7 @@ edition = "2021"
 [dependencies]
 horizon-core = { path = "$root/crates/horizon-core" }
 libssdb = { path = "$ssdb/libssdb", default-features = false, features = ["client"] }
+sha2 = { version = "=0.11.3", default-features = false }
 STORE
     printf '\n%s\n' 'horizon-store = { path = "store", optional = true }' >> "$dir/Cargo.toml"
     sed -i 's/^native-ledger = .*/native-ledger = ["dep:horizon-store"]/' "$dir/Cargo.toml"

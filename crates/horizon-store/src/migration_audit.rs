@@ -86,9 +86,9 @@ impl LegacyCatalogueAudit {
 
 /// Opaque verified read evidence. It is never a deployment or migration grant.
 pub struct LegacySnapshot {
-    tenant: Name,
-    binding: AuditBinding,
-    source: Captured,
+    pub(crate) tenant: Name,
+    pub(crate) binding: AuditBinding,
+    pub(crate) source: Captured,
 }
 
 /// Diagnostic evidence only; there is no production cutover API in this module.
@@ -195,9 +195,9 @@ fn backfill_fields<'a>(
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-struct AuditBinding {
-    rack: ([u8; 16], [u8; 16], [u8; 16], u64, u64),
-    schema_revision: u64,
+pub(crate) struct AuditBinding {
+    pub(crate) rack: ([u8; 16], [u8; 16], [u8; 16], u64, u64),
+    pub(crate) schema_revision: u64,
 }
 
 impl LegacySnapshot {
@@ -454,10 +454,10 @@ fn capture(
     Err(Error::Rejected)
 }
 
-struct Captured {
-    generation: u64,
-    rows: Vec<ProjectedRow>,
-    counts: AuditCounts,
+pub(crate) struct Captured {
+    pub(crate) generation: u64,
+    pub(crate) rows: Vec<ProjectedRow>,
+    pub(crate) counts: AuditCounts,
 }
 
 /// Validated legacy row families. Audit output never discloses names,

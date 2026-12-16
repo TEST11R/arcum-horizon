@@ -18,6 +18,7 @@ pub mod evidence;
 pub mod intent;
 pub mod membership;
 pub mod migration_audit;
+pub mod migration_evidence;
 pub mod nonce;
 pub mod publication;
 pub mod zone;

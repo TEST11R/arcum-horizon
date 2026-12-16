@@ -45,7 +45,8 @@ cp "$root/scripts/fixtures/ssdb_catalogue.rs" "$dir/src/main.rs"
 cp "$root/crates/horizon-store/src/lib.rs" "$dir/src/lib.rs"
 cp "$root/crates/horizon-store/src/evidence.rs" "$root/crates/horizon-store/src/intent.rs" "$root/crates/horizon-store/src/nonce.rs" \
    "$root/crates/horizon-store/src/zone.rs" "$root/crates/horizon-store/src/publication.rs" \
-   "$root/crates/horizon-store/src/membership.rs" "$root/crates/horizon-store/src/migration_audit.rs" "$dir/src/"
+   "$root/crates/horizon-store/src/membership.rs" "$root/crates/horizon-store/src/migration_audit.rs" \
+   "$root/crates/horizon-store/src/migration_evidence.rs" "$dir/src/"
 cat > "$dir/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-catalogue-proof"
@@ -57,6 +58,7 @@ name = "horizon_store"
 [dependencies]
 horizon-core = { path = "$root/crates/horizon-core" }
 libssdb = { path = "$SSDB_SOURCE/libssdb", default-features = false, features = ["client"] }
+sha2 = { version = "=0.11.3", default-features = false }
 MANIFEST
 cp "$SSDB_SOURCE/Cargo.lock" "$dir/Cargo.lock"
 target=${CARGO_TARGET_DIR:-"$dir/target"}

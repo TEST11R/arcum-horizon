@@ -10,3 +10,4 @@ publish = false
 [dependencies]
 horizon-core = { path = "../horizon-core" }
 libssdb = { git = "https://github.com/TEST11R/ssdb-grid", rev = "c79369139058319d808599322df94fa7bd1aa439", default-features = false, features = ["client"] }
+sha2 = { version = "=0.11.3", default-features = false }
