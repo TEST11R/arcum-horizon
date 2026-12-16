@@ -1,10 +1,17 @@
 //! Authenticated, metadata-only publication into the existing native catalogue.
 //! This is not a listener, ANP frame, route ticket or execution grant.
 use crate::{auth_error, fresh_ids, Catalogue, ReadError};
-use horizon_auth::Proofs;
+use horizon_auth::{Proofs, PublishDecision};
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey};
-use horizon_store::Manifest;
-use ring::signature::{UnparsedPublicKey, ED25519};
+pub use horizon_store::nonce::ReceiptState;
+use horizon_store::{
+    publication::{Publication, Target},
+    Manifest,
+};
+use ring::{
+    digest::{digest, SHA256},
+    signature::{UnparsedPublicKey, ED25519},
+};
 use std::{
     num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
@@ -20,6 +27,7 @@ pub enum Error {
     Unavailable,
     RevisionConflict,
     MutationUnknown,
+    ReceiptUnconfirmed,
 }
 
 /// Supplied only from Central's trusted app enrolment configuration.
@@ -38,12 +46,18 @@ pub struct Announcement<'a> {
     pub nonce: [u8; 16],
 }
 
-/// The native engine acknowledged one metadata mutation. This is neither a
-/// read-back proof nor an authorization to take any other action.
+/// A metadata commit acknowledged by the engine and independently checked
+/// by exact receipt readback. Not an authorization to take another action.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Committed {
     pub revision: i64,
     pub generation: u64,
+}
+
+/// Trusted allocator inputs; neither row ID is chosen by a publisher.
+pub struct PublicationRows {
+    pub create_service: Option<NonZeroU64>,
+    pub receipt: NonZeroU64,
 }
 
 impl Announcement<'_> {
@@ -101,24 +115,45 @@ impl Announcement<'_> {
         publisher: &PublisherBinding,
         signature: &[u8; 64],
         now: u64,
-    ) -> Result<(), Error> {
+    ) -> Result<Publication<'_>, Error> {
+        if !self.live_at(now) {
+            return Err(Error::Denied);
+        }
+        self.verify_signed(tenant, publisher, signature)
+    }
+
+    fn verify_signed(
+        &self,
+        tenant: &Name,
+        publisher: &PublisherBinding,
+        signature: &[u8; 64],
+    ) -> Result<Publication<'_>, Error> {
         if &self.key.app.zone.tenant != tenant
             || self.key.app != publisher.app
             || publisher.signing_key == [0; 32]
-            || !self.live_at(now)
         {
             return Err(Error::Denied);
         }
+        let bytes = self.signing_bytes(&publisher.principal)?;
         UnparsedPublicKey::new(&ED25519, publisher.signing_key)
-            .verify(&self.signing_bytes(&publisher.principal)?, signature)
-            .map_err(|_| Error::Denied)
+            .verify(&bytes, signature)
+            .map_err(|_| Error::Denied)?;
+        let digest = digest(&SHA256, &bytes)
+            .as_ref()
+            .try_into()
+            .map_err(|_| Error::Unavailable)?;
+        Ok(Publication {
+            service: self.key,
+            revision: self.revision,
+            nonce: self.nonce,
+            digest,
+        })
     }
 }
 
 impl Catalogue {
-    /// A create row is an operator-reserved id, never a caller-selected row.
-    /// Native insert uniqueness and the revision CAS fence exact old requests.
-    /// A lost response is surfaced, never retried or treated as a rejection.
+    /// Commit the service row and app-scoped nonce together. Unknown writes
+    /// and unconfirmed receipts are never turned into automatic retries.
     pub fn publish_metadata(
         &self,
         publisher: &PublisherBinding,
@@ -126,55 +161,115 @@ impl Catalogue {
         proofs: Proofs<'_>,
         announcement: &Announcement<'_>,
         signature: &[u8; 64],
-        create_row: Option<NonZeroU64>,
+        rows: PublicationRows,
     ) -> Result<Committed, Error> {
-        announcement.verify(&self.tenant, publisher, signature, now()?)?;
-        if (announcement.revision == 1) != create_row.is_some() {
+        let publication = announcement.verify(&self.tenant, publisher, signature, now()?)?;
+        if (announcement.revision == 1) != rows.create_service.is_some()
+            || rows.create_service == Some(rows.receipt)
+        {
             return Err(Error::RevisionConflict);
         }
-        let decision = self
-            .auth
-            .catalogue_publish(token, &publisher.principal, announcement.key, proofs)
-            .map_err(|denial| match auth_error(denial) {
-                ReadError::Denied => Error::Denied,
-                ReadError::Unavailable => Error::Unavailable,
-            })?;
+        let decision = self.authorize_publication(publisher, token, proofs, announcement.key)?;
         let current = || Ok(decision.is_unexpired() && announcement.live_at(now()?));
         require_live(current)?;
-        let [locate, read] = fresh_ids().map_err(|_| Error::Unavailable)?;
-        let [submit, _] = fresh_ids().map_err(|_| Error::Unavailable)?;
-        if submit == locate || submit == read {
-            return Err(Error::Unavailable);
-        }
-        let current_row = if create_row.is_none() {
+        let [locate, read, submit, find_receipt, read_receipt] = publication_ids()?;
+        let current_row = if rows.create_service.is_none() {
             let row = self
                 .store
                 .read(locate, read, announcement.key)
                 .map_err(storage_error)?;
-            let row = row
-                .filter(|stored| {
+            Some(
+                row.filter(|stored| {
                     stored.active() && is_next(stored.revision(), announcement.revision)
                 })
-                .ok_or(Error::RevisionConflict)?;
-            Some(row)
+                .ok_or(Error::RevisionConflict)?,
+            )
         } else {
             None
         };
-        require_live(current)?;
-        let generation = match (create_row, current_row) {
-            (Some(row), None) => {
-                self.store
-                    .register(submit, row, announcement.key, announcement.manifest)
-            }
-            (None, Some(row)) => self.store.revise(submit, &row, announcement.manifest),
+        let target = match (rows.create_service, current_row.as_ref()) {
+            (Some(row), None) => Target::Create(row),
+            (None, Some(row)) => Target::Revise(row),
             _ => return Err(Error::RevisionConflict),
-        }
-        .map_err(storage_error)?;
-        Ok(Committed {
-            revision: announcement.revision,
+        };
+        require_live(current)?;
+        let generation = self
+            .store
+            .commit_publication(
+                submit,
+                target,
+                rows.receipt,
+                &publication,
+                announcement.manifest,
+            )
+            .map_err(storage_error)?;
+        confirm_receipt(
+            self.store
+                .inspect_publication(find_receipt, read_receipt, &publication),
             generation,
-        })
+            announcement.revision,
+        )
     }
+
+    /// Reconcile an exact historical signed object with a fresh Auth decision.
+    /// The announcement no longer needs to be within its write window. No
+    /// result of this read establishes current service state or allows replay.
+    pub fn inspect_publication(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        proofs: Proofs<'_>,
+        announcement: &Announcement<'_>,
+        signature: &[u8; 64],
+    ) -> Result<ReceiptState, Error> {
+        let publication = announcement.verify_signed(&self.tenant, publisher, signature)?;
+        let decision = self.authorize_publication(publisher, token, proofs, announcement.key)?;
+        require_live(|| Ok(decision.is_unexpired()))?;
+        let [locate, read] = fresh_ids().map_err(|_| Error::Unavailable)?;
+        let receipt = self.store.inspect_publication(locate, read, &publication);
+        require_live(|| Ok(decision.is_unexpired()))?;
+        receipt.map_err(storage_error)
+    }
+
+    fn authorize_publication(
+        &self,
+        publisher: &PublisherBinding,
+        token: &str,
+        proofs: Proofs<'_>,
+        key: &ServiceKey,
+    ) -> Result<PublishDecision, Error> {
+        self.auth
+            .catalogue_publish(token, &publisher.principal, key, proofs)
+            .map_err(|denial| match auth_error(denial) {
+                ReadError::Denied => Error::Denied,
+                ReadError::Unavailable => Error::Unavailable,
+            })
+    }
+}
+
+fn confirm_receipt(
+    state: Result<ReceiptState, horizon_store::Error>,
+    generation: u64,
+    revision: i64,
+) -> Result<Committed, Error> {
+    match state {
+        Ok(ReceiptState::Exact) => Ok(Committed {
+            revision,
+            generation,
+        }),
+        _ => Err(Error::ReceiptUnconfirmed),
+    }
+}
+
+fn publication_ids() -> Result<[[u8; 16]; 5], Error> {
+    let [a, b] = fresh_ids().map_err(|_| Error::Unavailable)?;
+    let [c, d] = fresh_ids().map_err(|_| Error::Unavailable)?;
+    let [e, _] = fresh_ids().map_err(|_| Error::Unavailable)?;
+    let ids = [a, b, c, d, e];
+    if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+        return Err(Error::Unavailable);
+    }
+    Ok(ids)
 }
 
 fn now() -> Result<u64, Error> {
@@ -257,13 +352,13 @@ mod tests {
         assert!(signed.verify(&n("owner"), &publisher, sig, 95).is_ok());
         for now in [94, 145] {
             assert_eq!(
-                signed.verify(&n("owner"), &publisher, sig, now),
-                Err(Error::Denied)
+                signed.verify(&n("owner"), &publisher, sig, now).err(),
+                Some(Error::Denied)
             );
         }
         assert_eq!(
-            signed.verify(&n("foreign"), &publisher, sig, 100),
-            Err(Error::Denied)
+            signed.verify(&n("foreign"), &publisher, sig, 100).err(),
+            Some(Error::Denied)
         );
         let mut other_manifest = manifest.clone();
         other_manifest.max_payload_bytes = 65;
@@ -286,19 +381,19 @@ mod tests {
             },
         ] {
             assert_eq!(
-                modified.verify(&n("owner"), &publisher, sig, 100),
-                Err(Error::Denied)
+                modified.verify(&n("owner"), &publisher, sig, 100).err(),
+                Some(Error::Denied)
             );
         }
         publisher.principal = n("app-2");
         assert_eq!(
-            signed.verify(&n("owner"), &publisher, sig, 100),
-            Err(Error::Denied)
+            signed.verify(&n("owner"), &publisher, sig, 100).err(),
+            Some(Error::Denied)
         );
         publisher.app.deployment = n("different");
         assert_eq!(
-            signed.verify(&n("owner"), &publisher, sig, 100),
-            Err(Error::Denied)
+            signed.verify(&n("owner"), &publisher, sig, 100).err(),
+            Some(Error::Denied)
         );
     }
 
