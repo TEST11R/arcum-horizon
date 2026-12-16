@@ -91,6 +91,11 @@ if [ -n "$engine" ]; then
     HZ_AUTH_FIXTURE_CONNECTION=$("$engine" enroll "$work/db" auth private)
     HZ_AUTH_FIXTURE_PUBLIC=$("$engine" enroll "$work/db" public public)
     HZ_AUTH_FIXTURE_SIBLING=$("$engine" enroll "$work/db" sibling private)
+    # Give each private fixture the same exact catalogue schema. The
+    # managed canary must still refuse Auth's separate enrollment.
+    for app in auth sibling; do
+        "$engine" table "$work/db" "$app" create horizon-services "!text" integer integer bytes integer boolean
+    done
     HZ_AUTH_FIXTURE_STATE="$work/auth-state"
     export HZ_AUTH_FIXTURE_CONNECTION HZ_AUTH_FIXTURE_PUBLIC HZ_AUTH_FIXTURE_SIBLING HZ_AUTH_FIXTURE_STATE
     cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_auth_launch_environment

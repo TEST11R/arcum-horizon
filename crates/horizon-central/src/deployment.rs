@@ -136,6 +136,7 @@ pub struct SignedDeployment {
     release: VerifiedRelease,
     supervisor: Supervisor,
     ssdb: Ssdb,
+    ssdb_canary: NativeCanary,
     auth: Auth,
     auth_canary_client: Client,
     scope: Scope,
@@ -149,6 +150,7 @@ impl SignedDeployment {
     pub fn open_confirmed_empty_scope(
         paths: DeploymentPaths<'_>,
         policy: OperatorPolicy<'_>,
+        ssdb_canary: NativeCanary,
     ) -> Result<Self, OpenError> {
         policy.check_auth_client()?;
         let CheckedPackages {
@@ -178,11 +180,13 @@ impl SignedDeployment {
             policy.auth_bind,
             policy.auth_trust_domain,
         )?;
+        auth.check_ssdb_canary(&ssdb_canary)?;
         scope.validate()?;
         Ok(Self {
             release,
             supervisor: Supervisor::for_confirmed_empty_scope(managed),
             ssdb,
+            ssdb_canary,
             auth,
             auth_canary_client: policy.auth_canary_client,
             scope,
@@ -256,7 +260,6 @@ impl SignedDeployment {
         &mut self,
         instance: Instance,
         measured_at_ms: u64,
-        canary: &NativeCanary,
     ) -> Result<(), SsdbProbeError> {
         scoped_probe(
             &self.scope,
@@ -264,7 +267,7 @@ impl SignedDeployment {
             SsdbProbeError::Supervisor,
             |supervisor| {
                 self.ssdb
-                    .probe_readiness(supervisor, instance, measured_at_ms, canary)
+                    .probe_readiness(supervisor, instance, measured_at_ms, &self.ssdb_canary)
             },
         )
     }

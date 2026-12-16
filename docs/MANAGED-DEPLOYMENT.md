@@ -317,3 +317,11 @@ between its trust domain and managed Auth configuration is refused before
 opening package files. The operator must still configure the private TLS
 origin to reach the intended Auth instance; this does not attest the proxy
 or prove that binding in the sandbox.
+
+Provide the native SSDB catalogue canary when opening the managed scope.
+It stays bound to the official private client session and exact expected
+catalogue value. Its socket must belong to the selected SSDB deployment
+and must be a different app path from Auth's enrollment, even if both apps
+carry the same catalogue schema. This guards placement and use of separate
+app endpoints; it does not attest independent OS custodians or a live
+successful canary.

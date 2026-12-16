@@ -1,0 +1,4 @@
+check	exit	observed
+scripts/test-central-read.sh initial compile	101	ssdb_canary field misplaced; moved to SignedDeployment initializer
+scripts/test-central-read.sh	0	78 Rust library, 1 CLI, 3 pinned executable or offline package fixtures; separate native apps with identical schemas proved; strict Clippy; 42 isolated TLS cases
+sh -n scripts/test-central-read.sh	0	syntax validated

@@ -611,6 +611,19 @@ impl Auth {
         supervisor.request_stop(Component::Auth, instance, now_ms, terminate_owned)
     }
 
+    /// The catalogue canary must use its own private SSDB application,
+    /// inside the same managed engine but never the Auth enrollment.
+    pub(crate) fn check_ssdb_canary(&self, canary: &NativeCanary) -> io::Result<()> {
+        let socket = canary.store.socket_path();
+        check_managed_socket(&self.ssdb_state, socket)?;
+        if socket == self.connection.with_file_name("nsoe.sock") {
+            return Err(invalid(
+                "SSDB and Auth canaries must not share an enrollment",
+            ));
+        }
+        Ok(())
+    }
+
     fn checked_connection(&self) -> io::Result<PathBuf> {
         let connection = private(&self.connection, false)?;
         private(&self.ssdb_state, true)?;
@@ -873,6 +886,40 @@ mod tests {
             "arcum.local",
         )
         .unwrap();
+        // Both packages would be valid native catalogue clients in
+        // isolation. Central must still separate the two app enrollments.
+        use horizon_core::catalogue::{AppKey, Protocol, ZoneKey};
+        let name = |s| Name::parse(s).unwrap();
+        let canary = |endpoint: &Path| {
+            NativeCanary::new(
+                Store::open(name("lab"), endpoint).unwrap(),
+                ServiceKey {
+                    app: AppKey {
+                        zone: ZoneKey {
+                            tenant: name("lab"),
+                            zone: name("one"),
+                        },
+                        app: name("fixture"),
+                        deployment: name("offline"),
+                    },
+                    service: name("canary"),
+                },
+                1,
+                Manifest {
+                    protocol: Protocol::Http,
+                    operations: [horizon_core::advisory::OperationName::parse("read").unwrap()]
+                        .into_iter()
+                        .collect(),
+                    max_payload_bytes: 32,
+                },
+            )
+            .unwrap()
+        };
+        assert!(auth.check_ssdb_canary(&canary(&sibling)).is_ok());
+        assert!(auth.check_ssdb_canary(&canary(&private)).is_err());
+        assert!(!sibling.with_file_name("nsoe.sock").exists());
+        assert!(!private.with_file_name("nsoe.sock").exists());
+
         let i = Instance {
             digest,
             run_id: NonZeroU128::MIN,
