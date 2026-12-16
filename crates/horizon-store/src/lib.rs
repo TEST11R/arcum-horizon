@@ -6,6 +6,7 @@ use horizon_core::advisory::{CurrentService, OperationName};
 use horizon_core::catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey};
 use libssdb::client::{
     decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
+    TableBinding,
 };
 use std::{
     collections::BTreeSet,
@@ -22,9 +23,10 @@ pub mod publication;
 pub mod zone;
 
 pub const TABLE: &str = "horizon-services";
+pub const MEMBERSHIP_TABLE: &str = "horizon-members";
 pub const SCHEMA: [&str; 6] = ["!text", "integer", "integer", "bytes", "integer", "boolean"];
-/// Fresh deployments can provision the same table with an exact membership
-/// discriminator. It is written in the service mutation, never in a side table.
+/// The explicit fresh layout has an exact membership discriminator. It is
+/// written in the authoritative service mutation, never in a side table.
 pub const MEMBERSHIP_SCHEMA: [&str; 7] = [
     "!text", "integer", "integer", "bytes", "integer", "boolean", "text",
 ];
@@ -111,12 +113,10 @@ impl Store {
         endpoint: impl AsRef<Path>,
         membership_layout: bool,
     ) -> Result<Self, Error> {
-        let columns = if membership_layout {
-            MEMBERSHIP_SCHEMA.len()
-        } else {
-            SCHEMA.len()
-        };
-        let session = open_private_table(endpoint, TABLE, columns)?;
+        let session = Session::open(endpoint).map_err(read_error)?;
+        let (table, columns) =
+            catalogue_binding(session.endpoint().tables.as_slice(), membership_layout)?;
+        let session = bind_private_table(session, table, columns)?;
         Ok(Self {
             origin: Arc::new(()),
             tenant,
@@ -272,6 +272,33 @@ fn open_private_table(
     columns: usize,
 ) -> Result<Session, Error> {
     let session = Session::open(endpoint).map_err(read_error)?;
+    bind_private_table(session, table_name, columns)
+}
+
+fn catalogue_binding(
+    tables: &[TableBinding],
+    membership_layout: bool,
+) -> Result<(&'static str, usize), Error> {
+    let (table, opposite, columns) = if membership_layout {
+        (MEMBERSHIP_TABLE, TABLE, MEMBERSHIP_SCHEMA.len())
+    } else {
+        (TABLE, MEMBERSHIP_TABLE, SCHEMA.len())
+    };
+    if tables.iter().any(|binding| binding.name == opposite)
+        || !tables.iter().any(|binding| {
+            binding.name == table && usize::from(binding.columns) == columns && binding.revision > 0
+        })
+    {
+        return Err(Error::Schema);
+    }
+    Ok((table, columns))
+}
+
+fn bind_private_table(
+    session: Session,
+    table_name: &str,
+    columns: usize,
+) -> Result<Session, Error> {
     if session.profile() != Profile::Private {
         return Err(Error::Scope);
     }
@@ -480,6 +507,37 @@ mod tests {
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
     }
+    #[test]
+    fn fresh_and_legacy_catalogue_bindings_are_disjoint_even_after_schema_migration() {
+        let binding = |name: &str, columns| TableBinding {
+            name: name.into(),
+            id: 1,
+            read: [1; 16],
+            write: [2; 16],
+            columns,
+            revision: 1,
+        };
+        assert_eq!(
+            catalogue_binding(&[binding(TABLE, 6)], false),
+            Ok((TABLE, 6))
+        );
+        assert_eq!(
+            catalogue_binding(&[binding(MEMBERSHIP_TABLE, 7)], true),
+            Ok((MEMBERSHIP_TABLE, 7))
+        );
+        assert_eq!(
+            catalogue_binding(&[binding(TABLE, 7)], true),
+            Err(Error::Schema)
+        );
+        assert_eq!(
+            catalogue_binding(&[binding(TABLE, 7)], false),
+            Err(Error::Schema)
+        );
+        let mixed = [binding(TABLE, 6), binding(MEMBERSHIP_TABLE, 7)];
+        assert_eq!(catalogue_binding(&mixed, true), Err(Error::Schema));
+        assert_eq!(catalogue_binding(&mixed, false), Err(Error::Schema));
+    }
+
     #[test]
     fn membership_discriminator_is_exact_and_legacy_rows_are_unchanged() {
         let key = key();

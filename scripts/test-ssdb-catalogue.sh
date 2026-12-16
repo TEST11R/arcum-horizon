@@ -74,7 +74,7 @@ other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
 audit_catalogue=$("$SSDB_BIN" enroll "$db" auditcatalogue private wake_maximum=40)
 "$SSDB_BIN" table "$db" auditcatalogue create horizon-services "!text" integer integer bytes integer boolean
 members=$("$SSDB_BIN" enroll "$db" members private wake_maximum=40)
-"$SSDB_BIN" table "$db" members create horizon-services "!text" integer integer bytes integer boolean text
+"$SSDB_BIN" table "$db" members create horizon-members "!text" integer integer bytes integer boolean text
 preflight=$("$SSDB_BIN" enroll "$db" preflight private wake_maximum=40)
 "$SSDB_BIN" table "$db" preflight create horizon-preflight "!text" integer bytes boolean bytes
 evidence=$("$SSDB_BIN" enroll "$db" evidence private wake_maximum=40)
