@@ -5,7 +5,7 @@ use horizon_core::advisory::{
 use horizon_core::catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey};
 use horizon_store::nonce::{Journal, Receipt, ReceiptState, RecordedDecision};
 use horizon_store::{
-    publication::{BatchEntry, Publication, Target},
+    publication::{AppRevision, BatchEntry, Publication, RevisionTarget, RevisionWrite, Target},
     Error, Manifest, Store, TABLE,
 };
 use libssdb::client::{Outcome, ScalarRef, Session};
@@ -114,6 +114,118 @@ fn run() -> Result<(), Error> {
                 store.inspect_publication([c; 16], [d; 16], &withdrawn)?,
                 ReceiptState::Exact
             );
+            println!("{action}-ok");
+        }
+        "publication-fenced" | "publication-fenced-reopen" => {
+            let first_key = ServiceKey {
+                service: name("fenced-one"),
+                ..key.clone()
+            };
+            let second_key = ServiceKey {
+                service: name("fenced-two"),
+                ..key.clone()
+            };
+            let a = Publication {
+                service: &first_key,
+                revision: 1,
+                nonce: [91; 16],
+                digest: [1; 32],
+            };
+            let replay = Publication {
+                service: &second_key,
+                digest: [2; 32],
+                ..a
+            };
+            let second = Publication {
+                nonce: [92; 16],
+                ..replay
+            };
+            let first_fence = AppRevision {
+                app: &key.app,
+                revision: 2,
+                digest: [3; 32],
+            };
+            let second_fence = AppRevision {
+                revision: 4,
+                digest: [4; 32],
+                ..first_fence
+            };
+            let n = |v| NonZeroU64::new(v).unwrap();
+            let request = |seq| {
+                let mut id = [0x69; 16];
+                id[0] = seq;
+                id[1] = 0x5a;
+                id
+            };
+            let entry = |publication, row, receipt| BatchEntry {
+                target: Target::Create(n(row)),
+                nonce_row: n(receipt),
+                publication,
+                manifest: &manifest,
+            };
+            if action == "publication-fenced" {
+                store.commit_fenced_batch(
+                    request(1),
+                    &[entry(&a, 81, 82)],
+                    &RevisionWrite {
+                        target: RevisionTarget::Create(n(83)),
+                        receipt_row: n(84),
+                        revision: &first_fence,
+                    },
+                )?;
+                let anchor = store
+                    .read_app_revision(request(2), request(3), &key.app)?
+                    .expect("first anchor");
+                let advance = || RevisionWrite {
+                    target: RevisionTarget::Advance(&anchor),
+                    receipt_row: n(85),
+                    revision: &second_fence,
+                };
+                assert_eq!(
+                    store.commit_fenced_batch(request(4), &[entry(&replay, 86, 87)], &advance()),
+                    Err(Error::Rejected)
+                );
+                assert_eq!(store.read(request(5), request(6), &second_key)?, None);
+                assert_eq!(
+                    store.inspect_batch_revision(request(7), request(8), &second_fence)?,
+                    ReceiptState::NotFound
+                );
+                store.commit_fenced_batch(request(9), &[entry(&second, 86, 87)], &advance())?;
+                let current = store
+                    .read_app_revision(request(10), request(11), &key.app)?
+                    .expect("advanced anchor");
+                assert_eq!(
+                    store.commit_fenced_batch(
+                        request(12),
+                        &[entry(&second, 88, 89)],
+                        &RevisionWrite {
+                            target: RevisionTarget::Advance(&current),
+                            receipt_row: n(90),
+                            revision: &first_fence,
+                        }
+                    ),
+                    Err(Error::Rejected)
+                );
+            }
+            let start = if action == "publication-fenced" {
+                13
+            } else {
+                19
+            };
+            for (offset, revision) in [(0, &first_fence), (2, &second_fence)] {
+                assert_eq!(
+                    store.inspect_batch_revision(
+                        request(start + offset),
+                        request(start + offset + 1),
+                        revision
+                    )?,
+                    ReceiptState::Exact
+                );
+            }
+            assert!(store
+                .read(request(start + 4), request(start + 5), &second_key)?
+                .expect("second row")
+                .active());
             println!("{action}-ok");
         }
         "publication-batch" => {

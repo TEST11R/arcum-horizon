@@ -140,3 +140,29 @@ make the service name reusable. Inspections need fresh withdrawal
 authorization and are read-only; none of their outcomes permit replay.
 No withdrawal policy, listener, snapshot replacement or external
 gateway is enabled by this change.
+
+### Opt-in deployment revision fence
+
+A fenced publication is still an explicit metadata delta. The signed
+`HZBDL001` envelope binds one publisher, the exact tenant/zone/application/
+deployment, a positive monotonically increasing revision, the short
+admission window, and the exact set of individually signed announcements.
+Entry order is canonical; omissions, duplicates and changes have
+different handling: omission leaves existing services alone, duplicate
+names are rejected, and a modified signed entry invalidates the envelope.
+Individual signatures and current exact Arcum Auth decisions remain
+mandatory. This does not add an app-wide authorization scope.
+
+The native transaction writes one CAS-protected deployment fence, one
+historical envelope receipt, and the service/nonce pair for each entry.
+That permits at most seven entries per native Commit. The first accepted
+revision may be positive; later ones must strictly increase. A stale
+read, duplicate nonce or row collision cannot advance only the fence.
+The receipt is independent of the current fence and only confirms the
+exact historical batch, not current membership or permissions. Inspect
+it with the original envelope and items plus fresh service permissions;
+do not retry an uncertain commit automatically.
+
+The existing unfenced publication APIs are not controlled by this
+opt-in fence. It is not a global membership snapshot, deployment
+ownership grant, route/no-route decision, or automatic withdrawal.

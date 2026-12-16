@@ -67,6 +67,7 @@ probe="$target/debug/hz-catalogue-proof"
 "$SSDB_BIN" init "$db"
 owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)
 publisher=$("$SSDB_BIN" enroll "$db" publisher private wake_maximum=40)
+fenced=$("$SSDB_BIN" enroll "$db" fenced private wake_maximum=40)
 other=$("$SSDB_BIN" enroll "$db" tenantb private wake_maximum=20)
 preflight=$("$SSDB_BIN" enroll "$db" preflight private wake_maximum=40)
 "$SSDB_BIN" table "$db" preflight create horizon-preflight "!text" integer bytes boolean bytes
@@ -85,7 +86,7 @@ for caller in noncea nonceb; do
     "$SSDB_BIN" table "$db" "$caller" create horizon-services "!text" integer integer bytes integer boolean
     "$SSDB_BIN" table "$db" "$caller" create horizon-nonces "!text" bytes
 done
-for caller in tenanta tenantb publisher; do
+for caller in tenanta tenantb publisher fenced; do
     "$SSDB_BIN" table "$db" "$caller" create horizon-services "!text" integer integer bytes integer boolean
 done
 if "$SSDB_BIN" table "$db" tenanta create horizon_catalogue text > "$dir/duplicate.log" 2>&1; then
@@ -122,7 +123,8 @@ start() {
           [ -S "$db/apps/noncea/nsoe.sock" ] && [ -S "$db/apps/nonceb/nsoe.sock" ] &&
           [ -S "$db/apps/zones/nsoe.sock" ] && [ -S "$db/apps/intenta/nsoe.sock" ] &&
           [ -S "$db/apps/intentb/nsoe.sock" ] && [ -S "$db/apps/evidence/nsoe.sock" ] &&
-          [ -S "$db/apps/preflight/nsoe.sock" ] && [ -S "$db/apps/publisher/nsoe.sock" ]; do
+          [ -S "$db/apps/preflight/nsoe.sock" ] && [ -S "$db/apps/publisher/nsoe.sock" ] &&
+          [ -S "$db/apps/fenced/nsoe.sock" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
             cat "$dir/engine.log" >&2
             return 1
@@ -140,6 +142,7 @@ start
 "$probe" create-update "$owner"
 "$probe" publication-atomic "$publisher"
 "$probe" publication-batch "$publisher"
+"$probe" publication-fenced "$fenced"
 "$probe" withdrawal-atomic "$publisher"
 "$probe" nonce-insert "$nonce_owner"
 "$probe" zone-register "$zones"
@@ -151,6 +154,7 @@ stop
 start
 "$probe" restart-read-withdraw "$owner"
 "$probe" publication-reopen "$publisher"
+"$probe" publication-fenced-reopen "$fenced"
 "$probe" withdrawal-reopen "$publisher"
 "$probe" nonce-restart "$nonce_owner"
 "$probe" zone-retire "$zones"

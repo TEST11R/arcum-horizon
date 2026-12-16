@@ -1,0 +1,10 @@
+phase	command	exit	result
+source	git write-tree --missing-ok (baseline index)	0	parent tree 195a45a0b5d0f4d2fbc013bbe3d483ae4a14ccae
+toolchain	sha256sum -c official Rust 1.89.0 component archives; workspace install	0	rustc, std, cargo, rustfmt, clippy
+reference	GitHub fetch of pinned legacy horizon_service_directory.py	0	exact blob 0198b3969709ae6705de8a0fdf732c91b44b6846; monotone revision and signed manifest, not imported SQL
+core	sh scripts/build-local.sh	0	17 library and 7 advisory tests
+central	env -u SSDB_BIN SSDB_SOURCE=<pinned checkout> sh scripts/test-central-read.sh	0	34 Rust tests passed, one live test ignored; strict Clippy; 15 loopback Auth TLS contract cases
+pinned-native-client	SSDB_SOURCE=<pinned checkout> sh scripts/test-ssdb-catalogue.sh --compile-only	0	28 store tests passed, strict Clippy and release binary for new fenced rollback/reopen fixture
+syntax	rustfmt --check and sh -n on three runners	0	formatting and shell syntax clean
+live-fenced-batch	scripts/test-ssdb-catalogue.sh (live)	NOT_RUN	no approved socket-capable lab; did not claim native rollback, monotone restart recovery or real policy approval
+deployment	live Arcum Auth and SSDB-GRID	NOT_RUN	no deploy; 0/11 formal acceptance

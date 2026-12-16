@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-035
+# Current checkpoint: HZ-036
 
-See [HZ-035](HZ-035.md) and [test evidence](evidence/HZ-035/results.tsv).
-Central implements explicit authenticated service withdrawal with a native
-tombstone and durable receipt. The live rollback and restart fixture was
-not run. Formal acceptance remains 0/11.
+See [HZ-036](HZ-036.md) and [test evidence](evidence/HZ-036/results.tsv).
+Central can bind explicit deltas to a native deployment revision and
+historical receipt. Unfenced writes are unchanged. Live rollback and
+restart qualification remains open. Formal acceptance is 0/11.
