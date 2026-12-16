@@ -17,6 +17,16 @@ pub enum Error {
     RandomUnavailable,
 }
 
+/// Shutdown observations are not a durable record and never adopt a process.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShutdownProgress {
+    NotRequested,
+    StopEligible(Component, Instance),
+    WaitingForExit,
+    UnresolvedProcess(Component),
+    Complete,
+}
+
 struct Owned {
     child: Child,
     instance: Instance,
@@ -62,6 +72,44 @@ impl Supervisor {
         }
     }
 
+    /// Poll owned processes and report the next authorized stop without
+    /// issuing it. Missing observations never count as confirmed exit.
+    pub fn shutdown_progress(&mut self, now_ms: u64) -> ShutdownProgress {
+        if !self.shutting_down {
+            return ShutdownProgress::NotRequested;
+        }
+        let found = self.observe_at(now_ms);
+        if let Some(component) = Component::ALL
+            .into_iter()
+            .rev()
+            .find(|component| found[*component as usize].process == Process::Unknown)
+        {
+            return ShutdownProgress::UnresolvedProcess(component);
+        }
+        if found.iter().all(|slot| slot.process == Process::Stopped) {
+            return ShutdownProgress::Complete;
+        }
+        self.eligible_stops(&found, now_ms)
+            .next()
+            .map_or(ShutdownProgress::WaitingForExit, |(component, instance)| {
+                ShutdownProgress::StopEligible(component, instance)
+            })
+    }
+
+    fn eligible_stops(
+        &self,
+        found: &[Observation; 4],
+        now_ms: u64,
+    ) -> impl Iterator<Item = (Component, Instance)> + '_ {
+        self.managed.plan(Goal::Stop, found, now_ms).into_iter().filter_map(|action| match action {
+            Action::Stop(component, instance) if
+                !matches!(&self.slots[component as usize], Slot::Owned(owned) if owned.stopping) => {
+                    Some((component, instance))
+                }
+            _ => None,
+        })
+    }
+
     /// Return only local readiness evidence; never infer readiness from a PID.
     pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
         let found = self.observe_at(now_ms);
@@ -73,14 +121,13 @@ impl Supervisor {
         if self.shutting_down && goal == Goal::Run {
             return Vec::new();
         }
-        let mut actions = self.managed.plan(goal, &found, now_ms);
-        actions.retain(|action| match *action {
-            Action::Stop(component, _) => {
-                !matches!(&self.slots[component as usize], Slot::Owned(owned) if owned.stopping)
-            }
-            Action::Start(_) => true,
-        });
-        actions
+        if goal == Goal::Stop {
+            self.eligible_stops(&found, now_ms)
+                .map(|(component, instance)| Action::Stop(component, instance))
+                .collect()
+        } else {
+            self.managed.plan(goal, &found, now_ms)
+        }
     }
 
     /// The release adapter must verify the exact approved binary before
