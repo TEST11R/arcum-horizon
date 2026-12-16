@@ -562,4 +562,50 @@ fn horizon_worker_approval_recovery() {
     assert_eq!(tx.get(table, capacity).unwrap().unwrap().values, empty);
     assert!(tx.get(table, extra).unwrap().is_none());
     tx.verify_indexes(table).unwrap();
+    drop(tx);
+    // An unreported enrolled worker can be retired and its tombstone read
+    // after reopen. A stale heartbeat cannot resurrect the retired row.
+    let quiet = nonzero(7).unwrap();
+    let quiet_identity = [4u8; 73];
+    let mut quiet_bytes = quiet_identity;
+    quiet_bytes[32..].fill(0);
+    let quiet_row = [
+        Value::Text("|worker|a|eu|quiet"),
+        Value::Integer(0),
+        Value::Bytes(&quiet_bytes),
+        Value::Boolean(false),
+    ];
+    let mut tx = open();
+    tx.put(table, quiet, None, &quiet_row).unwrap();
+    let enrolled_quiet = tx.commit().unwrap();
+    let mut retired_quiet = quiet_row;
+    retired_quiet[3] = Value::Boolean(true);
+    let mut tx = open();
+    tx.put(table, quiet, Some(enrolled_quiet), &retired_quiet)
+        .unwrap();
+    let retired_version = tx.commit().unwrap();
+    let tx = open();
+    let observed = tx.get(table, quiet).unwrap().unwrap();
+    assert_eq!(observed.version, retired_version);
+    assert_eq!(observed.values, retired_quiet);
+    drop(tx);
+    let mut stale_pulse = quiet_bytes;
+    stale_pulse[32..40].copy_from_slice(&100u64.to_be_bytes());
+    stale_pulse[40] = 25;
+    stale_pulse[41..].fill(8);
+    let stale_report = [
+        quiet_row[0],
+        Value::Integer(1),
+        Value::Bytes(&stale_pulse),
+        Value::Boolean(false),
+    ];
+    let mut stale = open();
+    assert!(matches!(
+        stale.put(table, quiet, Some(enrolled_quiet), &stale_report),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale);
+    let tx = open();
+    assert_eq!(tx.get(table, quiet).unwrap().unwrap().values, retired_quiet);
+    tx.verify_indexes(table).unwrap();
 }
