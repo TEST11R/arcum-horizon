@@ -12,6 +12,7 @@ use std::{
 struct LockedDirectory {
     path: PathBuf,
     handle: File,
+    owner: u32,
 }
 
 impl LockedDirectory {
@@ -22,26 +23,47 @@ impl LockedDirectory {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )?);
+        let owner = rustix::process::geteuid().as_raw();
+        require_private_owner(&handle.metadata()?, owner)?;
         flock(&handle, FlockOperation::NonBlockingLockExclusive)?;
-        let lease = Self { path, handle };
+        let lease = Self {
+            path,
+            handle,
+            owner,
+        };
         lease.validate()?;
         Ok(lease)
     }
 
     fn validate(&self) -> io::Result<()> {
+        if self.owner != rustix::process::geteuid().as_raw() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "managed state belongs to a different service account",
+            ));
+        }
         private(&self.path, true)?;
         let current = fs::symlink_metadata(&self.path)?;
         let held = self.handle.metadata()?;
-        if !current.is_dir()
-            || current.mode() & 0o077 != 0
-            || (current.dev(), current.ino()) != (held.dev(), held.ino())
-        {
+        require_private_owner(&current, self.owner)?;
+        require_private_owner(&held, self.owner)?;
+        if (current.dev(), current.ino()) != (held.dev(), held.ino()) {
             return Err(io::Error::other(
                 "managed state no longer names the locked directory",
             ));
         }
         Ok(())
     }
+}
+
+fn require_private_owner(metadata: &fs::Metadata, owner: u32) -> io::Result<()> {
+    if !metadata.is_dir() || metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "managed state must be private to the service account",
+        ));
+    }
+    Ok(())
 }
 
 impl Drop for LockedDirectory {
@@ -194,6 +216,28 @@ mod tests {
         child(true);
         drop(owner);
         child(false);
+    }
+
+    #[test]
+    fn an_existing_lock_does_not_admit_a_different_service_account() {
+        let f = Fixture::new();
+        let a = f.0.join("ssdb");
+        let mut locked = LockedDirectory::acquire(&a).unwrap();
+        let owner = rustix::process::geteuid().as_raw();
+        let metadata = locked.handle.metadata().unwrap();
+        assert!(require_private_owner(&metadata, owner).is_ok());
+        assert_eq!(
+            require_private_owner(&metadata, owner ^ 1)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        // The same directory and inode are no substitute for account custody.
+        locked.owner = owner ^ 1;
+        assert_eq!(
+            locked.validate().unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]

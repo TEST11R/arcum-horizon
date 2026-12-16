@@ -234,6 +234,12 @@ ownership and that changing the staged bytes invalidates the file check.
 Do not admit the fixture key as operator authority. Command construction
 does not execute either binary or qualify managed startup.
 
+Both deployment state roots must be private to the supervisor's effective
+service account. The supervisor checks path identity, permissions, and
+ownership on both held directories while the scope remains active. Losing
+that boundary revokes readiness; it does not lose the tracked child or
+waive observed-exit handling. This is not independent OS-user custody.
+
 A dropped deployment scope explicitly unlocks the owned directory handle.
 A briefly inherited descriptor does not extend the previous operator's
 lease. This is cooperative locking only: unlocking does not prove that

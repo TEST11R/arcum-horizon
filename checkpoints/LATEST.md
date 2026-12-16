@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-083
+# Current checkpoint: HZ-084
 
-See [HZ-083](HZ-083.md) and [evidence](evidence/HZ-083/results.tsv).
-Managed deployment and Sentinel lab share protected signed release loading.
+See [HZ-084](HZ-084.md) and [evidence](evidence/HZ-084/results.tsv).
+Managed state lock validation now checks the service account's custody.
 No native data path or deployment qualification; acceptance 0/11.

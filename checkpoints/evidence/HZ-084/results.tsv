@@ -1,0 +1,2 @@
+check	exit	observed
+sh scripts/test-central-read.sh	0	72 library and 1 CLI tests; strict Clippy; 42 isolated TLS cases; same-path foreign account and lock regressions
