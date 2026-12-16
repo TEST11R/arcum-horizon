@@ -22,10 +22,10 @@ pub mod supervisor;
 use horizon_auth::{Client, Denial, Proofs};
 use horizon_core::{
     advisory::{CurrentService, OperationName, OperationSelection},
-    catalogue::{AppKey, Name, Protocol, ServiceKey},
+    catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey, MAX_NAMED_SERVICES},
 };
 use horizon_store::{Manifest, Store, Stored};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReadError {
@@ -37,6 +37,19 @@ pub enum ReadError {
 pub struct CatalogueEntry {
     pub revision: i64,
     pub manifest: Manifest,
+}
+
+/// The caller chooses the exact service and provides two request-specific proofs.
+pub struct NamedCatalogueRead<'a> {
+    pub key: &'a ServiceKey,
+    pub proofs: Proofs<'a>,
+}
+
+/// An exact named observation, not a complete or atomic membership snapshot.
+#[derive(Debug, Eq, PartialEq)]
+pub struct NamedCatalogueEntry {
+    pub key: ServiceKey,
+    pub active: Option<CatalogueEntry>,
 }
 
 /// A fact about one exact directory revision, not a reusable authorization.
@@ -89,12 +102,7 @@ impl Catalogue {
         key: &ServiceKey,
         proofs: Proofs<'_>,
     ) -> Result<Option<CatalogueEntry>, ReadError> {
-        self.read_with(token, principal, key, proofs, |row| {
-            row.manifest().map(|manifest| CatalogueEntry {
-                revision: row.revision(),
-                manifest: manifest.clone(),
-            })
-        })
+        self.read_with(token, principal, key, proofs, catalogue_entry)
     }
 
     /// Resolve a declared operation under the existing catalogue-read grant
@@ -114,6 +122,58 @@ impl Catalogue {
         self.read_with(token, principal, selector.key, proofs, |row| {
             listed_operation(row.current_service(), &selector)
         })
+    }
+
+    /// Read explicit names and return observations in request order. Obtain
+    /// every exact read decision before native I/O and return nothing if any
+    /// grant fails, expires or any native read fails. This does not enumerate
+    /// the app or freeze the independent underlying reads at one revision.
+    pub fn read_named_services(
+        &self,
+        token: &str,
+        principal: &Name,
+        requests: &[NamedCatalogueRead<'_>],
+    ) -> Result<Vec<NamedCatalogueEntry>, ReadError> {
+        if !(1..=MAX_NAMED_SERVICES).contains(&requests.len()) {
+            return Err(ReadError::Denied);
+        }
+        let keys: Vec<_> = requests.iter().map(|item| item.key).collect();
+        let selection = NamedServices::new(&keys).map_err(|_| ReadError::Denied)?;
+        check_named_proofs(requests)?;
+        let rows = gated_named(
+            &self.tenant,
+            &selection,
+            |i, key| {
+                self.auth
+                    .catalogue_read(
+                        token,
+                        principal,
+                        key,
+                        Proofs {
+                            introspect: requests[i].proofs.introspect,
+                            authorize: requests[i].proofs.authorize,
+                        },
+                    )
+                    .map_err(auth_error)
+            },
+            |permit| permit.is_unexpired(),
+            || {
+                self.store
+                    .read_named(&selection, &named_read_ids(requests.len())?)
+                    .map_err(|_| ReadError::Unavailable)
+            },
+        )?;
+        if rows.len() != requests.len() {
+            return Err(ReadError::Unavailable);
+        }
+        Ok(rows
+            .into_iter()
+            .zip(keys)
+            .map(|(row, key)| NamedCatalogueEntry {
+                key: key.clone(),
+                active: row.and_then(catalogue_entry),
+            })
+            .collect())
     }
 
     /// Observe the last committed fence for an exact deployment. The caller
@@ -172,6 +232,62 @@ impl Catalogue {
             },
         )
     }
+}
+
+fn catalogue_entry(row: Stored) -> Option<CatalogueEntry> {
+    row.manifest().map(|manifest| CatalogueEntry {
+        revision: row.revision(),
+        manifest: manifest.clone(),
+    })
+}
+
+fn check_named_proofs(requests: &[NamedCatalogueRead<'_>]) -> Result<(), ReadError> {
+    let mut seen = BTreeSet::new();
+    for request in requests {
+        for proof in [request.proofs.introspect, request.proofs.authorize] {
+            if !seen.insert(proof.ok_or(ReadError::Denied)?) {
+                return Err(ReadError::Denied);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn named_read_ids(count: usize) -> Result<Vec<[[u8; 16]; 2]>, ReadError> {
+    let ids = (0..count)
+        .map(|_| fresh_ids())
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut seen = BTreeSet::new();
+    if ids.iter().flatten().any(|id| !seen.insert(id)) {
+        return Err(ReadError::Unavailable);
+    }
+    Ok(ids)
+}
+
+fn gated_named<D, T>(
+    tenant: &Name,
+    selection: &NamedServices<'_>,
+    authorize: impl Fn(usize, &ServiceKey) -> Result<D, ReadError>,
+    live: impl Fn(&D) -> bool,
+    load: impl FnOnce() -> Result<T, ReadError>,
+) -> Result<T, ReadError> {
+    if tenant != &selection.app().zone.tenant {
+        return Err(ReadError::Denied);
+    }
+    let permits = selection
+        .keys()
+        .iter()
+        .enumerate()
+        .map(|(index, key)| authorize(index, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !permits.iter().all(&live) {
+        return Err(ReadError::Denied);
+    }
+    let result = load();
+    if !permits.iter().all(live) {
+        return Err(ReadError::Denied);
+    }
+    result
 }
 
 fn listed_operation(
