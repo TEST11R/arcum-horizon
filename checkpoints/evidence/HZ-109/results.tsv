@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	85 library tests and 1 CLI; provider-expiry denial; strict Clippy and 42 isolated TLS cases

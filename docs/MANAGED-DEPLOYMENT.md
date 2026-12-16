@@ -405,3 +405,8 @@ the evidence. This is not a new revocation check.
 A stale Auth or SSDB refresh cannot clear a newer reading or enter its
 native probe path. A newly admitted refresh invalidates the older result
 before any I/O and advances the supervisor's observation floor.
+
+An Auth refresh now needs fresh SSDB readiness before entering its Auth
+canary. A provider that times out while its child still exists does not
+authorize further TLS checks. The supervisor still rechecks dependencies
+when recording the result.
