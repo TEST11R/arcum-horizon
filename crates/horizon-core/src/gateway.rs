@@ -166,6 +166,10 @@ pub enum RouteError {
     Collision,
     Scope,
     NotPublished,
+    WrongIngress,
+    BodyTooLarge,
+    AmbiguousEvidence,
+    NoEligibleBackend,
 }
 
 /// Private decision snapshot supplied by future verified registry adapters.
@@ -230,6 +234,87 @@ impl GatewaySnapshot {
             return Err(RouteError::NotPublished);
         }
         Ok(route)
+    }
+}
+
+const MAX_HEALTH_SAMPLES: usize = 256;
+const MAX_HEALTH_AGE_MS: u64 = 30_000;
+
+/// Facts supplied by a trusted TLS/provider adapter, never values from
+/// untrusted forwarding headers. No adapter is configured by this crate.
+pub struct IngressFacts<'a> {
+    pub verified_tls: bool,
+    pub authenticated_ingress: &'a Name,
+    pub tls_host: &'a PublicHost,
+    pub observed_body_bytes: u64,
+}
+
+/// Observations supplied by the independent service health boundary.
+/// A sample never grants application authorization or network access.
+pub struct HealthSample<'a> {
+    pub service: &'a ServiceKey,
+    pub service_revision: u64,
+    pub observed_at_ms: u64,
+    pub ready: bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct GatewayCandidate<'a> {
+    pub destination: &'a ServiceKey,
+    pub route_revision: u64,
+}
+
+impl GatewaySnapshot {
+    /// Select a candidate, not permission to forward, and never execute or
+    /// replay requests. Unsafe methods never pick a secondary deployment.
+    pub fn candidate<'a>(
+        &'a self,
+        request: &RequestKey,
+        ingress: IngressFacts<'_>,
+        health: &[HealthSample<'_>],
+        now_ms: u64,
+    ) -> Result<GatewayCandidate<'a>, RouteError> {
+        let route = self.inspect_exact(request, now_ms)?;
+        if !ingress.verified_tls
+            || ingress.tls_host != &request.host
+            || ingress.authenticated_ingress != &route.ingress
+        {
+            return Err(RouteError::WrongIngress);
+        }
+        if ingress.observed_body_bytes > u64::from(route.max_body_bytes) {
+            return Err(RouteError::BodyTooLarge);
+        }
+        if health.len() > MAX_HEALTH_SAMPLES {
+            return Err(RouteError::AmbiguousEvidence);
+        }
+        let mut selected = None;
+        for target in std::iter::once(&route.primary).chain(
+            route
+                .read_replicas
+                .iter()
+                .filter(|_| request.method.read_candidate_only()),
+        ) {
+            let mut reports = health.iter().filter(|sample| sample.service == target);
+            let first = reports.next();
+            if reports.next().is_some() {
+                return Err(RouteError::AmbiguousEvidence);
+            }
+            if selected.is_none()
+                && first.is_some_and(|sample| {
+                    sample.service_revision == route.service_revision
+                        && sample.ready
+                        && now_ms
+                            .checked_sub(sample.observed_at_ms)
+                            .is_some_and(|age| age <= MAX_HEALTH_AGE_MS)
+                })
+            {
+                selected = Some(target);
+            }
+        }
+        Ok(GatewayCandidate {
+            destination: selected.ok_or(RouteError::NoEligibleBackend)?,
+            route_revision: route.revision,
+        })
     }
 }
 
@@ -426,6 +511,123 @@ mod tests {
         assert_eq!(
             GatewaySnapshot::new(&[domain.clone(), domain], &[route]).err(),
             Some(RouteError::Collision)
+        );
+    }
+
+    fn ingress<'a>(route: &'a RouteSpec) -> IngressFacts<'a> {
+        IngressFacts {
+            verified_tls: true,
+            authenticated_ingress: &route.ingress,
+            tls_host: &route.request.host,
+            observed_body_bytes: u64::from(route.max_body_bytes),
+        }
+    }
+
+    #[test]
+    fn wrong_tls_origin_body_and_duplicate_evidence_fail_closed() {
+        let (domain, route) = site();
+        let snapshot = GatewaySnapshot::new(&[domain], std::slice::from_ref(&route)).unwrap();
+        let health = || HealthSample {
+            service: &route.primary,
+            service_revision: 5,
+            observed_at_ms: 15,
+            ready: true,
+        };
+        let host = PublicHost::parse("other.example.test").unwrap();
+        let claimed = n("untrusted");
+        for context in [
+            IngressFacts {
+                verified_tls: false,
+                ..ingress(&route)
+            },
+            IngressFacts {
+                tls_host: &host,
+                ..ingress(&route)
+            },
+            IngressFacts {
+                authenticated_ingress: &claimed,
+                ..ingress(&route)
+            },
+        ] {
+            assert_eq!(
+                snapshot.candidate(&route.request, context, &[health()], 20),
+                Err(RouteError::WrongIngress)
+            );
+        }
+        assert_eq!(
+            snapshot.candidate(
+                &route.request,
+                IngressFacts {
+                    observed_body_bytes: 129,
+                    ..ingress(&route)
+                },
+                &[health()],
+                20
+            ),
+            Err(RouteError::BodyTooLarge)
+        );
+        assert_eq!(
+            snapshot.candidate(&route.request, ingress(&route), &[health(), health()], 20),
+            Err(RouteError::AmbiguousEvidence)
+        );
+        assert_eq!(
+            snapshot
+                .candidate(&route.request, ingress(&route), &[health()], 20)
+                .unwrap()
+                .destination,
+            &route.primary
+        );
+    }
+
+    #[test]
+    fn exact_read_replica_eligibility_never_allows_write_fallback() {
+        let (domain, mut route) = site();
+        let mut replica = route.primary.clone();
+        replica.app.zone.zone = n("us");
+        route.read_replicas.push(replica.clone());
+        let mut write = route.clone();
+        write.request.method = PublicMethod::Post;
+        let snapshot = GatewaySnapshot::new(&[domain], &[route.clone(), write.clone()]).unwrap();
+        let health = || HealthSample {
+            service: &replica,
+            service_revision: 5,
+            observed_at_ms: 15,
+            ready: true,
+        };
+        assert_eq!(
+            snapshot
+                .candidate(&route.request, ingress(&route), &[health()], 20)
+                .unwrap()
+                .destination,
+            &replica
+        );
+        assert_eq!(
+            snapshot.candidate(&write.request, ingress(&write), &[health()], 20),
+            Err(RouteError::NoEligibleBackend)
+        );
+        assert_eq!(
+            snapshot.candidate(
+                &route.request,
+                ingress(&route),
+                &[HealthSample {
+                    observed_at_ms: 21,
+                    ..health()
+                }],
+                20
+            ),
+            Err(RouteError::NoEligibleBackend)
+        );
+        assert_eq!(
+            snapshot.candidate(
+                &route.request,
+                ingress(&route),
+                &[HealthSample {
+                    service_revision: 6,
+                    ..health()
+                }],
+                20
+            ),
+            Err(RouteError::NoEligibleBackend)
         );
     }
 }
