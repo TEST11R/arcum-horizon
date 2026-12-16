@@ -101,6 +101,29 @@ fn read_pinned_ca(reader: impl Read, expected: &[u8; 32]) -> Result<Vec<u8>, Tru
 /// File custody is distinct from syntactic admission or service readiness.
 pub struct TrustedOperatorPlan(OperatorPlan);
 
+/// One release-bound configuration for the operator. This has not acquired
+/// process custody and cannot attest that a state scope is empty.
+pub struct PreparedCommissioning {
+    plan: TrustedOperatorPlan,
+    auth: OperatorAuthSettings,
+    expectation: CatalogueExpectation,
+}
+
+impl PreparedCommissioning {
+    pub fn preflight(&self) -> Result<(u64, [u8; 32]), TrustedPlanError> {
+        self.plan.preflight()
+    }
+
+    /// Call only after independently confirming empty, exclusive custody.
+    /// The existing session path repeats all signed and native scope checks.
+    pub fn open_confirmed_empty_session(
+        self,
+    ) -> Result<crate::operator::OperatorSession, TrustedPlanError> {
+        self.plan
+            .open_confirmed_empty_session(self.auth, self.expectation)
+    }
+}
+
 impl TrustedOperatorPlan {
     pub fn open(path: &Path) -> Result<Self, TrustedPlanError> {
         let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
@@ -144,6 +167,22 @@ impl TrustedOperatorPlan {
             ca_pem: &profile.ca_path,
             ca_digest: &profile.ca_digest,
             max_probe_age_ms: profile.max_probe_age_ms,
+        })
+    }
+
+    /// Load both separately protected profiles before checking any live
+    /// descriptor or accepting scoped credentials for an Auth probe.
+    pub fn prepare_commissioning(
+        self,
+        auth_path: &Path,
+        catalogue_path: &Path,
+    ) -> Result<PreparedCommissioning, TrustedPlanError> {
+        let expectation = self.catalogue_expectation(catalogue_path)?;
+        let auth = self.auth_settings(auth_path)?;
+        Ok(PreparedCommissioning {
+            plan: self,
+            auth,
+            expectation,
         })
     }
 

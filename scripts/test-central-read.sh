@@ -142,6 +142,18 @@ status=$?
 set -e
 [ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^OPERATOR_PLAN_REFUSED$" "$work/check.err" || exit 1
 echo "OPERATOR-PLAN-PATH-REFUSAL-PASS"
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --commissioning-config-check "$work/unsafe.plan" >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 2 ] && [ ! -s "$work/check.out" ] && grep -q "^usage:" "$work/check.err" || exit 1
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --commissioning-config-check "$work/unsafe.plan" "$work/unsafe.auth" "$work/unsafe.expect" >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^COMMISSIONING_CONFIG_REFUSED$" "$work/check.err" || exit 1
+echo "COMMISSIONING-CONFIG-REFUSALS-PASS"
+
 
 cargo build --manifest-path "$work/Cargo.toml" --bin horizon-signing-payload --locked --offline
 python3 - "$CARGO_TARGET_DIR/debug/horizon-signing-payload" <<'CHECK_PAYLOAD'

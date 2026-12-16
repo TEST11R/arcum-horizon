@@ -573,3 +573,12 @@ use the same LF key-value syntax. No token, proof or signing key belongs in
 this file. The profile must name the planned base before Central opens the
 CA or constructs the existing pinned HTTPS client; the profile check does
 not connect to Auth.
+
+Use `horizon-package-check --commissioning-config-check PLAN AUTH_PROFILE
+CATALOGUE_EXPECTATION` to verify the protected files and offline installed
+package/descriptor checks together. Success is configuration preflight
+only. The command does not claim an empty state scope, launch a service,
+read the canary row or issue an Auth challenge. When actual exclusive empty
+custody is independently confirmed, the local Rust entry point
+`PreparedCommissioning::open_confirmed_empty_session` repeats the launch
+scope checks and returns a session without starting a process.

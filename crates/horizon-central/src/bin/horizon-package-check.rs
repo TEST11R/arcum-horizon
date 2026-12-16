@@ -190,8 +190,39 @@ fn operator_plan(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn commissioning_config(args: &[std::ffi::OsString]) -> ExitCode {
+    use horizon_central::operator_plan::TrustedOperatorPlan;
+    use std::path::Path;
+    let [plan, auth, catalogue] = args else {
+        eprintln!("usage: horizon-package-check --commissioning-config-check PLAN AUTH_PROFILE CATALOGUE_EXPECTATION");
+        return ExitCode::from(2);
+    };
+    let result = TrustedOperatorPlan::open(Path::new(plan))
+        .and_then(|plan| plan.prepare_commissioning(Path::new(auth), Path::new(catalogue)))
+        .and_then(|prepared| prepared.preflight());
+    match result {
+        Ok((seq, digest)) => {
+            print!("COMMISSIONING_CONFIG_PREFLIGHT_ONLY sequence={seq} manifest_sha256=");
+            print_digest(digest);
+            println!("; NO STARTUP, LIVE PROBE OR ROW TEST");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("COMMISSIONING_CONFIG_REFUSED");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).take(14).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--commissioning-config-check")
+    {
+        return commissioning_config(&args[1..]);
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--operator-plan-check")
