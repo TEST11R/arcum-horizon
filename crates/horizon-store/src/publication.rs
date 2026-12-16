@@ -6,7 +6,7 @@ use super::{
 };
 use horizon_core::catalogue::{Name, ServiceKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef};
-use std::{fmt::Write, num::NonZeroU64};
+use std::{collections::BTreeSet, fmt::Write, num::NonZeroU64};
 
 pub struct Publication<'a> {
     pub service: &'a ServiceKey,
@@ -16,9 +16,29 @@ pub struct Publication<'a> {
     pub digest: [u8; 32],
 }
 
+#[derive(Clone, Copy)]
 pub enum Target<'a> {
     Create(NonZeroU64),
     Revise(&'a Stored),
+}
+
+/// NSOE Commit accepts at most 16 changes; each publication takes two.
+pub const MAX_PUBLICATIONS: usize = 8;
+
+pub struct BatchEntry<'a> {
+    pub target: Target<'a>,
+    pub nonce_row: NonZeroU64,
+    pub publication: &'a Publication<'a>,
+    pub manifest: &'a Manifest,
+}
+
+struct PreparedEntry<'a> {
+    entry: &'a BatchEntry<'a>,
+    service: String,
+    receipt: String,
+    encoded: Vec<u8>,
+    row: NonZeroU64,
+    version: Option<NonZeroU64>,
 }
 
 impl Store {
@@ -33,26 +53,52 @@ impl Store {
         publication: &Publication<'_>,
         manifest: &Manifest,
     ) -> Result<u64, Error> {
-        let service = scoped_key(&self.tenant, publication.service)?;
-        let key = receipt_key(&self.tenant, publication)?;
-        let encoded = encode_operations(manifest)?;
-        let catalogue = values(&service, publication.revision, manifest, &encoded, true);
-        let receipt = receipt_values(&key, publication);
-        let (row, version) = match target {
-            Target::Create(row) if publication.revision == 1 => (row, None),
-            Target::Create(_) => return Err(Error::Rejected),
-            Target::Revise(current) => {
-                ensure_origin(&self.origin, &current.origin)?;
-                if current.key != *publication.service {
-                    return Err(Error::Scope);
-                }
-                if successor(current.revision, current.active)? != publication.revision {
-                    return Err(Error::Rejected);
-                }
-                (current.row, Some(current.row_version))
-            }
-        };
-        let changes = ordered_changes(row, version, nonce_row, &catalogue, &receipt)?;
+        self.commit_publication_batch(
+            request_id,
+            &[BatchEntry {
+                target,
+                nonce_row,
+                publication,
+                manifest,
+            }],
+        )
+    }
+
+    /// Apply an explicit delta of one application's service rows and nonce
+    /// receipts using one official NSOE Commit. Omission never withdraws a
+    /// service. There is no chunking or retry, including on unknown outcome.
+    pub fn commit_publication_batch(
+        &self,
+        request_id: [u8; 16],
+        entries: &[BatchEntry<'_>],
+    ) -> Result<u64, Error> {
+        let prepared = prepare_batch(&self.tenant, &self.origin, entries)?;
+        let pairs: Vec<_> = prepared
+            .iter()
+            .map(|entry| {
+                (
+                    values(
+                        &entry.service,
+                        entry.entry.publication.revision,
+                        entry.entry.manifest,
+                        &entry.encoded,
+                        true,
+                    ),
+                    receipt_values(&entry.receipt, entry.entry.publication),
+                )
+            })
+            .collect();
+        let mut changes = Vec::with_capacity(pairs.len() * 2);
+        for (entry, (service, receipt)) in prepared.iter().zip(&pairs) {
+            changes.extend(ordered_changes(
+                entry.row,
+                entry.version,
+                entry.entry.nonce_row,
+                service,
+                receipt,
+            )?);
+        }
+        changes.sort_unstable_by_key(change_row);
         mutation(
             self.session
                 .submit(request_id, &Operation::Commit { changes: &changes }),
@@ -90,6 +136,67 @@ impl Store {
             publication,
             &decode_scalars(&bytes).map_err(read_error)?,
         )
+    }
+}
+
+fn prepare_batch<'a>(
+    tenant: &Name,
+    origin: &std::sync::Arc<()>,
+    entries: &'a [BatchEntry<'a>],
+) -> Result<Vec<PreparedEntry<'a>>, Error> {
+    if !(1..=MAX_PUBLICATIONS).contains(&entries.len()) {
+        return Err(Error::Rejected);
+    }
+    let app = &entries[0].publication.service.app;
+    let mut service_keys = BTreeSet::new();
+    let mut nonces = BTreeSet::new();
+    let mut rows = BTreeSet::new();
+    let mut prepared = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if &entry.publication.service.app != app {
+            return Err(Error::Scope);
+        }
+        let service = scoped_key(tenant, entry.publication.service)?;
+        let receipt = receipt_key(tenant, entry.publication)?;
+        let encoded = encode_operations(entry.manifest)?;
+        let (row, version) = match entry.target {
+            Target::Create(row) if entry.publication.revision == 1 => (row, None),
+            Target::Create(_) => return Err(Error::Rejected),
+            Target::Revise(current) => {
+                ensure_origin(origin, &current.origin)?;
+                if current.key != *entry.publication.service {
+                    return Err(Error::Scope);
+                }
+                if successor(current.revision, current.active)? != entry.publication.revision {
+                    return Err(Error::Rejected);
+                }
+                (current.row, Some(current.row_version))
+            }
+        };
+        if !service_keys.insert(entry.publication.service.service.as_str())
+            || !nonces.insert(entry.publication.nonce)
+            || !rows.insert(row)
+            || !rows.insert(entry.nonce_row)
+        {
+            return Err(Error::Rejected);
+        }
+        prepared.push(PreparedEntry {
+            entry,
+            service,
+            receipt,
+            encoded,
+            row,
+            version,
+        });
+    }
+    Ok(prepared)
+}
+
+fn change_row(change: &Change<'_>) -> u64 {
+    match change {
+        Change::Insert { row, .. } | Change::Update { row, .. } | Change::Remove { row, .. } => {
+            *row
+        }
     }
 }
 
