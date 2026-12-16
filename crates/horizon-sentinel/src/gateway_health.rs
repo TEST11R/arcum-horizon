@@ -290,7 +290,16 @@ pub fn advise_authorized(
 ) -> Result<AuthorizedAdvice, Error> {
     let now = access.current().map_err(|_| Error::NotEligible)?;
     let budgeted = advise_budgeted(budget, access.request(), evidence, now)?;
-    access.current().map_err(|_| Error::NotEligible)?;
+    let final_now = access.current().map_err(|_| Error::NotEligible)?;
+    if final_now < now {
+        return Err(Error::NotEligible);
+    }
+    // Accounting can block on the shared budget. Route and Auth freshness
+    // alone do not imply the selected Sentinel observation is still current.
+    // Never silently switch destination or disclose expired advice.
+    if advise_checked(access.request(), evidence, final_now)? != budgeted.advice {
+        return Err(Error::NotEligible);
+    }
     Ok(AuthorizedAdvice {
         budgeted,
         class: access.class(),
