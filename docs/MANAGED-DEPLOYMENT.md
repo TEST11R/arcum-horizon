@@ -645,3 +645,10 @@ custody, not data parsed from the archive. `TrustedOperatorPlan::backup_prefligh
 verifies the signed base and compares the stopped source schema before and
 after hashing. These are separate observations, not an atomic snapshot,
 engine-level backup authentication, or permission to restore.
+
+`horizon-package-check --catalogue-backup-check PLAN BACKUP_PIN` exposes
+the protected check without invoking restore. The disposable pinned
+fixture separately runs the official SSDB backup and restore into a new
+application enrollment and compares the recovered descriptor's row
+family and shape. Neither a matching hash nor that fixture proves live
+row continuity or licenses restoring any existing application in place.

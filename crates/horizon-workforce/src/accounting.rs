@@ -7,7 +7,6 @@ use horizon_store::worker_approval::{
     assignment::{Assignment, Attempt, OperationKind, Receipt},
     Registry,
 };
-use std::cell::Cell;
 
 pub struct Reference<'a> {
     item: Assignment<'a>,
@@ -144,10 +143,11 @@ pub fn assign(
     if now < admitted || !valid_at(now) {
         return Err(Error::StaleApproval);
     }
-    let last = Cell::new(now);
+    let guard = LiveGuard::new(now);
     let allowed = || {
-        decision.is_unexpired()
-            && wall().is_ok_and(|current| current >= last.replace(current) && valid_at(current))
+        guard.check(wall(), |current| {
+            decision.is_unexpired() && valid_at(current)
+        })
     };
     let expected_zone = authority.enrollment.zone;
     let before_placement = placement.before(expected_zone, &allowed)?;

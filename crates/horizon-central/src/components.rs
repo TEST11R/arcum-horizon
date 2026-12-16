@@ -1143,6 +1143,23 @@ mod tests {
         );
         assert!(exact.schema.table_id > 0 && exact.schema.revision > 0);
         assert_eq!(exact.schema.columns, 6);
+        let archive = PathBuf::from(std::env::var_os("HZ_BACKUP_FIXTURE").unwrap());
+        let restored = PathBuf::from(std::env::var_os("HZ_BACKUP_RESTORED").unwrap());
+        let pin = crate::backup_preflight::BackupPin {
+            bytes: std::env::var("HZ_BACKUP_BYTES").unwrap().parse().unwrap(),
+            sha256: crate::operator_plan::hex32(&std::env::var("HZ_BACKUP_SHA").unwrap()).unwrap(),
+        };
+        assert_eq!(
+            crate::backup_preflight::verify_private_backup(&archive, pin)
+                .unwrap()
+                .pin(),
+            pin
+        );
+        let restored_schema = horizon_store::catalogue_schema_witness(&restored, false).unwrap();
+        assert_eq!(restored_schema.columns, exact.schema.columns);
+        assert_ne!(restored, sibling);
+        assert!(!restored.with_file_name("nsoe.sock").exists());
+        assert!(restored_schema.table_id > 0 && restored_schema.revision > 0);
         let canary = |endpoint: &Path| {
             NativeCanary::new(
                 Store::open(name("lab"), endpoint).unwrap(),

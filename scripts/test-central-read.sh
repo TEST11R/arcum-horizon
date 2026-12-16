@@ -103,6 +103,16 @@ if [ -n "$engine" ]; then
     for app in auth sibling; do
         "$engine" table "$work/db" "$app" create horizon-services "!text" integer integer bytes integer boolean
     done
+    # Actual pinned native offline archive and fresh-app restore. This
+    # fixture never serves the engine or reads a row through a socket.
+    HZ_BACKUP_FIXTURE="$work/catalogue.native"
+    "$engine" backup "$work/db" sibling "$HZ_BACKUP_FIXTURE"
+    chmod 600 "$HZ_BACKUP_FIXTURE"
+    HZ_BACKUP_SHA=$(sha256sum "$HZ_BACKUP_FIXTURE" | cut -d' ' -f1)
+    HZ_BACKUP_BYTES=$(wc -c <"$HZ_BACKUP_FIXTURE" | tr -d ' ')
+    "$engine" restore "$work/db" sibling "$HZ_BACKUP_FIXTURE" recoverycopy >/dev/null
+    HZ_BACKUP_RESTORED=$("$engine" reconnect "$work/db" recoverycopy recoverycopy)
+    export HZ_BACKUP_FIXTURE HZ_BACKUP_SHA HZ_BACKUP_BYTES HZ_BACKUP_RESTORED
     HZ_AUTH_FIXTURE_STATE="$work/auth-state"
     export HZ_AUTH_FIXTURE_CONNECTION HZ_AUTH_FIXTURE_PUBLIC HZ_AUTH_FIXTURE_SIBLING HZ_AUTH_FIXTURE_STATE
     cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_auth_launch_environment
@@ -159,6 +169,18 @@ status=$?
 set -e
 [ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^COMMISSIONING_CONFIG_REFUSED$" "$work/check.err" || exit 1
 echo "COMMISSIONING-CONFIG-REFUSALS-PASS"
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --catalogue-backup-check "$work/unsafe.plan" >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 2 ] && [ ! -s "$work/check.out" ] && grep -q "^usage:" "$work/check.err" || exit 1
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --catalogue-backup-check "$work/unsafe.plan" "$work/unsafe.backup" >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^CATALOGUE_BACKUP_REFUSED$" "$work/check.err" || exit 1
+echo "CATALOGUE-BACKUP-CLI-REFUSALS-PASS"
+
 
 
 cargo build --manifest-path "$work/Cargo.toml" --bin horizon-signing-payload --locked --offline

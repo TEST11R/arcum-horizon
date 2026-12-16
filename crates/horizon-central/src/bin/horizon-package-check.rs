@@ -215,8 +215,42 @@ fn commissioning_config(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn catalogue_backup(args: &[std::ffi::OsString]) -> ExitCode {
+    use horizon_central::operator_plan::TrustedOperatorPlan;
+    use std::path::Path;
+    let [plan, expected] = args else {
+        eprintln!("usage: horizon-package-check --catalogue-backup-check PLAN BACKUP_PIN");
+        return ExitCode::from(2);
+    };
+    match TrustedOperatorPlan::open(Path::new(plan))
+        .and_then(|plan| plan.backup_preflight(Path::new(expected)))
+    {
+        Ok(verified) => {
+            let pin = verified.pin();
+            print!(
+                "CATALOGUE_BACKUP_PREFLIGHT_ONLY bytes={} sha256=",
+                pin.bytes
+            );
+            print_digest(pin.sha256);
+            println!("; NO RESTORE, STARTUP OR ROW TEST");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("CATALOGUE_BACKUP_REFUSED");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).take(14).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--catalogue-backup-check")
+    {
+        return catalogue_backup(&args[1..]);
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--commissioning-config-check")

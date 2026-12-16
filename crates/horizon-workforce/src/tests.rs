@@ -658,3 +658,18 @@ fn worker_identity_is_bound_to_package_and_declared_capabilities() {
         );
     });
 }
+
+#[test]
+fn operation_freshness_denial_cannot_be_revived() {
+    let seconds = |n| Duration::from_secs(n);
+    let guard = LiveGuard::new(seconds(100));
+    assert!(guard.check(Ok(seconds(101)), |_| true));
+    assert!(!guard.check(Ok(seconds(100)), |_| true));
+    assert!(!guard.check(Ok(seconds(102)), |_| true));
+    let guard = LiveGuard::new(seconds(100));
+    assert!(!guard.check(Ok(seconds(101)), |_| false));
+    assert!(!guard.check(Ok(seconds(102)), |_| true));
+    let guard = LiveGuard::new(seconds(100));
+    assert!(!guard.check(Err(Error::Clock), |_| true));
+    assert!(!guard.check(Ok(seconds(102)), |_| true));
+}

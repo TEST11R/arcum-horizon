@@ -215,6 +215,38 @@ fn request_digest(approval: [u8; 32], principal: &Name, request: &Request<'_>) -
         .expect("SHA-256 length")
 }
 
+/// A failed authorization, stale observation or backward clock closes this
+/// operation permanently. A subsequent clock reading cannot revive it.
+struct LiveGuard {
+    last: std::cell::Cell<Duration>,
+    denied: std::cell::Cell<bool>,
+}
+
+impl LiveGuard {
+    fn new(now: Duration) -> Self {
+        Self {
+            last: std::cell::Cell::new(now),
+            denied: std::cell::Cell::new(false),
+        }
+    }
+    fn check(&self, now: Result<Duration, Error>, valid: impl FnOnce(Duration) -> bool) -> bool {
+        if self.denied.get() {
+            return false;
+        }
+        let ok = now.is_ok_and(|current| {
+            if current < self.last.get() || !valid(current) {
+                return false;
+            }
+            self.last.set(current);
+            true
+        });
+        if !ok {
+            self.denied.set(true);
+        }
+        ok
+    }
+}
+
 fn wall() -> Result<Duration, Error> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

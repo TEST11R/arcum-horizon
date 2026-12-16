@@ -7,7 +7,6 @@ use horizon_store::worker_approval::{
     Registry,
 };
 use mh_workload::WorkerId;
-use std::cell::Cell;
 
 #[derive(Clone, Copy)]
 pub struct Enrollment<'a> {
@@ -153,11 +152,8 @@ pub fn record(
             credentials.proofs,
         )
         .map_err(|_| Error::Authorization)?;
-    let last = Cell::new(before);
-    let allowed = || {
-        decision.is_unexpired()
-            && wall().is_ok_and(|now| now >= last.replace(now) && fresh(now, pulse))
-    };
+    let guard = LiveGuard::new(before);
+    let allowed = || guard.check(wall(), |now| decision.is_unexpired() && fresh(now, pulse));
     let before_placement = placement.before(enrollment.zone, &allowed)?;
     let entry = registry
         .worker_while([ids[0], ids[1]], worker.zone, worker.id, &allowed)
