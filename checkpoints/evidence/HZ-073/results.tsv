@@ -1,0 +1,4 @@
+check	exit	observed
+store	0	53 Rust checks and strict Clippy
+empty-completion	0	test migration_audit::tests::an_empty_local_baseline_cannot_complete_backfill_or_open_a_candidate ... ok
+live	not-run	Compile-only verified
