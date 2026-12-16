@@ -57,17 +57,142 @@ impl LegacyCatalogueAudit {
     /// validated projection pages at the same generation. Scope and resource
     /// denial abort this audit without returning partial counts.
     pub fn verify(&self, ids: &[[u8; 16]; AUDIT_REQUESTS]) -> Result<(u64, AuditCounts), Error> {
-        check_coverage(
-            &self.tenant,
-            ids,
-            |id, active| count_native(&self.session, id, active),
-            |id, after| {
-                self.session
-                    .projection_page(id, &COLUMNS, after, PAGE_ROWS)
-                    .map_err(read_error)
-            },
-        )
+        let capture = self.snapshot(ids)?;
+        Ok((capture.source.generation, capture.source.counts))
     }
+
+    /// Keep a verified source snapshot in memory across the operator's
+    /// separately authorized migration. No records or credentials are exported.
+    pub fn snapshot(&self, ids: &[[u8; 16]; AUDIT_REQUESTS]) -> Result<LegacySnapshot, Error> {
+        let binding = audit_binding(&self.session)?;
+        let source = capture_native(&self.tenant, &self.session, ids, &COLUMNS)?;
+        if source
+            .rows
+            .iter()
+            .any(|row| row.values.len() != COLUMNS.len())
+            || binding.schema_revision > source.generation
+        {
+            return Err(Error::Schema);
+        }
+        Ok(LegacySnapshot {
+            tenant: self.tenant.clone(),
+            binding,
+            source,
+        })
+    }
+}
+
+/// Opaque verified read evidence. It is never a deployment or migration grant.
+pub struct LegacySnapshot {
+    tenant: Name,
+    binding: AuditBinding,
+    source: Captured,
+}
+
+/// Diagnostic evidence only; there is no production cutover API in this module.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MigrationComparison {
+    pub source_generation: u64,
+    pub candidate_generation: u64,
+    pub counts: AuditCounts,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct AuditBinding {
+    rack: ([u8; 16], [u8; 16], [u8; 16], u64, u64),
+    schema_revision: u64,
+}
+
+impl LegacySnapshot {
+    /// Compare a candidate on the exact same private Rack identity and table.
+    /// Reject missing, stale, misclassified or mutated records; retain previous
+    /// data and do not configure any store based on this diagnostic alone.
+    pub fn verify_backfill(
+        &self,
+        candidate_endpoint: impl AsRef<Path>,
+        ids: &[[u8; 16]; AUDIT_REQUESTS],
+    ) -> Result<MigrationComparison, Error> {
+        const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
+        let session = open_private_table(candidate_endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
+        let binding = audit_binding(&session)?;
+        if binding.rack != self.binding.rack
+            || binding.schema_revision <= self.binding.schema_revision
+        {
+            return Err(Error::Scope);
+        }
+        let candidate = capture_native(&self.tenant, &session, ids, &CANDIDATE_COLUMNS)?;
+        if binding.schema_revision > candidate.generation {
+            return Err(Error::Schema);
+        }
+        compare_backfill(&self.tenant, &self.source, &candidate)
+    }
+}
+
+fn audit_binding(session: &Session) -> Result<AuditBinding, Error> {
+    let endpoint = session.endpoint();
+    let table = endpoint
+        .tables
+        .iter()
+        .find(|table| table.id == endpoint.table && table.name == TABLE)
+        .ok_or(Error::Schema)?;
+    Ok(AuditBinding {
+        rack: (
+            endpoint.building,
+            endpoint.floor,
+            endpoint.flat,
+            endpoint.epoch,
+            endpoint.table,
+        ),
+        schema_revision: table.revision,
+    })
+}
+
+fn capture_native(
+    tenant: &Name,
+    session: &Session,
+    ids: &[[u8; 16]; AUDIT_REQUESTS],
+    columns: &[u8],
+) -> Result<Captured, Error> {
+    capture(
+        tenant,
+        ids,
+        |id, active| count_native(session, id, active),
+        |id, after| {
+            session
+                .projection_page(id, columns, after, PAGE_ROWS)
+                .map_err(read_error)
+        },
+    )
+}
+
+fn compare_backfill(
+    tenant: &Name,
+    source: &Captured,
+    candidate: &Captured,
+) -> Result<MigrationComparison, Error> {
+    if candidate.generation <= source.generation
+        || source.counts != candidate.counts
+        || source.rows.len() != candidate.rows.len()
+    {
+        return Err(Error::Rejected);
+    }
+    for (old, new) in source.rows.iter().zip(&candidate.rows) {
+        if old.row != new.row
+            || old.values.len() != COLUMNS.len()
+            || new.values.get(..6) != Some(old.values.as_slice())
+        {
+            return Err(Error::Rejected);
+        }
+        let (_, marker) = classify(tenant, old)?;
+        if new.values.get(6..) != Some(&[Scalar::Text(marker)]) {
+            return Err(Error::Schema);
+        }
+    }
+    Ok(MigrationComparison {
+        source_generation: source.generation,
+        candidate_generation: candidate.generation,
+        counts: source.counts,
+    })
 }
 
 fn count_native(
@@ -124,7 +249,10 @@ fn capture(
         }
         let mut last = cursor;
         for row in result.rows {
-            if row.row <= last.unwrap_or(0) || rows.len() == usize::from(total) {
+            if row.row <= last.unwrap_or(0)
+                || row.version > generation
+                || rows.len() == usize::from(total)
+            {
                 return Err(Error::UnexpectedReply);
             }
             let kind = classify_row(tenant, &row)?;
@@ -373,6 +501,37 @@ mod tests {
             complete
         )
         .is_err());
+    }
+
+    #[test]
+    fn comparison_demands_all_exact_logical_values_and_discriminators() {
+        let t = tenant();
+        let projected = |generation, rows| Captured {
+            generation,
+            rows,
+            counts: AuditCounts {
+                active: 1,
+                ..AuditCounts::default()
+            },
+        };
+        let source = service(true);
+        let before = projected(8, vec![source.clone()]);
+        let mut mapped = source.clone();
+        mapped.version = 9;
+        mapped.values.push(Scalar::Text("a|eu|shop|one|".into()));
+        assert!(compare_backfill(&t, &before, &projected(9, vec![mapped.clone()])).is_ok());
+        for (index, field) in [
+            (1, Scalar::Integer(2)),
+            (5, Scalar::Boolean(false)),
+            (6, Scalar::Null),
+            (6, Scalar::Text("a|eu|shop|two|".into())),
+        ] {
+            let mut replacement = mapped.clone();
+            replacement.values[index] = field;
+            assert!(compare_backfill(&t, &before, &projected(9, vec![replacement])).is_err());
+        }
+        assert!(compare_backfill(&t, &before, &projected(9, vec![])).is_err());
+        assert!(compare_backfill(&t, &before, &projected(8, vec![mapped])).is_err());
     }
 
     #[test]
