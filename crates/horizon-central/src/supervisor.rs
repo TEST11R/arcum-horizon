@@ -476,6 +476,97 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_latch_waits_for_real_exits_and_refuses_relaunch() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        assert_eq!(
+            supervisor.shutdown_progress(10),
+            ShutdownProgress::NotRequested
+        );
+        let db = supervisor
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut supervisor, Component::Ssdb, db, 10).unwrap();
+        let auth = supervisor
+            .start_owned(Component::Auth, 10, |_, _| fixture())
+            .unwrap();
+        positive(&mut supervisor, Component::Auth, auth, 10).unwrap();
+        supervisor.begin_shutdown();
+        assert_ne!(
+            supervisor.status(10)[Component::Ssdb as usize],
+            Status::Ready
+        );
+        assert!(matches!(
+            positive(&mut supervisor, Component::Ssdb, db, 11),
+            Err(Error::NotAllowed)
+        ));
+        assert!(matches!(
+            supervisor.invalidate_probe(Component::Auth, auth),
+            Err(Error::NotAllowed)
+        ));
+        assert_eq!(
+            supervisor.shutdown_progress(11),
+            ShutdownProgress::StopEligible(Component::Auth, auth)
+        );
+        assert!(matches!(
+            supervisor.request_stop(Component::Ssdb, db, 11, |_| panic!("Auth is still running")),
+            Err(Error::NotAllowed)
+        ));
+        supervisor
+            .request_stop(Component::Auth, auth, 11, |_| Ok(()))
+            .unwrap();
+        supervisor.begin_shutdown();
+        assert_eq!(
+            supervisor.shutdown_progress(11),
+            ShutdownProgress::WaitingForExit
+        );
+        assert!(matches!(
+            supervisor.request_stop(Component::Auth, auth, 12, |_| panic!("duplicate stop")),
+            Err(Error::NotAllowed)
+        ));
+        let Slot::Owned(auth_child) = &mut supervisor.slots[Component::Auth as usize] else {
+            panic!("owned Auth child missing");
+        };
+        close_pipe(&mut auth_child.child).unwrap();
+        until_reaped(&mut supervisor, Component::Auth, auth);
+        assert!(supervisor.plan(Goal::Run, 12).is_empty());
+        assert!(matches!(
+            supervisor.start_owned(Component::Auth, 12, |_, _| panic!("must not reopen Auth")),
+            Err(Error::NotAllowed)
+        ));
+        assert_eq!(
+            supervisor.shutdown_progress(12),
+            ShutdownProgress::StopEligible(Component::Ssdb, db)
+        );
+        supervisor
+            .request_stop(Component::Ssdb, db, 12, close_pipe)
+            .unwrap();
+        until_reaped(&mut supervisor, Component::Ssdb, db);
+        assert_eq!(supervisor.shutdown_progress(13), ShutdownProgress::Complete);
+        assert!(matches!(
+            supervisor.start_owned(Component::Ssdb, 14, |_, _| panic!("must not reopen SSDB")),
+            Err(Error::NotAllowed)
+        ));
+    }
+
+    #[test]
+    fn shutdown_does_not_treat_an_ambiguous_launch_as_no_process() {
+        let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
+        assert!(matches!(
+            supervisor.start_owned(Component::Ssdb, 1, |_, _| Err(io::Error::other(
+                "ambiguous"
+            ))),
+            Err(Error::ActionOutcomeUnknown(_))
+        ));
+        supervisor.begin_shutdown();
+        assert_eq!(
+            supervisor.shutdown_progress(2),
+            ShutdownProgress::UnresolvedProcess(Component::Ssdb)
+        );
+        assert!(supervisor.plan(Goal::Stop, 2).is_empty());
+        assert!(supervisor.plan(Goal::Run, 2).is_empty());
+    }
+
+    #[test]
     fn provider_exit_requires_dependent_reap_before_replacement() {
         let mut supervisor = Supervisor::for_confirmed_empty_scope(managed());
         let db = supervisor
