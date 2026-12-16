@@ -343,7 +343,10 @@ its raw rows. It binds the tenant, private Rack identity/epoch, native table,
 schema revision, generation, row count, and canonical ordered row contents.
 The digest covers the six logical fields and stable row IDs; native CAS
 versions and the new tag may change during the migration. The required tag
-on every candidate row is derived and checked separately.
+on every candidate row is derived and checked separately. The codec can
+describe an empty source for diagnostics, but neither a decoded empty
+commitment nor a signed empty source can certify backfill: the native
+descriptor does not attest column type and there are no decoded values.
 
 The operator can keep the commitment in a protected signed checkpoint.
 Central's reader independently pins a maintenance signer (not the deployment

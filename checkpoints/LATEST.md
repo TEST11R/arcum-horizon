@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-084
+# Current checkpoint: HZ-085
 
-See [HZ-084](HZ-084.md) and [evidence](evidence/HZ-084/results.tsv).
-Managed state lock validation now checks the service account's custody.
-No native data path or deployment qualification; acceptance 0/11.
+See [HZ-085](HZ-085.md) and [evidence](evidence/HZ-085/results.tsv).
+Decoded empty migration commitments are diagnostic only.
+No live native data path or deployment qualification; acceptance 0/11.

@@ -109,6 +109,7 @@ impl AuditCommitment {
         ids: &[[u8; 16]; AUDIT_REQUESTS],
         allowed: &dyn Fn() -> bool,
     ) -> Result<MigrationComparison, Error> {
+        self.require_row_evidence()?;
         if !allowed() {
             return Err(Error::Rejected);
         }
@@ -121,6 +122,15 @@ impl AuditCommitment {
             return Err(Error::Rejected);
         }
         Ok(result)
+    }
+
+    fn require_row_evidence(&self) -> Result<(), Error> {
+        // The pinned client's descriptor cannot establish the new column's
+        // type. Zero rows cannot supply any decoded marker evidence.
+        if self.row_count == 0 {
+            return Err(Error::Schema);
+        }
+        Ok(())
     }
 
     fn check_binding(&self, tenant: &Name, binding: AuditBinding) -> Result<(), Error> {
@@ -138,6 +148,7 @@ impl AuditCommitment {
         binding: AuditBinding,
         candidate: &Captured,
     ) -> Result<MigrationComparison, Error> {
+        self.require_row_evidence()?;
         self.check_binding(tenant, binding)?;
         if candidate.generation <= self.generation
             || candidate.generation < binding.schema_revision
@@ -284,6 +295,41 @@ mod tests {
             bad[index] = value;
             assert_eq!(AuditCommitment::decode(&bad), Err(Error::Schema));
         }
+    }
+
+    #[test]
+    fn a_portable_empty_source_is_diagnostic_only() {
+        let tenant = Name::parse("a").unwrap();
+        let old = AuditBinding {
+            rack: ([1; 16], [2; 16], [3; 16], 4, 5),
+            schema_revision: 8,
+        };
+        let before = Captured {
+            generation: 9,
+            rows: vec![],
+            counts: Default::default(),
+        };
+        let data = commit(&tenant, old, &before).unwrap().encode();
+        let restored = AuditCommitment::decode(&data).unwrap();
+        assert_eq!(restored.row_count(), 0);
+        let after = Captured {
+            generation: 11,
+            ..before
+        };
+        let new = AuditBinding {
+            schema_revision: 10,
+            ..old
+        };
+        assert_eq!(restored.compare(&tenant, new, &after), Err(Error::Schema));
+        assert_eq!(
+            restored.verify_candidate_while(
+                &tenant,
+                "/dev/null/never-open",
+                &[[0; 16]; AUDIT_REQUESTS],
+                &|| panic!("empty evidence must be rejected before candidate access")
+            ),
+            Err(Error::Schema)
+        );
     }
 
     #[test]

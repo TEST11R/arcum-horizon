@@ -1,0 +1,3 @@
+check	exit	observed
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	57 store tests and strict Clippy; pinned offline table migration and sealed restore; declared types indistinguishable in client shape
+sh scripts/test-central-read.sh	0	72 library and 1 CLI tests; strict Clippy and 42 isolated TLS fixture cases
