@@ -249,3 +249,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: continue authenticated Central-to-Mini handoff and worker isolation with the pinned upstream contracts. Exercise signed Auth decisions, live cross-process revocation and receipt reconciliation in an authorized lab. Do not replay uncertain writes or enable unqualified ANP or ZERO. Formal acceptance remains 0/11.
+
+## HZ-144 integration with Codex branch
+
+Canonical head `569e86994b1f870c6493eebaea4f1d8dcab488ad`, merge commit `e1e99cc64f2caaa3376e8b0fbc1cfa8f7a4a3a3a`. The existing fixed-length hexadecimal parser uses `as_chunks` after its exact 64-byte length check to satisfy the sandbox Rust 1.100 strict Clippy lint. This does not change its syntax or validation. SSDB source pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `sh scripts/test-central-read.sh --offline-only` — first run 101, existing `chunks_exact_to_as_chunks` lint. After the equivalent parser fix, rerun 0. The main library had 110 passing and 3 ignored tests, the CLI had 1 pass, and a separately selected native fixture passed. Strict Clippy passed. No listener.
+- `rustfmt --edition 2021 crates/horizon-central/src/operator_plan.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0, 70 store tests and native offline descriptor and backup checks.
+- `git diff --cached --check` — 0.
+
+Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation, revocation denial and receipt reconciliation, preserving unknown outcomes. HZ-144 descriptor evidence does not establish schema column types or recovered application rows. Live Auth and native service exchanges remain unverified. Formal acceptance 0/11.
