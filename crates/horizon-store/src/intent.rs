@@ -15,7 +15,6 @@ pub const SCHEMA: [&str; 14] = [
     "bytes", "integer", "integer", "boolean",
 ];
 const COLUMNS: [u8; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-const MAX_PAYLOAD_BYTES: u32 = 65_536;
 
 pub struct Intents {
     tenant: Name,
@@ -94,6 +93,9 @@ fn key(tenant: &Name, app: &AppKey, nonce: [u8; 16]) -> Result<String, Error> {
     if tenant != &app.zone.tenant {
         return Err(Error::Scope);
     }
+    if nonce == [0; 16] {
+        return Err(Error::InvalidManifest);
+    }
     let mut key = format!(
         "{}|{}|{}|{}|",
         tenant.as_str(),
@@ -116,9 +118,7 @@ fn encode<'a>(index: &'a str, record: &'a RecordedIntent) -> Result<[ScalarRef<'
             .filter(|v| *v > 0)
             .ok_or(Error::InvalidManifest)
     };
-    if record.payload_bytes > MAX_PAYLOAD_BYTES {
-        return Err(Error::InvalidManifest);
-    }
+    record.check_shape().map_err(|_| Error::InvalidManifest)?;
     Ok([
         ScalarRef::Text(index),
         ScalarRef::Text(s.service.service.as_str()),
@@ -161,7 +161,7 @@ fn decode(
             .filter(|v| *v > 0)
             .ok_or(Error::Schema)
     };
-    Ok(RecordedIntent {
+    let record = RecordedIntent {
         binding: IntentBinding {
             scope: OperationScope {
                 service: ServiceKey {
@@ -184,12 +184,11 @@ fn decode(
         },
         app_key: app_key.as_slice().try_into().map_err(|_| Error::Schema)?,
         created_at_seconds: u64::try_from(*created).map_err(|_| Error::Schema)?,
-        payload_bytes: u32::try_from(*size)
-            .ok()
-            .filter(|v| *v <= MAX_PAYLOAD_BYTES)
-            .ok_or(Error::Schema)?,
+        payload_bytes: u32::try_from(*size).map_err(|_| Error::Schema)?,
         eligible: *eligible,
-    })
+    };
+    record.check_shape().map_err(|_| Error::Schema)?;
+    Ok(record)
 }
 
 fn class_tag(class: WorkerClass) -> i64 {
@@ -283,10 +282,8 @@ mod tests {
         );
         app.deployment = n("two");
         assert_ne!(key(&n("a"), &app, r.binding.intent_nonce).unwrap(), id);
-        assert_ne!(
-            key(&n("a"), &app, [0; 16]).unwrap(),
-            key(&n("a"), &app, [1; 16]).unwrap()
-        );
+        assert_eq!(key(&n("a"), &app, [0; 16]), Err(Error::InvalidManifest));
+        assert_ne!(key(&n("a"), &app, [1; 16]).unwrap(), id);
     }
 
     #[test]
@@ -316,9 +313,12 @@ mod tests {
             (3, Scalar::Text(" /items".into())),
             (4, Scalar::Integer(7)),
             (6, Scalar::Bytes(vec![4; 31])),
+            (6, Scalar::Bytes(vec![0; 32])),
             (9, Scalar::Integer(0)),
             (10, Scalar::Bytes(vec![4; 33])),
+            (10, Scalar::Bytes(vec![0; 32])),
             (11, Scalar::Integer(-1)),
+            (11, Scalar::Integer(0)),
             (12, Scalar::Integer(65537)),
             (13, Scalar::Null),
         ] {
@@ -333,6 +333,7 @@ mod tests {
             decode(app, b.intent_nonce, "other-index", &v),
             Err(Error::Scope)
         ));
+        assert!(matches!(decode(app, [0; 16], &k, &v), Err(Error::Schema)));
         r.binding.workflow_revision = i64::MAX as u64 + 1;
         assert_eq!(encode(&k, &r), Err(Error::InvalidManifest));
     }
