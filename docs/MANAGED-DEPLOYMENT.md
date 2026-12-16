@@ -664,3 +664,9 @@ an independent exact rollback pin naming both manifest digests and the
 lowest permissible sequence. Same-sequence replacements, foreign signers,
 and substituted rollback manifests are refused. This does not switch the
 selected release or replace a durable anti-rollback journal.
+
+Before comparing candidates against the current installed base,
+`preflight_transition` verifies the independently pinned current package,
+then reopens and verifies the inert staged copy. A prior staging result
+cannot stand in for this fresh byte check. It returns only the exact
+from/to comparison, not a deployment or upgrade receipt.

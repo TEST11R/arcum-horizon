@@ -110,6 +110,32 @@ pub fn stage_base(
         out.flush().map_err(Error::Io)?;
         out.sync_all().map_err(Error::Io)?;
     }
+    verify_staged_base(&directory, signer, sequence, expected_manifest)?;
+    File::open(&directory)
+        .and_then(|f| f.sync_all())
+        .map_err(Error::Io)?;
+    File::open(root)
+        .and_then(|f| f.sync_all())
+        .map_err(Error::Io)?;
+    Ok(StagedBase {
+        directory,
+        manifest: expected_manifest,
+    })
+}
+
+/// Reopen the fixed-layout inert candidate and verify its current bytes.
+/// The result is suitable for comparison, not execution or activation.
+pub fn verify_staged_base(
+    directory: &Path,
+    signer: &[u8; 32],
+    sequence: u64,
+    expected_manifest: [u8; 32],
+) -> Result<VerifiedRelease, Error> {
+    let directory = components::private(directory, true).map_err(Error::Io)?;
+    if fs::metadata(&directory).map_err(Error::Io)?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Manifest);
+    }
+    let copies = FILES.map(|name| directory.join(name));
     let manifest = crate::deployment::record::<MANIFEST_LEN>(
         components::open_operator_staging(&copies[0]).map_err(Error::Io)?,
     )
@@ -125,16 +151,7 @@ pub fn stage_base(
     }
     check_inert_elf(&copies[2], observed.digest(PackageRole::Ssdb))?;
     check_inert_elf(&copies[3], observed.digest(PackageRole::Auth))?;
-    File::open(&directory)
-        .and_then(|f| f.sync_all())
-        .map_err(Error::Io)?;
-    File::open(root)
-        .and_then(|f| f.sync_all())
-        .map_err(Error::Io)?;
-    Ok(StagedBase {
-        directory,
-        manifest: expected_manifest,
-    })
+    Ok(observed)
 }
 
 #[cfg(test)]
@@ -195,6 +212,14 @@ mod tests {
             assert_eq!(fs::metadata(copy).unwrap().mode() & 0o177, 0);
         }
         assert!(!root.join("current").exists());
+        let received = verify_staged_base(staged.directory(), signer, 3, exact).unwrap();
+        assert_eq!(received.manifest_digest(), exact);
+        fs::write(staged.directory().join("auth.elf"), b"\x7fELFchanged").unwrap();
+        assert!(matches!(
+            verify_staged_base(staged.directory(), signer, 3, exact),
+            Err(Error::Manifest)
+        ));
+
         fs::remove_dir_all(root).unwrap();
     }
 }
