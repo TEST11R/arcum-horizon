@@ -4,7 +4,7 @@ use super::{
     encode_operations, ensure_origin, mutation, nonce::ReceiptState, read_error, scoped_key,
     successor, values, Error, Manifest, Store, Stored, COLUMNS,
 };
-use horizon_core::catalogue::{Name, ServiceKey};
+use horizon_core::catalogue::{AppKey, Name, ServiceKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef};
 use std::{collections::BTreeSet, fmt::Write, num::NonZeroU64};
 
@@ -25,12 +25,43 @@ pub enum Target<'a> {
 /// NSOE Commit accepts at most 16 changes; each publication takes two.
 pub const MAX_PUBLICATIONS: usize = 8;
 
+/// Reserve two additional changes for the app revision and its receipt.
+pub const MAX_FENCED_PUBLICATIONS: usize = 7;
+
+pub struct AppRevision<'a> {
+    pub app: &'a AppKey,
+    pub revision: i64,
+    /// SHA-256 of the exact signed batch envelope.
+    pub digest: [u8; 32],
+}
+
+pub struct StoredAppRevision {
+    app: AppKey,
+    origin: std::sync::Arc<()>,
+    row: NonZeroU64,
+    version: NonZeroU64,
+    revision: i64,
+}
+
+pub enum RevisionTarget<'a> {
+    Create(NonZeroU64),
+    Advance(&'a StoredAppRevision),
+}
+
+pub struct RevisionWrite<'a> {
+    pub target: RevisionTarget<'a>,
+    pub receipt_row: NonZeroU64,
+    pub revision: &'a AppRevision<'a>,
+}
+
 pub struct BatchEntry<'a> {
     pub target: Target<'a>,
     pub nonce_row: NonZeroU64,
     pub publication: &'a Publication<'a>,
     pub manifest: &'a Manifest,
 }
+
+type RevisionRecord = (NonZeroU64, NonZeroU64, Vec<Scalar>);
 
 struct PreparedEntry<'a> {
     entry: &'a BatchEntry<'a>,
@@ -72,6 +103,26 @@ impl Store {
         request_id: [u8; 16],
         entries: &[BatchEntry<'_>],
     ) -> Result<u64, Error> {
+        self.commit_batch(request_id, entries, None)
+    }
+
+    /// Advance a deployment-scoped fence, write its historical receipt,
+    /// and apply all explicit updates in one official NSOE transaction.
+    pub fn commit_fenced_batch(
+        &self,
+        request_id: [u8; 16],
+        entries: &[BatchEntry<'_>],
+        fence: &RevisionWrite<'_>,
+    ) -> Result<u64, Error> {
+        self.commit_batch(request_id, entries, Some(fence))
+    }
+
+    fn commit_batch(
+        &self,
+        request_id: [u8; 16],
+        entries: &[BatchEntry<'_>],
+        fence: Option<&RevisionWrite<'_>>,
+    ) -> Result<u64, Error> {
         let prepared = prepare_batch(&self.tenant, &self.origin, entries)?;
         let pairs: Vec<_> = prepared
             .iter()
@@ -98,11 +149,102 @@ impl Store {
                 receipt,
             )?);
         }
+        let fence_keys;
+        let fence_values;
+        if let Some(fence) = fence {
+            let (row, version) = prepare_revision(&self.tenant, &self.origin, &prepared, fence)?;
+            fence_keys = revision_keys(&self.tenant, fence.revision)?;
+            fence_values = (
+                revision_values(&fence_keys.0, fence.revision),
+                revision_values(&fence_keys.1, fence.revision),
+            );
+            changes.extend(ordered_changes(
+                row,
+                version,
+                fence.receipt_row,
+                &fence_values.0,
+                &fence_values.1,
+            )?);
+        }
         changes.sort_unstable_by_key(change_row);
         mutation(
             self.session
                 .submit(request_id, &Operation::Commit { changes: &changes }),
         )
+    }
+
+    /// Read the current fence as an opaque, session-bound CAS target.
+    pub fn read_app_revision(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        app: &AppKey,
+    ) -> Result<Option<StoredAppRevision>, Error> {
+        let key = app_revision_key(&self.tenant, app)?;
+        let Some((row, version, values)) = self.read_revision_record(locate_id, read_id, &key)?
+        else {
+            return Ok(None);
+        };
+        let (revision, _) = decode_revision(&key, &values)?;
+        Ok(Some(StoredAppRevision {
+            app: app.clone(),
+            origin: self.origin.clone(),
+            row,
+            version,
+            revision,
+        }))
+    }
+
+    /// An immutable historical receipt does not prove that a fence is still
+    /// current, and never authorizes mutation or replay.
+    pub fn inspect_batch_revision(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        revision: &AppRevision<'_>,
+    ) -> Result<ReceiptState, Error> {
+        let (_, key) = revision_keys(&self.tenant, revision)?;
+        let Some((_, _, values)) = self.read_revision_record(locate_id, read_id, &key)? else {
+            return Ok(ReceiptState::NotFound);
+        };
+        let (found, digest) = decode_revision(&key, &values)?;
+        if found != revision.revision {
+            return Err(Error::Schema);
+        }
+        Ok(if digest == revision.digest {
+            ReceiptState::Exact
+        } else {
+            ReceiptState::Conflicting
+        })
+    }
+
+    fn read_revision_record(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        key: &str,
+    ) -> Result<Option<RevisionRecord>, Error> {
+        let Some(row) = self
+            .session
+            .locate(locate_id, 0, ScalarRef::Text(key))
+            .map_err(read_error)?
+        else {
+            return Ok(None);
+        };
+        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+        let Outcome::Data { version, bytes } = self
+            .session
+            .read(read_id, row.get(), &COLUMNS)
+            .map_err(read_error)?
+        else {
+            return Err(Error::UnexpectedReply);
+        };
+        let version = NonZeroU64::new(version).ok_or(Error::UnexpectedReply)?;
+        Ok(Some((
+            row,
+            version,
+            decode_scalars(&bytes).map_err(read_error)?,
+        )))
     }
 
     /// Atomically tombstone the exact active version and reserve the same
@@ -227,6 +369,91 @@ fn prepare_batch<'a>(
     Ok(prepared)
 }
 
+fn prepare_revision(
+    tenant: &Name,
+    origin: &std::sync::Arc<()>,
+    entries: &[PreparedEntry<'_>],
+    write: &RevisionWrite<'_>,
+) -> Result<(NonZeroU64, Option<NonZeroU64>), Error> {
+    if !(1..=MAX_FENCED_PUBLICATIONS).contains(&entries.len()) {
+        return Err(Error::Rejected);
+    }
+    let _ = revision_keys(tenant, write.revision)?;
+    if &entries[0].entry.publication.service.app != write.revision.app {
+        return Err(Error::Scope);
+    }
+    let (row, version) = match write.target {
+        RevisionTarget::Create(row) => (row, None),
+        RevisionTarget::Advance(current) => {
+            ensure_origin(origin, &current.origin)?;
+            if &current.app != write.revision.app {
+                return Err(Error::Scope);
+            }
+            if current.revision >= write.revision.revision {
+                return Err(Error::Rejected);
+            }
+            (current.row, Some(current.version))
+        }
+    };
+    if row == write.receipt_row
+        || entries.iter().any(|entry| {
+            [entry.row, entry.entry.nonce_row]
+                .iter()
+                .any(|&used| used == row || used == write.receipt_row)
+        })
+    {
+        return Err(Error::Rejected);
+    }
+    Ok((row, version))
+}
+
+fn app_revision_key(tenant: &Name, app: &AppKey) -> Result<String, Error> {
+    if tenant != &app.zone.tenant {
+        return Err(Error::Scope);
+    }
+    Ok(format!(
+        "|batch-revision|{}|{}|{}|{}",
+        tenant.as_str(),
+        app.zone.zone.as_str(),
+        app.app.as_str(),
+        app.deployment.as_str(),
+    ))
+}
+
+fn revision_keys(tenant: &Name, revision: &AppRevision<'_>) -> Result<(String, String), Error> {
+    if revision.revision < 1 || revision.digest == [0; 32] {
+        return Err(Error::InvalidManifest);
+    }
+    let key = app_revision_key(tenant, revision.app)?;
+    // The fence has a fixed number of fields; receipts add one revision.
+    let receipt = format!("{key}|{}", revision.revision);
+    Ok((key, receipt))
+}
+
+fn revision_values<'a>(key: &'a str, revision: &'a AppRevision<'_>) -> [ScalarRef<'a>; 6] {
+    [
+        ScalarRef::Text(key),
+        ScalarRef::Integer(revision.revision),
+        ScalarRef::Integer(0),
+        ScalarRef::Bytes(&revision.digest),
+        ScalarRef::Integer(0),
+        ScalarRef::Boolean(false),
+    ]
+}
+
+fn decode_revision(key: &str, values: &[Scalar]) -> Result<(i64, [u8; 32]), Error> {
+    let [Scalar::Text(found), Scalar::Integer(revision), Scalar::Integer(0), Scalar::Bytes(digest), Scalar::Integer(0), Scalar::Boolean(false)] =
+        values
+    else {
+        return Err(Error::Schema);
+    };
+    let digest: [u8; 32] = digest.as_slice().try_into().map_err(|_| Error::Schema)?;
+    if found != key || *revision < 1 || digest == [0; 32] {
+        return Err(Error::Schema);
+    }
+    Ok((*revision, digest))
+}
+
 fn change_row(change: &Change<'_>) -> u64 {
     match change {
         Change::Insert { row, .. } | Change::Update { row, .. } | Change::Remove { row, .. } => {
@@ -337,6 +564,107 @@ mod tests {
             },
             service: name("items"),
         }
+    }
+
+    #[test]
+    fn fence_rejects_rewinds_cross_scope_and_row_conflicts() {
+        use horizon_core::advisory::OperationName;
+        let key = service();
+        let tenant = &key.app.zone.tenant;
+        let origin = std::sync::Arc::new(());
+        let n = |id| NonZeroU64::new(id).unwrap();
+        let item = Publication {
+            service: &key,
+            revision: 1,
+            nonce: [1; 16],
+            digest: [2; 32],
+        };
+        let manifest = Manifest {
+            protocol: horizon_core::catalogue::Protocol::Http,
+            operations: BTreeSet::from([OperationName::parse("GET /").unwrap()]),
+            max_payload_bytes: 64,
+        };
+        let entries = [BatchEntry {
+            target: Target::Create(n(1)),
+            nonce_row: n(2),
+            publication: &item,
+            manifest: &manifest,
+        }];
+        let prepared = prepare_batch(tenant, &origin, &entries).unwrap();
+        let old = StoredAppRevision {
+            app: key.app.clone(),
+            origin: origin.clone(),
+            row: n(3),
+            version: n(1),
+            revision: 4,
+        };
+        let revision = AppRevision {
+            app: &key.app,
+            revision: 5,
+            digest: [3; 32],
+        };
+        let make = |target, receipt_row, revision| RevisionWrite {
+            target,
+            receipt_row,
+            revision,
+        };
+        let advance = || RevisionTarget::Advance(&old);
+        assert_eq!(
+            prepare_revision(
+                tenant,
+                &origin,
+                &prepared,
+                &make(advance(), n(4), &revision)
+            ),
+            Ok((n(3), Some(n(1))))
+        );
+        for id in [1, 2, 3] {
+            assert_eq!(
+                prepare_revision(
+                    tenant,
+                    &origin,
+                    &prepared,
+                    &make(advance(), n(id), &revision)
+                ),
+                Err(Error::Rejected)
+            );
+        }
+        let rewind = AppRevision {
+            revision: 4,
+            ..revision
+        };
+        assert_eq!(
+            prepare_revision(tenant, &origin, &prepared, &make(advance(), n(4), &rewind)),
+            Err(Error::Rejected)
+        );
+        let mut other_app = key.app.clone();
+        other_app.deployment = Name::parse("other").unwrap();
+        let other = AppRevision {
+            app: &other_app,
+            ..revision
+        };
+        assert_eq!(
+            prepare_revision(
+                tenant,
+                &origin,
+                &prepared,
+                &make(RevisionTarget::Create(n(3)), n(4), &other)
+            ),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            prepare_revision(
+                tenant,
+                &std::sync::Arc::new(()),
+                &prepared,
+                &make(advance(), n(4), &revision)
+            ),
+            Err(Error::Scope)
+        );
+        let (fence, receipt) = revision_keys(tenant, &revision).unwrap();
+        assert_ne!(fence, receipt);
+        assert_ne!(receipt, receipt_key(tenant, &item).unwrap());
+        assert_ne!(fence, scoped_key(tenant, &key).unwrap());
     }
 
     #[test]
