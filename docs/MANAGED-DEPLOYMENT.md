@@ -337,3 +337,10 @@ The independent signing operator reviews the two hashes and exact
 sequence before signing the raw record. Keep using
 `horizon-package-check` to verify the resulting signed bytes and the
 actual root-controlled packages before any managed startup.
+
+Before building a launch command, the held executable is rechecked for
+unchanged size, content modification time, ownership, mode and absence
+of file capabilities. Atomic path replacement does not change the held
+inode. The recheck detects ordinary in-place edits; it is not a substitute
+for immutable root-controlled files and cannot defeat malicious root or
+prevent an edit after the check.

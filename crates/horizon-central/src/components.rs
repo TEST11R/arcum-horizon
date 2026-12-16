@@ -72,6 +72,42 @@ pub struct PackageBinary {
 pub(crate) struct VerifiedElf {
     file: File,
     digest: [u8; 32],
+    measured: ElfMetadata,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct ElfMetadata {
+    len: u64,
+    owner: u32,
+    group: u32,
+    mode: u32,
+    changed_contents: std::time::SystemTime,
+}
+
+impl ElfMetadata {
+    fn read(file: &File) -> io::Result<Self> {
+        let md = file.metadata()?;
+        if !md.is_file()
+            || md.mode() & 0o6022 != 0
+            || md.mode() & 0o111 == 0
+            || md.len() < 4
+            || md.len() > MAX_BINARY
+        {
+            return Err(invalid("binary owner, mode or size is not allowed"));
+        }
+        match rustix::fs::fgetxattr_query(file, "security.capability") {
+            Err(rustix::io::Errno::NODATA | rustix::io::Errno::NOTSUP) => {}
+            Ok(_) => return Err(invalid("package binary has file capabilities")),
+            Err(err) => return Err(err.into()),
+        }
+        Ok(Self {
+            len: md.len(),
+            owner: md.uid(),
+            group: md.gid(),
+            mode: md.mode(),
+            changed_contents: md.modified()?,
+        })
+    }
 }
 
 impl PackageBinary {
@@ -105,20 +141,7 @@ impl VerifiedElf {
     }
 
     fn verify_handle(mut file: File, expected: [u8; 32]) -> io::Result<Self> {
-        let md = file.metadata()?;
-        if !md.is_file()
-            || md.mode() & 0o6022 != 0
-            || md.mode() & 0o111 == 0
-            || md.len() < 4
-            || md.len() > MAX_BINARY
-        {
-            return Err(invalid("binary owner, mode or size is not allowed"));
-        }
-        match rustix::fs::fgetxattr_query(&file, "security.capability") {
-            Err(rustix::io::Errno::NODATA | rustix::io::Errno::NOTSUP) => {}
-            Ok(_) => return Err(invalid("package binary has file capabilities")),
-            Err(err) => return Err(err.into()),
-        }
+        let measured = ElfMetadata::read(&file)?;
         let mut magic = [0; 4];
         file.read_exact(&mut magic)?;
         if magic != *b"\x7fELF" {
@@ -128,18 +151,21 @@ impl VerifiedElf {
         let mut digest = Sha256::new();
         let len = io::copy(&mut (&mut file).take(MAX_BINARY + 1), &mut digest)?;
         let actual: [u8; 32] = digest.finalize().into();
-        let after = file.metadata()?;
-        if actual != expected
-            || len != md.len()
-            || after.len() != md.len()
-            || after.modified()? != md.modified()?
-        {
+        if actual != expected || len != measured.len || ElfMetadata::read(&file)? != measured {
             return Err(invalid("package binary does not match the verified digest"));
         }
         Ok(Self {
             file,
             digest: actual,
+            measured,
         })
+    }
+
+    fn check_unchanged(&self) -> io::Result<()> {
+        if ElfMetadata::read(&self.file)? != self.measured {
+            return Err(invalid("verified package inode changed after admission"));
+        }
+        Ok(())
     }
 
     pub(crate) fn command(&self, instance: Instance, cwd: &Path) -> io::Result<Command> {
@@ -153,6 +179,7 @@ impl VerifiedElf {
                 "supervisor invocation uses a different package digest",
             ));
         }
+        self.check_unchanged()?;
         // The file stays open through spawn; replacement of the pathname
         // cannot select another inode. The original descriptor is CLOEXEC.
         let mut command = Command::new(format!("/proc/self/fd/{}", self.file.as_raw_fd()));
@@ -970,6 +997,29 @@ mod tests {
         fs::write(&private, primary_data).unwrap();
         assert!(auth.command(i).is_ok());
         assert!(lab.check_opened_socket(&selected_socket).is_ok());
+    }
+
+    #[test]
+    fn held_elf_refuses_in_place_edits_but_keeps_its_inode_after_rename() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let (from, expected) = system_fixture();
+        let root = std::env::temp_dir().join(format!(
+            "hz-elf-check-{:032x}",
+            u128::from_ne_bytes(fresh_ids().unwrap()[0])
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let staged = root.join("staged");
+        let held = root.join("held");
+        fs::copy(from, &staged).unwrap();
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o700)).unwrap();
+        let verified = VerifiedElf::verify_handle(File::open(&staged).unwrap(), expected).unwrap();
+        fs::rename(&staged, &held).unwrap();
+        fs::write(&staged, b"unrelated replacement").unwrap();
+        verified.check_unchanged().unwrap();
+        let f = fs::OpenOptions::new().write(true).open(&held).unwrap();
+        f.set_len(f.metadata().unwrap().len() + 1).unwrap();
+        assert!(verified.check_unchanged().is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
