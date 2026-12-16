@@ -1,6 +1,6 @@
 //! Disposable cross-process fixture, never a production collector.
 use horizon_core::catalogue::{Name, ZoneKey};
-use horizon_sentinel::{collector::SampleRequest, collector_io, Placement, Verifier};
+use horizon_sentinel::{collector::SampleRequest, collector_io, Denial, Placement, Verifier};
 use sentinel_core::{Enrollment, IdentityMaterial, NodeId, TenantId};
 use std::{
     io::{self, Read, Write},
@@ -63,6 +63,28 @@ fn main() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
+    let mut other_zone = zone.clone();
+    other_zone.zone = Name::parse("EU2").unwrap();
+    assert_eq!(
+        verifier.observe(
+            &other_zone,
+            sample.header(),
+            sample.payload(),
+            sample.signature(),
+            now,
+        ),
+        Err(Denial::WrongScope)
+    );
+    assert_eq!(
+        verifier.observe(
+            &zone,
+            sample.header(),
+            sample.payload(),
+            sample.signature(),
+            sample.header().observed_unix_ms + 5001,
+        ),
+        Err(Denial::Freshness)
+    );
     assert!(verifier
         .observe(
             &zone,
@@ -73,6 +95,17 @@ fn main() {
         )
         .is_ok());
 
+    assert!(matches!(
+        verifier.observe(
+            &zone,
+            sample.header(),
+            sample.payload(),
+            sample.signature(),
+            now,
+        ),
+        Err(Denial::Sentinel(_))
+    ));
+
     request.node = NodeId([9; 16]);
     let mut child = child_process();
     collector_io::write_request(request, child.stdin.take().unwrap()).unwrap();
@@ -82,7 +115,7 @@ fn main() {
         output.stdout.len() <= 32,
         "wrong-scope child leaked a sample"
     );
-    println!("HZ-COLLECTOR-PIPE-PASS: independently signed kernel sample; wrong scope denied");
+    println!("HZ-COLLECTOR-PIPE-PASS: independently signed kernel sample; cross-zone, stale, replay and wrong-scope requests denied");
 }
 
 fn child_process() -> std::process::Child {
