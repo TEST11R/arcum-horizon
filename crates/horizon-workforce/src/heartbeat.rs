@@ -169,6 +169,15 @@ pub fn record(
     }
 }
 
+fn mutation_result(result: Result<u64, horizon_store::Error>, valid: bool) -> Result<u64, Error> {
+    match result {
+        Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
+        Err(_) => Err(Error::Storage),
+        Ok(_) if !valid => Err(Error::MutationUnknown),
+        Ok(version) => Ok(version),
+    }
+}
+
 /// Trusted operator reservation and independent placement observations.
 pub struct EnrollmentAttempt<'a> {
     pub id: [u8; 16],
@@ -206,14 +215,10 @@ pub fn enroll(
     let guard = LiveGuard::new(wall()?);
     let allowed = || guard.check(wall(), |_| decision.is_unexpired());
     let before = placement.before(authority.enrollment.zone, &allowed)?;
-    match registry.enroll_worker(id, row, worker.zone, worker.id, identity) {
-        Ok(version) if allowed() => {
-            let unchanged = placement.unchanged(authority.enrollment.zone, &before, &allowed);
-            placement::finish(version, unchanged && allowed(), true)
-        }
-        Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
-        Err(_) => Err(Error::Storage),
-    }
+    let result = registry.enroll_worker(id, row, worker.zone, worker.id, identity);
+    let version = mutation_result(result, allowed())?;
+    let unchanged = placement.unchanged(authority.enrollment.zone, &before, &allowed);
+    placement::finish(version, unchanged && allowed(), true)
 }
 
 /// A readback is historical enrollment evidence only, including a tombstone.
@@ -317,11 +322,8 @@ pub fn retire(
     if !retirement_matches(identity, entry.identity(), entry.retired()) {
         return Err(Error::WorkerIdentity);
     }
-    match registry.retire_worker(ids[2], entry) {
-        Ok(version) if allowed() => Ok(version),
-        Ok(_) | Err(horizon_store::Error::MutationUnknown) => Err(Error::MutationUnknown),
-        Err(_) => Err(Error::Storage),
-    }
+    let result = registry.retire_worker(ids[2], entry);
+    mutation_result(result, allowed())
 }
 
 /// A missing or active row cannot prove an uncertain retirement failed.
@@ -492,6 +494,23 @@ pub(crate) fn expected(
 #[cfg(test)]
 mod readback_tests {
     use super::*;
+    #[test]
+    fn enrollment_and_retirement_unknown_outcomes_stay_unknown() {
+        assert_eq!(
+            mutation_result(Err(horizon_store::Error::MutationUnknown), true),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(
+            mutation_result(Err(horizon_store::Error::MutationUnknown), false),
+            Err(Error::MutationUnknown)
+        );
+        assert_eq!(mutation_result(Ok(7), false), Err(Error::MutationUnknown));
+        assert_eq!(
+            mutation_result(Err(horizon_store::Error::Rejected), true),
+            Err(Error::Storage)
+        );
+        assert_eq!(mutation_result(Ok(7), true), Ok(7));
+    }
     #[test]
     fn enrollment_readback_requires_matching_identity() {
         let id = [1; 32];
