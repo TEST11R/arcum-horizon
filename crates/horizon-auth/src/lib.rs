@@ -29,6 +29,8 @@ pub enum GatewayAction {
     RevokeDomain,
     PublishRoute,
     WithdrawRoute,
+    AppAccess,
+    OwnerAccess,
 }
 
 impl GatewayAction {
@@ -40,11 +42,16 @@ impl GatewayAction {
             Self::RevokeDomain => "mcp.horizon.gateway.domain.revoke",
             Self::PublishRoute => "mcp.horizon.gateway.route.publish",
             Self::WithdrawRoute => "mcp.horizon.gateway.route.withdraw",
+            Self::AppAccess => "mcp.horizon.gateway.app.access",
+            Self::OwnerAccess => "mcp.horizon.gateway.owner.access",
         }
     }
 
     pub fn route_scope(self) -> bool {
-        matches!(self, Self::PublishRoute | Self::WithdrawRoute)
+        matches!(
+            self,
+            Self::PublishRoute | Self::WithdrawRoute | Self::AppAccess | Self::OwnerAccess
+        )
     }
 
     /// Render an exact, bounded policy identifier. The local authenticated
@@ -54,7 +61,9 @@ impl GatewayAction {
         if digest == [0; 32] {
             return Err(Denial::InvalidRequest);
         }
-        let mut resource = if self.route_scope() {
+        let mut resource = if matches!(self, Self::AppAccess | Self::OwnerAccess) {
+            "horizon.gateway.access/"
+        } else if self.route_scope() {
             "horizon.gateway.route/"
         } else {
             "horizon.gateway.domain/"
