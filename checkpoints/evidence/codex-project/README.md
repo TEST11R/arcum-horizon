@@ -491,3 +491,15 @@ Source `6a9fba41910061f484cb428aee33b567e6206b19`, canonical `043758b532a53f9175
 Pinned GRID `c79369139058319d808599322df94fa7bd1aa439`, Mini `2366bee760597e47dd683b11d387522b5d18d7a5`. No service listener or live data path was run. The combined check does not exercise real Auth decisions, worker process isolation, signed Central-to-Mini transport or live receipt readback. Next builder: continue those H07/H08 gaps in an authorized lab, retain unknown outcomes and upstream release gates, and continue H01 rights review. Formal acceptance 0/11.
 
 Log publication note: the first attempt to add the ignored `.log` files required `git add -f`. The subsequent `git diff --cached --check` exited 2 because one log had an extra blank line at EOF. All four retained logs were normalized to one final newline, hashes recomputed, and the check then exited 0. The test content was otherwise unchanged.
+
+## Workforce accounting scope isolation
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, test commit `a2b437f35c91f50b96c3e4ee796f248160b4da2e`. The native accounting key tests check tenant, zone and worker isolation and reject a foreign tenant. For a shared worker, application, deployment and workload changes alter the occupancy digest while capacity and lease keys stay worker-scoped. Receipt values independently compare the exact request commitment, so a shared key is not a grant or proof of matching scope. These are unit tests on key construction, not live cross-tenant Auth or row exchange. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/worker_approval/assignment.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0, 71 store tests, native offline descriptor and restore checks, strict Clippy, no listener.
+- `git diff --check` — 0.
+
+Next builder: verify cross-tenant and application isolation through real Auth and native services in an authorized lab, and continue authenticated Central-to-Mini handoff and worker process isolation. Never replay uncertain writes or bypass upstream ANP and ZERO gates. Formal acceptance 0/11.
