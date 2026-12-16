@@ -223,3 +223,17 @@ Commands from the repository root after `source /workspace/env`, actual exit cod
 Post-I/O expiry, real signed Auth exchanges and concurrent zone retirement remain unverified. Mini CP-012 retains unqualified ANP and off-box dispatch, so no transport or execution is enabled. Formal acceptance remains 0/11.
 
 Next builder: continue H07/H08 with upstream-authenticated Central-to-Mini contracts, worker isolation and independently authorized revocation and receipt reconciliation. Add post-I/O and concurrent-denial evidence in an authorized lab when available. Preserve unknown outcomes and do not replay mutations.
+
+## Placement expiry during reads after HZ-143
+
+Canonical parent `d264f178308f47536190d9784c68b9f90831002c`, implementation merge `1f908caa921c2969ac7fdb531a4052359db5f9f8`. The production lookup now uses the same testable guarded sequence for its native locate and read. Controlled closures check expiry before locate, between locate and read, after read, and after a missing locate, ensuring no result is returned and later I/O is skipped when denied. These are in-process tests, not real concurrent revocation or Auth exchanges. Mini remains pinned to `2366bee760597e47dd683b11d387522b5d18d7a5` and SSDB to `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands run from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/zone.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — first run 101, Clippy rejected a redundant closure in the new test. Corrected and rerun 0, 70 store tests and offline descriptor and restore checks.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 15 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --cached --check` — 0.
+
+Next builder: continue authenticated Central-to-Mini handoff, worker isolation and revocation denial. Verify real Auth/native exchanges and concurrency only in a permitted lab. Retain receipt reconciliation without mutation replay and the upstream ANP and ZERO release gates. Formal acceptance 0/11.
