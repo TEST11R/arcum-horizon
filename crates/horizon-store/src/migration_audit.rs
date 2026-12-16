@@ -6,7 +6,7 @@ use libssdb::client::{
     decode_count, Change, Compare, Filter, Operation, Outcome, ProjectedPage, ProjectedRow, Scalar,
     ScalarRef, Session,
 };
-use std::{collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
+use std::{cell::RefCell, collections::BTreeSet, num::NonZeroU64, path::Path, sync::Arc};
 
 const MAX_COMMIT_ROWS: usize = 16;
 pub(crate) const CANDIDATE_COLUMNS: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
@@ -82,6 +82,7 @@ impl LegacyCatalogueAudit {
             source,
             writes: BackfillWrites::default(),
             source_audit_ids: *ids,
+            candidate_audit_ids: RefCell::new(BTreeSet::new()),
         })
     }
 }
@@ -93,6 +94,7 @@ pub struct LegacySnapshot {
     pub(crate) source: Captured,
     writes: BackfillWrites,
     source_audit_ids: [[u8; 16]; AUDIT_REQUESTS],
+    candidate_audit_ids: RefCell<BTreeSet<[u8; 16]>>,
 }
 
 /// Diagnostic evidence only; there is no production cutover API in this module.
@@ -206,7 +208,12 @@ impl BackfillBatch<'_> {
             request_id,
             &self.exclusive_snapshot.source_audit_ids,
             &self.audit_ids,
-        ) {
+        ) || self
+            .exclusive_snapshot
+            .candidate_audit_ids
+            .borrow()
+            .contains(&request_id)
+        {
             return Err(Error::Rejected);
         }
         let fields = self
@@ -357,12 +364,19 @@ impl LegacySnapshot {
         ids: &[[u8; 16]; AUDIT_REQUESTS],
     ) -> Result<(Session, Captured), Error> {
         // The same private Rack replay scope spans the source and candidate.
-        if !all_fresh(ids)
-            || ids
-                .iter()
-                .any(|id| self.source_audit_ids.contains(id) || self.writes.requests.contains(id))
         {
-            return Err(Error::Rejected);
+            let mut seen = self.candidate_audit_ids.borrow_mut();
+            if !all_fresh(ids)
+                || ids.iter().any(|id| {
+                    self.source_audit_ids.contains(id)
+                        || self.writes.requests.contains(id)
+                        || seen.contains(id)
+                })
+            {
+                return Err(Error::Rejected);
+            }
+            // Reserve before any operation can consume one of these IDs.
+            seen.extend(ids.iter().copied());
         }
         let session = open_private_table(candidate_endpoint, TABLE, CANDIDATE_COLUMNS.len())?;
         let binding = audit_binding(&session)?;
@@ -919,6 +933,7 @@ mod tests {
             source,
             writes: BackfillWrites::default(),
             source_audit_ids: ids(),
+            candidate_audit_ids: RefCell::new(BTreeSet::new()),
         };
         assert_eq!(
             baseline.verify_backfill("/dev/null/never-open", &ids()),
@@ -956,6 +971,7 @@ mod tests {
                     counts: Default::default(),
                 },
                 source_audit_ids: ids(),
+                candidate_audit_ids: RefCell::new(BTreeSet::new()),
                 writes,
             };
             let fresh = ids().map(|mut id| {
@@ -976,6 +992,11 @@ mod tests {
                 snapshot.preview_backfill("/dev/null/closed", &fresh),
                 Err(Error::Unavailable)
             );
+            assert_eq!(
+                snapshot.preview_backfill("/dev/null/closed", &fresh),
+                Err(Error::Rejected)
+            );
+            assert!(snapshot.candidate_audit_ids.borrow().contains(&fresh[0]));
         }
     }
 
@@ -1039,6 +1060,7 @@ mod tests {
             },
             writes: BackfillWrites::default(),
             source_audit_ids: source_ids,
+            candidate_audit_ids: RefCell::new(BTreeSet::new()),
         };
         let mut reused = candidate_ids;
         reused[3] = source_ids[5];
