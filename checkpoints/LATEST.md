@@ -12,3 +12,5 @@ Codex expiry test evidence is in [the project evidence](evidence/codex-project/R
 Codex native revocation evidence is in [the project evidence](evidence/codex-project/README.md#native-approval-revocation-and-stale-assignment). Canonical checkpoint remains HZ-145.
 
 Codex HZ-144 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-144-integration-with-codex-branch). Canonical checkpoint remains HZ-145.
+
+Codex HZ-145 integration evidence is in [the project evidence](evidence/codex-project/README.md#hz-145-integration-and-workforce-accounting-time). Canonical checkpoint remains HZ-145.

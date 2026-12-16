@@ -262,3 +262,17 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --cached --check` — 0.
 
 Next builder: continue H07/H08 authenticated Central-to-Mini handoff, worker isolation, revocation denial and receipt reconciliation, preserving unknown outcomes. HZ-144 descriptor evidence does not establish schema column types or recovered application rows. Live Auth and native service exchanges remain unverified. Formal acceptance 0/11.
+
+## HZ-145 integration and workforce accounting time
+
+Canonical parent `089fda842aa29f0174ec89891eea02e8c030fd53`, merge and implementation `63435eac987a2feb3dc385bebb2c1a8ceb2a0d66`. Assignment now rejects a wall-clock value outside native signed integer range rather than wrapping it; revocation uses the same checked conversion. The test includes the maximum valid native time and the first overflowing value. This is a defensive boundary and does not establish real-time synchronization or authorize a handoff. Mini pin `2366bee760597e47dd683b11d387522b5d18d7a5`, GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `sh scripts/test-central-read.sh --offline-only` — 0, 111 library tests passed, 3 ignored, 1 CLI test passed, separately selected native fixture passed, strict Clippy passed. No listener.
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 16 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --cached --check` — 0.
+
+Next builder: continue H07/H08 authenticated Central-to-Mini handoff and worker isolation. Verify real revocation and read-only receipt reconciliation in an authorized lab, preserving unknown outcomes and upstream release gates. HZ-145 does not restore data or prove native schema types. Formal acceptance 0/11.
