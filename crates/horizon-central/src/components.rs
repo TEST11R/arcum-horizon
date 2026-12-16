@@ -559,6 +559,10 @@ impl NativeCanary {
         })
     }
 
+    pub(crate) fn tenant(&self) -> &horizon_core::catalogue::Name {
+        &self.key.app.zone.tenant
+    }
+
     pub fn probe(&self) -> Result<Evidence, horizon_store::Error> {
         let [locate, read] = fresh_ids().map_err(|_| horizon_store::Error::Unavailable)?;
         let data = self
@@ -601,6 +605,7 @@ pub struct AuthReadiness<'a> {
 pub enum AuthProbeError {
     Supervisor(supervisor::Error),
     WrongTrustDomain,
+    WrongCanaryTenant,
     Enrollment(io::Error),
     Auth(Denial),
 }

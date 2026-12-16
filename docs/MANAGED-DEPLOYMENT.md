@@ -550,3 +550,7 @@ the exact owned process. The Auth probe still requires its separately
 supplied scoped challenge. Unknown ownership is reported for reconciliation;
 the method never authorizes a launch, sends credentials or implies that
 Sentinel or Horizon is ready. Application readiness is verified separately.
+
+The scoped Auth challenge must name the enrolled commissioning tenant. It
+can name a separately authorized resource in that tenant, but a grant for a
+different tenant cannot establish readiness and is rejected before Auth I/O.

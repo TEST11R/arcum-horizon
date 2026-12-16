@@ -394,6 +394,7 @@ impl SignedDeployment {
         measured_at_ms: u64,
         challenge: AuthChallenge<'_>,
     ) -> Result<(), AuthProbeError> {
+        auth_challenge_tenant(self.ssdb_canary.tenant(), &challenge.key.app.zone.tenant)?;
         scoped_probe(
             &self.scope,
             &mut self.supervisor,
@@ -543,6 +544,16 @@ fn complete_in_scope(
         return ShutdownProgress::UnresolvedEndpoint(Component::Ssdb);
     }
     ShutdownProgress::Complete
+}
+
+/// A native availability check may use a distinct resource, but a grant
+/// for an unrelated tenant cannot prove this deployment is commissioned.
+fn auth_challenge_tenant(enrolled: &Name, challenged: &Name) -> Result<(), AuthProbeError> {
+    if enrolled == challenged {
+        Ok(())
+    } else {
+        Err(AuthProbeError::WrongCanaryTenant)
+    }
 }
 
 fn base_availability(
@@ -787,6 +798,17 @@ fn policy_for_release(
 mod tests {
     use super::*;
     use horizon_core::managed::Component;
+
+    #[test]
+    fn readiness_challenge_cannot_use_another_enrolled_tenant() {
+        let enrolled = Name::parse("commissioning").unwrap();
+        let foreign = Name::parse("other-tenant").unwrap();
+        assert!(auth_challenge_tenant(&enrolled, &enrolled).is_ok());
+        assert!(matches!(
+            auth_challenge_tenant(&enrolled, &foreign),
+            Err(AuthProbeError::WrongCanaryTenant)
+        ));
+    }
 
     fn policy(key: &[u8; 32]) -> OperatorPolicy<'_> {
         OperatorPolicy {
