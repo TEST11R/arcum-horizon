@@ -13,6 +13,7 @@ pub mod collector;
 pub mod collector_io;
 #[cfg(feature = "native-ledger")]
 pub mod durable;
+pub mod gateway_health;
 #[cfg(all(target_os = "linux", feature = "managed-collector"))]
 pub mod managed_collector;
 #[cfg(all(target_os = "linux", feature = "managed-collector"))]
