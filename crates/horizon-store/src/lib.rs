@@ -16,6 +16,7 @@ use std::{
 pub mod evidence;
 pub mod intent;
 pub mod nonce;
+pub mod publication;
 pub mod zone;
 
 pub const TABLE: &str = "horizon-services";
