@@ -144,6 +144,10 @@ impl PackageBinary {
         })
     }
 
+    pub(crate) fn check_unchanged(&self) -> io::Result<()> {
+        self.executable.check_unchanged()
+    }
+
     fn command(&self, instance: Instance, cwd: &Path) -> io::Result<Command> {
         self.executable.command(instance, cwd)
     }
@@ -1279,6 +1283,21 @@ mod tests {
         assert!(ok.status.success());
         assert!(ok.stdout.starts_with(b"SIGNED_STAGING_ONLY sequence=41 "));
         assert_eq!(run("42").status.code(), Some(1));
+        let sibling = std::env::var_os("HZ_AUTH_FIXTURE_SIBLING").unwrap();
+        let installed = Command::new(&cli)
+            .args(["--installed-native-check", "41", &key_hex])
+            .args([&staged_manifest, &staged_signature, &ssdb_path, &auth_path])
+            .arg(deployment)
+            .arg(&state)
+            .arg(&connection)
+            .arg(sibling)
+            .args(["tenant", "classic"])
+            .output()
+            .unwrap();
+        assert_eq!(installed.status.code(), Some(1));
+        assert!(installed.stdout.is_empty());
+        assert!(installed.stderr.starts_with(b"INSTALLED_PREFLIGHT_REFUSED"));
+
         let sentinel_hex: String = collector_key
             .iter()
             .map(|byte| format!("{byte:02x}"))

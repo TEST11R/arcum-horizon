@@ -613,6 +613,43 @@ pub enum NativeCatalogueLayout {
     Membership,
 }
 
+pub struct NativeProvisioning<'a> {
+    pub ssdb: &'a Path,
+    pub auth: &'a Path,
+    pub auth_enrollment: &'a Path,
+    pub catalogue_enrollment: &'a Path,
+    pub tenant: Name,
+    pub layout: NativeCatalogueLayout,
+}
+
+impl NativeProvisioning<'_> {
+    pub fn check(self) -> Result<(), OpenError> {
+        offline_native_scope(
+            self.ssdb,
+            self.auth,
+            self.auth_enrollment,
+            self.catalogue_enrollment,
+            self.tenant,
+            self.layout,
+        )
+    }
+}
+
+/// Package and provisioning evidence together, without a launch receipt.
+/// The already verified ELF handles stay open while native scope is checked.
+pub fn installed_native_preflight(
+    paths: ReleasePaths<'_>,
+    release_key: &[u8; 32],
+    sequence: u64,
+    provisioning: NativeProvisioning<'_>,
+) -> Result<[u8; 32], OpenError> {
+    let packages = paths.check(release_key, sequence)?;
+    provisioning.check()?;
+    packages.ssdb.check_unchanged()?;
+    packages.auth.check_unchanged()?;
+    Ok(packages.release.manifest_digest())
+}
+
 /// Check only native provisioning while holding temporary cooperative
 /// scope locks. No signed package is admitted, no process is started and
 /// no native request is sent. Absence of sockets is not proof of no process.

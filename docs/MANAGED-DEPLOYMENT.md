@@ -486,3 +486,11 @@ An explicit operator-session close only releases the scope once shutdown
 was requested and completion is confirmed. An unknown process, unresolved
 endpoint or lost state scope returns the same session and its inspection
 rather than claiming a closed deployment. No stop is sent by close.
+
+`horizon-package-check --installed-native-check SEQUENCE KEY MANIFEST
+SIGNATURE SSDB_ELF AUTH_ELF SSDB_DIR AUTH_DIR AUTH_CONNECTION
+CATALOGUE_CONNECTION TENANT classic|membership` checks both the installed,
+root-controlled signed release and the offline native provisioning. It
+keeps verified package descriptors open during provisioning checks and
+does not fall back to private staging. Its output is preflight evidence
+only, not a startup or row test.

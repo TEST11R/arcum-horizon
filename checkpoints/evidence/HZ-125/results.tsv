@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	94 library, 1 CLI, 3 pinned fixtures including installed-vs-staged refusal; strict Clippy and 42 isolated TLS cases

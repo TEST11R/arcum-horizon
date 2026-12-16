@@ -98,33 +98,38 @@ fn bundle_usage() -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn native_scope(args: &[std::ffi::OsString]) -> ExitCode {
-    use horizon_central::deployment::NativeCatalogueLayout;
+fn scope_arguments(
+    args: &[std::ffi::OsString],
+) -> Option<horizon_central::deployment::NativeProvisioning<'_>> {
+    use horizon_central::deployment::{NativeCatalogueLayout, NativeProvisioning};
     use horizon_core::catalogue::Name;
     use std::path::Path;
-    let usage = || {
-        eprintln!("usage: horizon-package-check --native-scope-only SSDB_DIR AUTH_DIR AUTH_CONNECTION CATALOGUE_CONNECTION TENANT classic|membership");
-        ExitCode::from(2)
-    };
     let [ssdb, auth, auth_connection, catalogue_connection, tenant, layout] = args else {
-        return usage();
+        return None;
     };
-    let Some(tenant) = tenant.to_str().and_then(|value| Name::parse(value).ok()) else {
-        return usage();
+    let tenant = Name::parse(tenant.to_str()?).ok()?;
+    let layout = match layout.to_str()? {
+        "classic" => NativeCatalogueLayout::Classic,
+        "membership" => NativeCatalogueLayout::Membership,
+        _ => return None,
     };
-    let layout = match layout.to_str() {
-        Some("classic") => NativeCatalogueLayout::Classic,
-        Some("membership") => NativeCatalogueLayout::Membership,
-        _ => return usage(),
-    };
-    match horizon_central::deployment::offline_native_scope(
-        Path::new(ssdb),
-        Path::new(auth),
-        Path::new(auth_connection),
-        Path::new(catalogue_connection),
+    Some(NativeProvisioning {
+        ssdb: Path::new(ssdb),
+        auth: Path::new(auth),
+        auth_enrollment: Path::new(auth_connection),
+        catalogue_enrollment: Path::new(catalogue_connection),
         tenant,
         layout,
-    ) {
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn native_scope(args: &[std::ffi::OsString]) -> ExitCode {
+    let Some(scope) = scope_arguments(args) else {
+        eprintln!("usage: horizon-package-check --native-scope-only SSDB_DIR AUTH_DIR AUTH_CONNECTION CATALOGUE_CONNECTION TENANT classic|membership");
+        return ExitCode::from(2);
+    };
+    match scope.check() {
         Ok(()) => {
             println!("NATIVE_SCOPE_SHAPE_ONLY; NO PACKAGE, STARTUP OR ROW TEST");
             ExitCode::SUCCESS
@@ -137,8 +142,41 @@ fn native_scope(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn installed_native(args: &[std::ffi::OsString]) -> ExitCode {
+    let usage = || {
+        eprintln!("usage: horizon-package-check --installed-native-check SEQUENCE KEY MANIFEST SIGNATURE SSDB_ELF AUTH_ELF SSDB_DIR AUTH_DIR AUTH_CONNECTION CATALOGUE_CONNECTION TENANT classic|membership");
+        ExitCode::from(2)
+    };
+    let Some((pkg, scope)) = args.split_at_checked(6) else {
+        return usage();
+    };
+    let (Some((key, sequence, paths)), Some(scope)) = (arguments(pkg), scope_arguments(scope))
+    else {
+        return usage();
+    };
+    match horizon_central::deployment::installed_native_preflight(paths, &key, sequence, scope) {
+        Ok(digest) => {
+            print!("INSTALLED_PREFLIGHT_ONLY sequence={sequence} manifest_sha256=");
+            print_digest(digest);
+            println!("; NO STARTUP OR ROW TEST");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("INSTALLED_PREFLIGHT_REFUSED");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).take(12).collect();
+    let args: Vec<_> = std::env::args_os().skip(1).take(14).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--installed-native-check")
+    {
+        return installed_native(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "--native-scope-only") {
         return native_scope(&args[1..]);
     }
