@@ -22,6 +22,8 @@ pub mod domain_control;
 #[cfg(target_os = "linux")]
 pub mod gateway_admin;
 #[cfg(target_os = "linux")]
+pub mod gateway_budget;
+#[cfg(target_os = "linux")]
 pub mod gateway_ingress;
 #[cfg(target_os = "linux")]
 pub mod gateway_manifest;
