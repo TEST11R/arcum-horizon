@@ -197,3 +197,17 @@ the public enrollment metadata retained from the first client with that
 of the reopened client. A changed principal, scope, epoch or table binding
 halts the test before its second write. This is neither a signing-secret
 comparison nor an OS custody proof.
+
+### Standalone Auth negative startup proof (HZ-061)
+
+`scripts/test-native-auth-refusal.sh` accepts only locally supplied
+executables with the expected handoff digests. Use the pinned original Auth
+and SSDB-GRID builds and a sandbox that supports their disposable CLI work.
+For this pinned Auth revision, use Rust 1.95 for the match-guard syntax;
+Central and its pinned SSDB CLI were built separately with Rust 1.89.
+The fixture always supplies an explicit native connection; deliberately
+unusable, sealed or unavailable-custody inputs must exit with the expected
+diagnosis before listener startup. It checks that initial and repeat failure
+leave no local file-backed rack or workload socket. Only disposable Auth
+state is created. This proves neither positive native service startup
+nor a signed managed deployment, shutdown or rollback.

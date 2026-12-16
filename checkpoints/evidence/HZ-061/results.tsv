@@ -1,0 +1,13 @@
+stage	command	exit	result
+sync	authenticated GitHub ref and local tree	0	da3b95d4c3af38cb5817ca277fd6949589c16f34; 7f08621e9e845af5d1f268d9e34fd9acbdfb815e
+provenance	git hash-object; official Cargo source replacement with verified checksum manifest	0	43 Auth source/build inputs at 92272950898602ae463ea1f7c25468e409ca6694; 5 pinned libssdb inputs at 9ea2d177fe7bde688ddfee88789c6555005ae4fd; original Auth lock SHA256 a3b3bdc1ce3331a1346362d84195e6eaf289220b1732aa150fd97682ebaa1d9c
+first build	Rust 1.89 cargo build -p arcum-http --bin arcum-auth --locked	101	E0658 match guards; no change to original source; log SHA256 600c464b6aaa3085745d549f6d016c68fd1b263ec1f07c80e92e5ab732efd853
+toolchain	Rust 1.95 official release manifest and xz component hashes; edition 2021 guard probe	0	rustc 1.95.0 (59807616e 2026-04-14)
+Auth build	Rust 1.95 cargo build -p arcum-http --bin arcum-auth --locked --offline	0	Auth binary SHA256 1cb4ed65589314c0e742c8e5b33ce76eae9b9ff508a638568b87ca648c9d9983; log SHA256 56f3107d624d5f4e11571c7dae77300385b3fc078bc5a77bfec0e476ff227298
+SSDB fixture CLI	HZ-059 pinned compiled canonical CLI	0	SSDB c79369139058319d808599322df94fa7bd1aa439; SHA256 c6ed9392e1ab80ec6c050da08673ae8b2cf1edf33ee385deccfb64ed846721ef
+intermediate 1	stage-native Auth refusal fixture	0	1 exact negative cases; log SHA256 7021011f105647289794ed7e87e5d78eafe6f3e253b06a6abb39f8186d4eba49
+intermediate 2	stage-native Auth refusal fixture	0	2 exact negative cases; log SHA256 2ecc3c8f85faeb41b40b9315bc9b7984c642d3a459e96e7714fa489389ee46f7
+intermediate 3	stage-native Auth refusal fixture	0	3 exact negative cases; log SHA256 9353c4180c668ece95f5b8facaead8cb74bfb40a4f4a5d6fd51180dcb7ceebc6
+intermediate 4	stage-native Auth refusal fixture	0	4 exact negative cases; log SHA256 317ca8e3b9ce746b5b1911a63a7c1b84079e5613eaedfac6f80be17ebbfce165
+final	sh scripts/test-native-auth-refusal.sh	0	5 exact negative startups: absent, malformed, Vault, missing seed and retry; no fallback rack or socket; log SHA256 ee7796db825782e0359a0aa219b4003f5ba1426c54292990454069f52f64d3df
+runtime	not run	n/a	no positive server startup, row traffic, readiness, deployment or gate closure; 0/11

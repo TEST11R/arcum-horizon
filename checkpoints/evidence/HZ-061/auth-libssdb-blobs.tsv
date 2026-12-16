@@ -1,0 +1,5 @@
+2c7afa06fe79a1bb285d574ea6012c811a7f98b1	libssdb/Cargo.toml
+2196ddb3d8843f24770739912a04010e808a8fb5	libssdb/README.md
+c1effbafdd5bf8b7d605bf72a77c0b3e6dc950bc	libssdb/compat/catalog.json
+0bc4c74cf9db7f0724abfe7793da0a7eed7aa52e	libssdb/src/client.rs
+e51c91e51943a4c4b55b913d4e8338c4f979256c	libssdb/src/lib.rs

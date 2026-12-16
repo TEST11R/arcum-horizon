@@ -17,7 +17,7 @@ refuse() {
     connection=$2
     diagnosis=$3
     state="$work/$label"
-    mkdir "$state"
+    mkdir -p "$state"
     status=0
     env -i ARCUM_BIND=127.0.0.1:0 ARCUM_DATA="$state" \
         ARCUM_TRUST_DOMAIN=arcum.local ARCUM_ISSUER=https://arcum.local \
@@ -55,4 +55,10 @@ test "$private" = "$deployment/apps/primary/connection"
 # private signing path is ever supplied to the Auth process by this test.
 mv -- "$deployment/apps/primary/seed" "$work/withheld-seed"
 refuse signing-seed-missing "$private" "$unusable"
+test -s "$work/signing-seed-missing/keyring.json"
+ring_before=$(sha256sum < "$work/signing-seed-missing/keyring.json")
+refuse signing-seed-missing "$private" "$unusable"
+test "$(sha256sum < "$work/signing-seed-missing/keyring.json")" = "$ring_before"
+test -z "$(find "$work" -type s -print -quit)"
+echo "auth-native-refusal-restart-keeps-keyring-with-no-rack-or-socket"
 echo "HZ-AUTH-NATIVE-REFUSAL-PASS (negative startup only; no Auth listener)"

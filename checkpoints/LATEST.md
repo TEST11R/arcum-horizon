@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-060
+# Current checkpoint: HZ-061
 
-See [HZ-060](HZ-060.md) and [test evidence](evidence/HZ-060/results.tsv).
-Auth and native lab preflight check the exact chosen application's native
-descriptor, signing seed and socket together. No Auth or SSDB process
-started; no deployment. Formal acceptance remains 0/11.
+See [HZ-061](HZ-061.md) and [test evidence](evidence/HZ-061/results.tsv).
+The real pinned Arcum Auth executable refuses unavailable or sealed native
+custody, including after retry, without falling back or opening listeners.
+Actual service readiness and deployment are unverified. Acceptance: 0/11.
