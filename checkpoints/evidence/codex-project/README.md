@@ -540,3 +540,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: continue native recovery and H07/H08 authenticated Mini integration. Preserve fresh request IDs, the 16-row cap, exact versions, read-only before/after audit and unknown outcome handling. Live native services and Auth exchange remain unverified. Formal acceptance 0/11.
+
+## Candidate audit request history
+
+Canonical head `043758b532a53f91750a84db81156e8ad9fe92bf`, implementation `6666ea2a6f8047e5791f90fde833354d6d566e0f`. The in-memory migration snapshot reserves all candidate audit request IDs before opening or reading the candidate. Subsequent audits and backfill commits reject IDs used by any earlier candidate audit, in addition to the existing source and write ID checks. The conservative reservation also applies when opening fails. History lasts only for that snapshot and is not durable across process restarts; operators still need fresh IDs across sessions. Unknown mutations remain read-only and no cutover is enabled. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-store/src/migration_audit.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --schema-only` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 0, 72 store tests, strict client Clippy and four isolated pinned GRID engine tests. No listener.
+- `git diff --check` — 0.
+
+Next builder: test live native audit/replay behavior in an authorized lab and continue H07/H08 authenticated Mini handoff, worker isolation and receipt reconciliation. Preserve exact versions, 16-row limit, read-only audits and unknown outcomes. Formal acceptance 0/11.
