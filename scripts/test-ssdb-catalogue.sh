@@ -189,6 +189,19 @@ if [ "$mode" = --schema-only ]; then
         END { if (NR != 2 || !migrated) exit 1 }
     '
     echo "catalogue-offline-nullable-migration-keeps-table-identity-and-denies-cutover"
+    # The same shape checks also accept an alternate nullable column type.
+    # This is an offline descriptor boundary, not a way to certify schema.
+    alt=$("$SSDB_BIN" enroll "$db" offlinealt private)
+    "$SSDB_BIN" table "$db" offlinealt create horizon-services "!text" integer integer bytes integer boolean >/dev/null
+    alt_before=$("$probe" schema-legacy-shape "$alt")
+    "$SSDB_BIN" migrate "$db" offlinealt horizon-services "?integer" >/dev/null
+    alt_after=$("$probe" schema-migrated-shape "$alt")
+    printf '%s\n%s\n' "$alt_before" "$alt_after" | awk '
+        NR == 1 && NF == 2 { id = $1; rev = $2 }
+        NR == 2 && NF == 2 && $1 == id && $2 > rev { migrated = 1 }
+        END { if (NR != 2 || !migrated) exit 1 }
+    '
+    echo "catalogue-offline-text-and-integer-migrations-both-pass-descriptor-shape"
     ambiguous=$("$SSDB_BIN" enroll "$db" offlinemixed private)
     "$SSDB_BIN" table "$db" offlinemixed create horizon-services "!text" integer integer bytes integer boolean >/dev/null
     "$SSDB_BIN" table "$db" offlinemixed create horizon-members "!text" integer integer bytes integer boolean text >/dev/null
