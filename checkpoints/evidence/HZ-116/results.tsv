@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	88 library tests, 1 CLI; historical-exit and unknown-child observation; strict Clippy; 42 isolated TLS cases

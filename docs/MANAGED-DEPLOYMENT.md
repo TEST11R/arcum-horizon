@@ -436,3 +436,8 @@ Managed probe freshness includes the real time spent in the check.
 A slow result is refused if the probe budget elapsed before it was
 recorded. An Auth decision can still expire it sooner. This is a
 readiness boundary, not cancellation of I/O or automatic retry.
+
+`SignedDeployment::inspect_components` reports the observed process,
+effective readiness and last reaped exit separately for each component.
+A previous exit can appear alongside an unknown replacement. The
+snapshot is one local poll, not a durable record or proof of startup.

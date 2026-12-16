@@ -79,6 +79,16 @@ enum Slot {
     Owned(Box<Owned>),
 }
 
+/// One poll of the owned process slots. Historical exits are not current
+/// process state, and neither is a successful readiness probe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComponentInspection {
+    pub component: Component,
+    pub status: Status,
+    pub process: Process,
+    pub last_observed_exit: Option<(Instance, ExitStatus)>,
+}
+
 pub struct Supervisor {
     managed: Managed,
     slots: [Slot; 4],
@@ -162,6 +172,23 @@ impl Supervisor {
         let now_ms = self.advance_clock(now_ms);
         let found = self.observe_at(now_ms);
         self.managed.status(&found, now_ms)
+    }
+
+    /// Poll all slots once and report process state, effective readiness
+    /// and already reaped exits from the same observation.
+    pub fn inspect(&mut self, now_ms: u64) -> [ComponentInspection; 4] {
+        let now_ms = self.advance_clock(now_ms);
+        let found = self.observe_at(now_ms);
+        let statuses = self.managed.status(&found, now_ms);
+        Component::ALL.map(|component| {
+            let idx = component as usize;
+            ComponentInspection {
+                component,
+                status: statuses[idx],
+                process: found[idx].process,
+                last_observed_exit: self.last_exit[idx],
+            }
+        })
     }
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
@@ -585,7 +612,11 @@ mod tests {
             Err(io::Error::other("launch unknown"))
         });
         assert!(matches!(result, Err(Error::ActionOutcomeUnknown(_))));
-        assert_eq!(s.status(12)[0], Status::UnknownProcess);
+        let current = s.inspect(12)[0];
+        assert_eq!(current.status, Status::UnknownProcess);
+        assert_eq!(current.process, Process::Unknown);
+        assert_eq!(current.last_observed_exit.unwrap().0, old);
+        assert!(current.last_observed_exit.unwrap().1.success());
         assert!(s.observed_exit(Component::Ssdb, old).unwrap().success());
         assert!(s.plan(Goal::Run, 13).is_empty());
     }

@@ -21,7 +21,7 @@ use std::{
     process::ExitStatus,
 };
 
-pub use crate::supervisor::ShutdownProgress;
+pub use crate::supervisor::{ComponentInspection, ShutdownProgress};
 
 /// A request sent by a trusted adapter is distinct from an observed exit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,6 +249,12 @@ impl SignedDeployment {
     pub fn status(&mut self, now_ms: u64) -> [Status; 4] {
         let _ = self.check_scope();
         self.supervisor.status(now_ms)
+    }
+
+    /// Local operator view; it cannot start, stop or adopt a process.
+    pub fn inspect_components(&mut self, now_ms: u64) -> [ComponentInspection; 4] {
+        let _ = self.check_scope();
+        self.supervisor.inspect(now_ms)
     }
 
     pub fn plan(&mut self, goal: Goal, now_ms: u64) -> Vec<Action> {
