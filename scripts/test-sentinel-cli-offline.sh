@@ -10,3 +10,8 @@ version=$("$sentinel" version)
 test "$version" = 'arcum-sentinel 0.1.0
 ssdb-grid c79369139058319d808599322df94fa7bd1aa439'
 printf '%s\n' 'sentinel-version-and-engine-pin-verified'
+plan=$("$sentinel" plan)
+test "$plan" = 'placement HYBRID
+edge_ram_budget 33554432
+offer_bytes 20'
+printf '%s\n' 'sentinel-native-offer-and-bounded-edge-budget-verified'
