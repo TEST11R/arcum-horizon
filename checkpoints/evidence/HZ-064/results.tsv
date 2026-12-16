@@ -1,0 +1,12 @@
+check	exit	observed
+central-read	0	67 default Rust tests; three opt-in tests run separately; 42 loopback TLS cases; strict Clippy
+central-check	0	test collector_package::tests::requires_private_state_owned_by_the_service_uid ... ok
+central-check	0	test collector_process_tests::standalone_sentinel_is_not_a_collector_companion ... ok
+central-check	0	test components::tests::native_descriptor_auth_launch_environment ... ok
+central-check	0	test components::tests::native_descriptor_signed_package_pair ... ok
+central-log-sha256	0	c1cc485fff76b68d3dfdb6e89d0dd013d26ba538006eebc0b2fae58989c0e847
+sentinel-managed-feature	0	23 library tests, three lab CLI argument tests, strict Clippy and rustfmt
+signed-kernel-pipe	0	HZ-COLLECTOR-PIPE-PASS: independently signed kernel sample; cross-zone, stale, replay and wrong-scope requests denied
+sentinel-log-sha256	0	2a4530cfbab48021dec6fd6340cfc7f9052c17c0f38a0f46d374024691d9a556
+patch-and-shell-syntax	0	Git whitespace check and sh -n passed
+native-socket-persistence-or-managed-service	not-run	Sandbox-only; no listener, service restart, write, deployment or gate closure
