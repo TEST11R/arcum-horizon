@@ -106,3 +106,19 @@ delayed probes and backward polls cannot resurrect expired readiness. If a
 stop adapter returns an error, polling reports the unconfirmed request for that
 exact invocation while it survives. That state never permits a second stop
 request; only observed exit advances the dependency shutdown.
+
+### Central workforce eligibility
+
+The advisory calculation in `horizon-core::workforce` ports the v3.7
+`arcum-workers-v9/server.py` rank matrix, 120-second heartbeat upper bound,
+three-active-lease ceiling, duplicate check and exact existing lease check.
+The owner concurrency limit can lower the ceiling. Workload classes and
+named capabilities are checked separately. A future heartbeat, external
+boundary, Sentinel definition or missing artifact digest fails closed.
+
+The caller must supply fresh, independently verified approval, worker and
+application data and a complete consistent worker lease snapshot. The
+calculation cannot establish their provenance or reserve a slot. Its
+result is advisory. H07 still requires signed package verification, live
+Auth and owner authority, atomic idempotent assignment and revocation
+under SSDB-GRID, resource enforcement, worker isolation and receipts.
