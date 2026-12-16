@@ -105,6 +105,41 @@ impl Store {
         )
     }
 
+    /// Atomically tombstone the exact active version and reserve the same
+    /// app-wide nonce used by publication. Preserve the stored manifest.
+    pub fn commit_withdrawal(
+        &self,
+        request_id: [u8; 16],
+        current: &Stored,
+        nonce_row: NonZeroU64,
+        withdrawal: &Publication<'_>,
+    ) -> Result<u64, Error> {
+        let entry = BatchEntry {
+            target: Target::Revise(current),
+            nonce_row,
+            publication: withdrawal,
+            manifest: &current.manifest,
+        };
+        let entries = [entry];
+        let prepared = prepare_batch(&self.tenant, &self.origin, &entries)?;
+        let [row] = prepared.as_slice() else {
+            return Err(Error::Rejected);
+        };
+        let tombstone = values(
+            &row.service,
+            withdrawal.revision,
+            &current.manifest,
+            &row.encoded,
+            false,
+        );
+        let receipt = receipt_values(&row.receipt, withdrawal);
+        let changes = ordered_changes(row.row, row.version, nonce_row, &tombstone, &receipt)?;
+        mutation(
+            self.session
+                .submit(request_id, &Operation::Commit { changes: &changes }),
+        )
+    }
+
     /// Independent read only. A result does not grant permission to replay
     /// or establish that the service is still active at that revision.
     pub fn inspect_publication(
