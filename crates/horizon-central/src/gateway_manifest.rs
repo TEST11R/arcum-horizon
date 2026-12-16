@@ -127,3 +127,48 @@ fn field(hash: &mut Context, value: &str) {
     hash.update(&(value.len() as u16).to_be_bytes());
     hash.update(value.as_bytes());
 }
+
+const APPROVAL_DOMAIN: &[u8; 8] = b"HZGAPR01";
+pub const APPROVAL_LEN: usize = 40;
+
+impl RouteManifest {
+    /// Exact record for a separately provisioned route-configuration approver.
+    pub fn approval_record(&self) -> Result<[u8; APPROVAL_LEN], Error> {
+        let mut record = [0; APPROVAL_LEN];
+        record[..8].copy_from_slice(APPROVAL_DOMAIN);
+        record[8..].copy_from_slice(&self.digest()?);
+        Ok(record)
+    }
+}
+
+/// Signature evidence only. It does not prove a current native publication,
+/// domain ownership, backend readiness or application access.
+pub struct ApprovedManifest<'a> {
+    manifest: &'a RouteManifest,
+    digest: [u8; 32],
+}
+
+impl<'a> ApprovedManifest<'a> {
+    pub fn verify(
+        manifest: &'a RouteManifest,
+        pinned_approval_key: &[u8; 32],
+        signature: &[u8],
+    ) -> Result<Self, Error> {
+        let record = manifest.approval_record()?;
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pinned_approval_key)
+            .verify(&record, signature)
+            .map_err(|_| Error::BadSignature)?;
+        Ok(Self {
+            manifest,
+            digest: record[8..].try_into().unwrap(),
+        })
+    }
+
+    pub fn manifest(&self) -> &'a RouteManifest {
+        self.manifest
+    }
+
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+}
