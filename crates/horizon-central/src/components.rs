@@ -846,6 +846,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires exact independently built Auth and SSDB packages in a disposable lab"]
+    fn native_descriptor_signed_package_pair() {
+        use crate::release::fixture_release;
+
+        fn package(name: &str) -> (PathBuf, [u8; 32]) {
+            let path = PathBuf::from(std::env::var_os(name).unwrap());
+            let mut file = File::open(&path).unwrap();
+            let mut digest = Sha256::new();
+            let _size = io::copy(&mut file, &mut digest).unwrap();
+            (path, digest.finalize().into())
+        }
+
+        let (ssdb_path, ssdb_digest) = package("HZ_SIGNATURE_FIXTURE_SSDB_BIN");
+        let (auth_path, auth_digest) = package("HZ_SIGNATURE_FIXTURE_AUTH_BIN");
+        let (manifest, signature, key) = fixture_release(41, ssdb_digest, auth_digest);
+        let release = VerifiedRelease::verify(&manifest, &signature, &key, 41).unwrap();
+        let signed_binary = |path: &Path, role| {
+            PackageBinary::verify_handle(File::open(path).unwrap(), release.digest(role), role)
+        };
+        assert!(signed_binary(&ssdb_path, PackageRole::Ssdb).is_ok());
+        assert!(signed_binary(&auth_path, PackageRole::Auth).is_ok());
+        assert!(signed_binary(&ssdb_path, PackageRole::Auth).is_err());
+        assert!(signed_binary(&auth_path, PackageRole::Ssdb).is_err());
+    }
+
+    #[test]
     fn private_auth_descriptor_stays_inside_the_owned_deployment_on_launch() {
         use std::os::unix::fs::{symlink, PermissionsExt};
 
