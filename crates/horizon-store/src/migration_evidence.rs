@@ -99,7 +99,8 @@ impl AuditCommitment {
     }
 
     /// Recheck the local inhibitor before opening and before each native
-    /// query. This never interrupts an operation already in flight and
+    /// query, on capture completion and before returning the comparison.
+    /// This never interrupts an operation already in flight and
     /// never returns a partial comparison.
     pub fn verify_candidate_while(
         &self,
@@ -115,7 +116,11 @@ impl AuditCommitment {
         let binding = audit_binding(&session)?;
         self.check_binding(tenant, binding)?;
         let candidate = capture_native_while(tenant, &session, ids, &CANDIDATE_COLUMNS, allowed)?;
-        self.compare(tenant, binding, &candidate)
+        let result = self.compare(tenant, binding, &candidate)?;
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        Ok(result)
     }
 
     fn check_binding(&self, tenant: &Name, binding: AuditBinding) -> Result<(), Error> {

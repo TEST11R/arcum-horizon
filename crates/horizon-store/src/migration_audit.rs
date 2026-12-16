@@ -504,6 +504,11 @@ fn capture(
             {
                 return Err(Error::Rejected);
             }
+            // A final native read may have returned after the operator's
+            // window closed. A complete page is not permission to disclose it.
+            if !allowed() {
+                return Err(Error::Rejected);
+            }
             return Ok(Captured {
                 generation,
                 rows,
@@ -744,6 +749,30 @@ mod tests {
             assert!(matches!(result, Err(Error::Rejected)));
             assert_eq!(spent.get(), budget);
         }
+    }
+
+    #[test]
+    fn capture_does_not_disclose_a_terminal_page_after_budget_revocation() {
+        use std::cell::Cell;
+        let allowed = Cell::new(true);
+        let page = Cell::new(0);
+        let result = capture(
+            &tenant(),
+            &ids(),
+            &|| allowed.get(),
+            |_, active| Ok((9, u16::from(active))),
+            |_, _| {
+                page.set(page.get() + 1);
+                allowed.set(false);
+                Ok(ProjectedPage {
+                    generation: 9,
+                    next_after: None,
+                    rows: vec![service(true)],
+                })
+            },
+        );
+        assert!(matches!(result, Err(Error::Rejected)));
+        assert_eq!(page.get(), 1);
     }
 
     #[test]

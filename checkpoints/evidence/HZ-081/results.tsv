@@ -1,0 +1,2 @@
+check	exit	observed
+sh scripts/test-ssdb-catalogue.sh --compile-only	0	55 store tests; strict Clippy; terminal page revocation withholds capture

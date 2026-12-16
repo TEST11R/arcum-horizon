@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-080
+# Current checkpoint: HZ-081
 
-See [HZ-080](HZ-080.md) and [evidence](evidence/HZ-080/results.tsv).
-Central package proofs require exact digests on the executable copies.
-No native data path or deployment qualification; acceptance 0/11.
+See [HZ-081](HZ-081.md) and [evidence](evidence/HZ-081/results.tsv).
+Read-only migration audits withhold completed results after revocation.
+No live native data path or deployment qualification; acceptance 0/11.
