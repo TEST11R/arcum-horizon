@@ -273,12 +273,16 @@ impl SignedDeployment {
         progress
     }
 
-    /// Advance at most one eligible signed stop request. If the result is
-    /// ambiguous, observe before doing anything further: the supervisor
-    /// never offers the same invocation's stop again automatically.
-    pub fn advance_shutdown(&mut self, now_ms: u64) -> Result<ShutdownAdvance, supervisor::Error> {
+    /// Observe shutdown unless the operator selects one exact eligible
+    /// instance. If eligibility changes, do not stop a different process.
+    /// An ambiguous result cannot be retried automatically.
+    pub fn advance_shutdown(
+        &mut self,
+        expected: Option<(Component, Instance)>,
+        now_ms: u64,
+    ) -> Result<ShutdownAdvance, supervisor::Error> {
         let progress = self.shutdown_progress(now_ms);
-        dispatch_shutdown(progress, |component, instance| match component {
+        dispatch_shutdown(progress, expected, |component, instance| match component {
             Component::Auth => self.request_auth_termination(instance, now_ms),
             Component::Ssdb => self.request_ssdb_stop(instance, now_ms),
             _ => Err(supervisor::Error::NotAllowed),
@@ -344,8 +348,15 @@ fn require_launch_offer(
 
 fn dispatch_shutdown(
     progress: ShutdownProgress,
+    expected: Option<(Component, Instance)>,
     stop: impl FnOnce(Component, Instance) -> Result<(), supervisor::Error>,
 ) -> Result<ShutdownAdvance, supervisor::Error> {
+    let Some((component, instance)) = expected else {
+        return Ok(ShutdownAdvance::Observed(progress));
+    };
+    if progress != ShutdownProgress::StopEligible(component, instance) {
+        return Err(supervisor::Error::StaleInstance);
+    }
     match progress {
         ShutdownProgress::StopEligible(
             component @ (Component::Auth | Component::Ssdb),
@@ -463,7 +474,7 @@ mod tests {
             ShutdownProgress::Complete,
         ] {
             assert_eq!(
-                dispatch_shutdown(observation, |_, _| panic!(
+                dispatch_shutdown(observation, None, |_, _| panic!(
                     "observations do not signal a process"
                 ))
                 .unwrap(),
@@ -474,6 +485,7 @@ mod tests {
             assert_eq!(
                 dispatch_shutdown(
                     ShutdownProgress::StopEligible(component, instance),
+                    Some((component, instance)),
                     |got, owned| {
                         assert_eq!(got, component);
                         assert_eq!(owned, instance);
@@ -487,6 +499,7 @@ mod tests {
         assert!(matches!(
             dispatch_shutdown(
                 ShutdownProgress::StopEligible(Component::Sentinel, instance),
+                Some((Component::Sentinel, instance)),
                 |_, _| { panic!("the signed two-component deployment cannot stop Sentinel") }
             ),
             Err(supervisor::Error::NotAllowed)
@@ -494,6 +507,7 @@ mod tests {
         assert!(matches!(
             dispatch_shutdown(
                 ShutdownProgress::StopEligible(Component::Auth, instance),
+                Some((Component::Auth, instance)),
                 |_, _| {
                     Err(supervisor::Error::ActionOutcomeUnknown(io::Error::other(
                         "ambiguous stop",
@@ -502,6 +516,36 @@ mod tests {
             ),
             Err(supervisor::Error::ActionOutcomeUnknown(_))
         ));
+    }
+
+    #[test]
+    fn stop_consent_does_not_transfer_to_provider_or_replacement() {
+        let old = Instance {
+            digest: [7; 32],
+            run_id: std::num::NonZeroU128::MIN,
+        };
+        let new = Instance {
+            run_id: std::num::NonZeroU128::new(2).unwrap(),
+            ..old
+        };
+        for progress in [
+            ShutdownProgress::StopEligible(Component::Ssdb, old),
+            ShutdownProgress::StopEligible(Component::Auth, new),
+            ShutdownProgress::WaitingForExit,
+            ShutdownProgress::Complete,
+        ] {
+            assert!(matches!(
+                dispatch_shutdown(progress, Some((Component::Auth, old)), |_, _| {
+                    panic!("stale consent must not signal")
+                }),
+                Err(supervisor::Error::StaleInstance)
+            ));
+            assert_eq!(
+                dispatch_shutdown(progress, None, |_, _| panic!("observe must not signal"))
+                    .unwrap(),
+                ShutdownAdvance::Observed(progress)
+            );
+        }
     }
 
     #[test]

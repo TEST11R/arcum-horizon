@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-091
+# Current checkpoint: HZ-092
 
-See [HZ-091](HZ-091.md) and [evidence](evidence/HZ-091/results.tsv).
-Require explicit approval for the current launch target.
+See [HZ-092](HZ-092.md) and [evidence](evidence/HZ-092/results.tsv).
+Bind stop consent to the exact owned invocation.
 No deployment; formal acceptance 0/11.

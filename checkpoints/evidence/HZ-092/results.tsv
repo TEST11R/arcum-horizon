@@ -1,0 +1,2 @@
+check	exit	observed
+scripts/test-central-read.sh	0	76 Rust library, 1 CLI; three optional package fixtures not requested; strict Clippy; 42 isolated TLS cases

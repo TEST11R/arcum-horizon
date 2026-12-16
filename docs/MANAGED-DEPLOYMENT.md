@@ -296,3 +296,8 @@ different offer cannot be applied. The returned invocation tracks an owned
 child; native canaries are still required before reporting readiness. This
 API is local operator code, not a daemon, remote command service, or
 automatic retry loop.
+
+Pass `None` to `advance_shutdown` to observe without sending a signal.
+Apply a stop only by selecting the exact component and invocation shown
+by shutdown progress. If that invocation exits or a different component
+becomes eligible, the old approval cannot authorize the next stop.
