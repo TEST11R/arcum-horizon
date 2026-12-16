@@ -676,3 +676,12 @@ generation, selected sequence and manifest, and previous high-water
 sequence. An approved downgrade preserves that high water. A later
 ordinary upgrade cannot replay an already-seen version, even if it is
 newer than the currently rolled-back version.
+
+The offline selector rehearsal writes only `sandbox-selection.record` in
+an explicitly chosen private sandbox directory. It holds a directory
+lock, rejects a stale generation, syncs the temporary record, atomically
+renames it, and syncs the containing directory. An ambiguous sync result
+must be reconciled by reading the existing record, never blind replay.
+No production runtime consumes this selector. Cooperative locking does not
+protect against another program with direct write access to that directory;
+a production anti-rollback anchor remains separate.
