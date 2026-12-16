@@ -286,6 +286,19 @@ impl Store {
         }))
     }
 
+    /// Read only the positive revision of the current opt-in batch fence.
+    /// No fence is absence, not revision zero or an empty service catalogue.
+    /// This is an exact private lookup; it never scans service/receipt rows.
+    pub fn read_fenced_revision(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        app: &AppKey,
+    ) -> Result<Option<i64>, Error> {
+        self.read_app_revision(locate_id, read_id, app)
+            .map(|stored| stored.map(|row| row.revision))
+    }
+
     /// An immutable historical receipt does not prove that a fence is still
     /// current, and never authorizes mutation or replay.
     pub fn inspect_batch_revision(
@@ -657,6 +670,55 @@ mod tests {
             let row = values("key", 2, &manifest, &encoded, effect.active());
             assert!(matches!(row[5], ScalarRef::Boolean(value) if value == expected));
         }
+    }
+
+    #[test]
+    fn current_revision_requires_exact_marker_key_and_valid_schema() {
+        let service = service();
+        let tenant = &service.app.zone.tenant;
+        let revision = AppRevision {
+            app: &service.app,
+            revision: 17,
+            digest: [8; 32],
+        };
+        let (key, receipt) = revision_keys(tenant, &revision).unwrap();
+        let scalars = |value: &str, revision, digest: Vec<u8>| {
+            [
+                Scalar::Text(value.to_owned()),
+                Scalar::Integer(revision),
+                Scalar::Integer(0),
+                Scalar::Bytes(digest),
+                Scalar::Integer(0),
+                Scalar::Boolean(false),
+            ]
+        };
+        assert_eq!(
+            decode_revision(&key, &scalars(&key, 17, vec![8; 32])),
+            Ok((17, [8; 32]))
+        );
+        assert_eq!(
+            decode_revision(&key, &scalars(&receipt, 17, vec![8; 32])),
+            Err(Error::Schema)
+        );
+        assert_eq!(
+            decode_revision(&key, &scalars(&key, 0, vec![8; 32])),
+            Err(Error::Schema)
+        );
+        assert_eq!(
+            decode_revision(&key, &scalars(&key, 17, vec![0; 32])),
+            Err(Error::Schema)
+        );
+        assert_eq!(
+            decode_revision(&key, &scalars(&key, 17, vec![8; 31])),
+            Err(Error::Schema)
+        );
+        assert_eq!(
+            app_revision_key(&Name::parse("other").unwrap(), &service.app),
+            Err(Error::Scope)
+        );
+        let mut other = service.app.clone();
+        other.deployment = Name::parse("new").unwrap();
+        assert_ne!(app_revision_key(tenant, &other).unwrap(), key);
     }
 
     #[test]
