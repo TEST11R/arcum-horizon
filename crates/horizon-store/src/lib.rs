@@ -843,6 +843,26 @@ mod tests {
         assert!(
             encode_request(&endpoint, [1; 16], &Operation::Commit { changes: &changes }).is_err()
         );
+        let update = |version| Change::Update {
+            row: 7,
+            version,
+            values: &values,
+        };
+        let changed = [update(0x0102_0304_0506_0708)];
+        let frame =
+            encode_request(&endpoint, [2; 16], &Operation::Commit { changes: &changed }).unwrap();
+        let header = 5 + 1 + 16 * 4 + 8;
+        assert_eq!(frame[header], 1);
+        assert_eq!(frame[header + 1], 3);
+        assert_eq!(&frame[header + 2..header + 10], &7u64.to_be_bytes());
+        assert_eq!(
+            &frame[header + 10..header + 18],
+            &0x0102_0304_0506_0708u64.to_be_bytes()
+        );
+        let invalid = [update(0)];
+        assert!(
+            encode_request(&endpoint, [2; 16], &Operation::Commit { changes: &invalid }).is_err()
+        );
     }
 
     #[test]
