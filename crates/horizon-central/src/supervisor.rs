@@ -7,7 +7,7 @@ use std::{
     io,
     num::NonZeroU128,
     process::{Child, ExitStatus},
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Debug)]
@@ -68,6 +68,7 @@ struct Owned {
     instance: Instance,
     probe: Option<Probe>,
     probe_deadline: Option<ProbeDeadline>,
+    pending_probe_start: Option<Instant>,
     last_probe_ms: Option<u64>,
     stop: StopState,
 }
@@ -75,7 +76,7 @@ struct Owned {
 enum Slot {
     Stopped,
     Unknown,
-    Owned(Owned),
+    Owned(Box<Owned>),
 }
 
 pub struct Supervisor {
@@ -210,14 +211,15 @@ impl Supervisor {
         self.last_exit[component as usize] = None;
         self.slots[component as usize] = Slot::Unknown;
         let child = launch_verified(component, instance).map_err(Error::ActionOutcomeUnknown)?;
-        self.slots[component as usize] = Slot::Owned(Owned {
+        self.slots[component as usize] = Slot::Owned(Box::new(Owned {
             child,
             instance,
             probe: None,
             probe_deadline: None,
+            pending_probe_start: None,
             last_probe_ms: None,
             stop: StopState::NotRequested,
-        });
+        }));
         Ok(instance)
     }
 
@@ -242,6 +244,7 @@ impl Supervisor {
             return Err(Error::StaleInstance);
         }
         owned.probe = None;
+        owned.pending_probe_start = None;
         self.clear_dependent_probes(component);
         Ok(())
     }
@@ -274,6 +277,9 @@ impl Supervisor {
             return Err(Error::NotAllowed);
         }
         self.invalidate_probe(component, instance)?;
+        if let Slot::Owned(owned) = &mut self.slots[component as usize] {
+            owned.pending_probe_start = Some(Instant::now());
+        }
         self.advance_clock(measured_at_ms);
         Ok(())
     }
@@ -351,6 +357,23 @@ impl Supervisor {
         }) {
             return Err(Error::NotAllowed);
         }
+        let deadline = match owned.pending_probe_start.take() {
+            Some(started) => {
+                let fresh_until = started
+                    .checked_add(Duration::from_millis(self.managed.max_probe_age_ms()))
+                    .ok_or(Error::StaleInstance)?;
+                let limit = ProbeDeadline {
+                    monotonic: deadline
+                        .map_or(fresh_until, |bound| bound.monotonic.min(fresh_until)),
+                    wall: deadline.and_then(|bound| bound.wall),
+                };
+                if limit.expired(Instant::now(), SystemTime::now()) {
+                    return Err(Error::StaleInstance);
+                }
+                Some(limit)
+            }
+            None => deadline,
+        };
         self.clock_floor_ms = probe.measured_at_ms;
         owned.last_probe_ms = Some(probe.measured_at_ms);
         owned.probe = Some(probe);
@@ -543,6 +566,38 @@ mod tests {
         assert!(deadline.expired(now, validity));
         assert!(deadline.expired(now + remaining, wall - Duration::from_secs(1)));
         assert!(ProbeDeadline::for_authorization(now, validity, validity).is_none());
+    }
+
+    #[test]
+    fn a_slow_probe_cannot_publish_fresh_readiness_after_its_budget() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        let ssdb = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        s.begin_probe(Component::Ssdb, ssdb, 11).unwrap();
+        let Slot::Owned(owned) = &mut s.slots[0] else {
+            panic!("lost fixture")
+        };
+        owned.pending_probe_start = Some(Instant::now() - Duration::from_secs(1));
+        assert!(matches!(
+            s.record_probe(
+                Component::Ssdb,
+                Probe {
+                    instance: ssdb,
+                    measured_at_ms: 11,
+                    evidence: Evidence::Ssdb {
+                        native_round_trip: true
+                    },
+                }
+            ),
+            Err(Error::StaleInstance)
+        ));
+        assert_eq!(s.status(11)[0], Status::AwaitingFreshProbe);
+        let Slot::Owned(owned) = &mut s.slots[0] else {
+            panic!("lost fixture")
+        };
+        close_pipe(&mut owned.child).unwrap();
+        assert!(owned.child.wait().unwrap().success());
     }
 
     #[test]

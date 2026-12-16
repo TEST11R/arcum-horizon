@@ -1,0 +1,3 @@
+check	exit	observed
+scripts/test-central-read.sh initial run	101	strict Clippy reported the expanded owned slot; boxed the owned variant
+scripts/test-central-read.sh	0	87 library and 1 CLI; slow readiness result refused, strict Clippy and 42 isolated TLS cases

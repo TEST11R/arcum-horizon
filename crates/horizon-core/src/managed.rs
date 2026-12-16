@@ -166,6 +166,11 @@ impl Managed {
         })
     }
 
+    /// Maximum age of readiness evidence measured from the start of its probe.
+    pub fn max_probe_age_ms(&self) -> u64 {
+        self.max_probe_age_ms
+    }
+
     pub fn digest(&self, component: Component) -> Option<[u8; 32]> {
         self.digests[component as usize]
     }

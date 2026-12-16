@@ -430,3 +430,8 @@ the existing path or assert that an earlier instance stopped.
 refusal category (scope, launch order, enrollment or endpoint) or
 eligibility. It starts nothing and reveals no private path. The separate
 approval call repeats that diagnosis before routing to a signed adapter.
+
+Managed probe freshness includes the real time spent in the check.
+A slow result is refused if the probe budget elapsed before it was
+recorded. An Auth decision can still expire it sooner. This is a
+readiness boundary, not cancellation of I/O or automatic retry.
