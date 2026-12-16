@@ -214,13 +214,13 @@ impl BoundedRequest {
 
     pub fn bind_publication<'a>(
         self,
-        published: &'a crate::gateway_manifest::PublishedConfig<'a>,
+        published: &crate::gateway_manifest::PublishedConfig<'a>,
         now_ms: u64,
     ) -> Result<PublishedRequest<'a>, Error> {
         check_publication(&self, published, now_ms)?;
         Ok(PublishedRequest {
             bounded: self,
-            published,
+            published: published.clone(),
         })
     }
 
@@ -262,7 +262,7 @@ fn check_publication(
 /// This is still only local input to Sentinel advice, not forwarding access.
 pub struct PublishedRequest<'a> {
     bounded: BoundedRequest,
-    published: &'a crate::gateway_manifest::PublishedConfig<'a>,
+    published: crate::gateway_manifest::PublishedConfig<'a>,
 }
 
 impl PublishedRequest<'_> {
@@ -277,9 +277,9 @@ impl PublishedRequest<'_> {
         ),
         Error,
     > {
-        check_publication(&self.bounded, self.published, now_ms)?;
+        check_publication(&self.bounded, &self.published, now_ms)?;
         let (key, ingress) = self.bounded.candidate_inputs(now_ms)?;
-        Ok((self.published, key, ingress))
+        Ok((&self.published, key, ingress))
     }
 }
 

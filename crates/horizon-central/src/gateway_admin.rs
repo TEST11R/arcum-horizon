@@ -2,6 +2,7 @@
 //! metadata commits do not enable public serving or application execution.
 use crate::{
     domain_control::VerifiedDomainControl,
+    gateway_ingress::{CheckedHead, PublishedRequest},
     gateway_manifest::{ApprovedManifest, PublishedConfig},
     gateway_scope::{domain_scope, route_scope},
 };
@@ -271,6 +272,30 @@ impl GatewayAdmin {
                 .map_err(|_| Error::Denied)?;
             Ok(published)
         })
+    }
+
+    /// Bind the already parsed head to an authorized native observation.
+    /// This orchestration does not perform backend access or forwarding.
+    pub fn bind_checked_request<'a>(
+        &self,
+        caller: Caller<'_>,
+        approved: &ApprovedManifest<'a>,
+        head: CheckedHead,
+        received_at_ms: u64,
+        counted_body_bytes: u64,
+    ) -> Result<PublishedRequest<'a>, Error> {
+        let bounded = head
+            .check_manifest(
+                approved.manifest(),
+                received_at_ms,
+                wall_ms()?,
+                counted_body_bytes,
+            )
+            .map_err(|_| Error::Denied)?;
+        let publication = self.read_published(caller, approved)?;
+        bounded
+            .bind_publication(&publication, wall_ms()?)
+            .map_err(|_| Error::Denied)
     }
 
     fn domain_binding(

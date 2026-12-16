@@ -178,6 +178,7 @@ impl<'a> ApprovedManifest<'a> {
 /// A readback observation, not a bearer capability. The caller must use an
 /// independently authorized, fresh native read immediately before relying
 /// on it, and must still check transport policy, health and application access.
+#[derive(Clone)]
 pub struct PublishedConfig<'a> {
     approved: &'a RouteManifest,
     digest: [u8; 32],
