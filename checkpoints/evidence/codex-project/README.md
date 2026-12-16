@@ -192,3 +192,16 @@ placement checks without starting services or allowing execution. The
 operator still supplies current zone and key custody. Preserve the no-retry
 rule, test the missing live paths only in a permitted lab, and keep all
 formal gates open pending evidence. No deployment. Formal score 0/11.
+
+## Workforce receipt reconciliation after HZ-141
+
+Source parent `1c0c664f3da083de4d983ad03cfd395ac2ded5d0`, implementation `6bda0bfc309f60a8120e341420614fd1d2c15ee0`. Explicit readback distinguishes unresolved, recorded, and revoked historical accounting. It does not grant dispatch rights or replay writes. Pinned Mini `2366bee760597e47dd683b11d387522b5d18d7a5` and SSDB `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env` and actual exit codes:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 15 tests.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline --all-targets -- -D warnings` — 0.
+- `git diff --check` — 0.
+
+Continuation: implement authenticated Central-to-Mini handoff, worker isolation and live revocation denial using pinned upstream contracts. Verify actual receipt readback and uncertainty against native services in an authorized environment; this sandbox denies the listener. No formal gate was evaluated, score 0/11.
