@@ -5,7 +5,7 @@ use super::{
     ScalarRef, Session,
 };
 use horizon_core::{
-    advisory::{IntentBinding, WorkerClass},
+    advisory::{evaluate_policy, Denial, IntentBinding, RegionalSnapshot, WorkerClass},
     catalogue::{Name, ZoneKey},
 };
 use libssdb::client::{decode_scalars, Operation};
@@ -37,6 +37,62 @@ pub struct Receipt<'a> {
     pub region_key: [u8; 32],
     pub admitted_at_seconds: u64,
     pub decision: RecordedDecision,
+}
+
+/// Evidence constructed from a trusted current snapshot, never from a
+/// caller-provided decision. It does not authenticate the snapshot or grant
+/// transport, dispatch, or disclosure.
+pub struct PreparedAdvisory<'a> {
+    receipt: Receipt<'a>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdvisoryPreparationError {
+    InvalidNonce,
+    InvalidTime,
+    Policy(Denial),
+}
+
+pub fn prepare_advisory<'a>(
+    intent: &'a IntentBinding,
+    admission_nonce: [u8; 16],
+    authenticated_region_key: [u8; 32],
+    snapshot: RegionalSnapshot<'_>,
+    now: u64,
+) -> Result<PreparedAdvisory<'a>, AdvisoryPreparationError> {
+    if admission_nonce == [0; 16] {
+        return Err(AdvisoryPreparationError::InvalidNonce);
+    }
+    if !(1..=i64::MAX as u64).contains(&now) {
+        return Err(AdvisoryPreparationError::InvalidTime);
+    }
+    let app = snapshot.current_app_key;
+    let decision = match evaluate_policy(intent, authenticated_region_key, snapshot, now) {
+        Ok(_) => RecordedDecision::PolicyEligibleAdvisory,
+        Err(Denial::WorkerNotReady) => RecordedDecision::WorkerNotReady,
+        Err(other) => return Err(AdvisoryPreparationError::Policy(other)),
+    };
+    let application_key = app.ok_or(AdvisoryPreparationError::Policy(
+        Denial::ApplicationIdentity,
+    ))?;
+    Ok(PreparedAdvisory {
+        receipt: Receipt {
+            admission_nonce,
+            intent,
+            application_key,
+            region_key: authenticated_region_key,
+            admitted_at_seconds: now,
+            decision,
+        },
+    })
+}
+
+impl PreparedAdvisory<'_> {
+    /// Exact receipt for reconciliation. Seeing a prepared receipt does not
+    /// establish a native write, and a historical match does not reissue it.
+    pub fn receipt(&self) -> &Receipt<'_> {
+        &self.receipt
+    }
 }
 
 pub struct Journal {
@@ -247,6 +303,75 @@ mod tests {
             admitted_at_seconds: 123,
             decision: RecordedDecision::PolicyEligibleAdvisory,
         }
+    }
+
+    #[test]
+    fn archived_regional_advisory_distinguishes_not_ready_from_rejected() {
+        use horizon_core::{
+            advisory::{CurrentGrant, CurrentService, CurrentWorker, RecordedIntent},
+            catalogue::Protocol,
+        };
+        let b = binding();
+        let stored = RecordedIntent {
+            binding: b.clone(),
+            app_key: [7; 32],
+            created_at_seconds: 100,
+            payload_bytes: 64,
+            eligible: true,
+        };
+        let operations = [b.scope.operation.clone()].into_iter().collect();
+        let snapshot = |ready| RegionalSnapshot {
+            current_app_key: Some(stored.app_key),
+            destination: &b.scope.destination,
+            current_region_key: Some([8; 32]),
+            intent: Some(&stored),
+            service: Some(CurrentService {
+                key: &b.scope.service,
+                operations: &operations,
+                protocol: Protocol::Http,
+                revision: b.catalogue_revision,
+                max_payload_bytes: 64,
+            }),
+            grant: Some(CurrentGrant {
+                scope: &b.scope,
+                revision: b.grant_revision,
+                active: true,
+            }),
+            worker: Some(CurrentWorker {
+                scope: &b.scope,
+                worker: &b.worker,
+                workflow_revision: b.workflow_revision,
+                ready,
+            }),
+        };
+        let prepare = |ready, now| prepare_advisory(&b, [5; 16], [8; 32], snapshot(ready), now);
+        let ready = prepare(true, 144).unwrap();
+        let denied = prepare(false, 144).unwrap();
+        assert_eq!(
+            ready.receipt().decision,
+            RecordedDecision::PolicyEligibleAdvisory
+        );
+        assert_eq!(denied.receipt().decision, RecordedDecision::WorkerNotReady);
+        assert_eq!(ready.receipt().application_key, stored.app_key);
+        let tenant = &b.scope.destination.tenant;
+        let (key, evidence) = material(tenant, ready.receipt()).unwrap();
+        let (same, changed) = material(tenant, denied.receipt()).unwrap();
+        assert_eq!(key, same);
+        assert_ne!(evidence, changed);
+        assert!(matches!(
+            prepare(false, 145),
+            Err(AdvisoryPreparationError::Policy(Denial::IntentTime))
+        ));
+        let mut changed = snapshot(false);
+        changed.grant.as_mut().unwrap().active = false;
+        assert!(matches!(
+            prepare_advisory(&b, [5; 16], [8; 32], changed, 140),
+            Err(AdvisoryPreparationError::Policy(Denial::GrantChanged))
+        ));
+        assert!(matches!(
+            prepare_advisory(&b, [5; 16], [9; 32], snapshot(false), 140),
+            Err(AdvisoryPreparationError::Policy(Denial::RegionalIdentity))
+        ));
     }
 
     #[test]
