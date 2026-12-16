@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 pub mod announcement;
 #[cfg(target_os = "linux")]
+pub mod backup_preflight;
+#[cfg(target_os = "linux")]
 pub mod collector_package;
 #[cfg(target_os = "linux")]
 pub mod collector_process;

@@ -81,43 +81,37 @@ impl Registry {
     ) -> Result<Option<Placement>, Error> {
         read_ids(locate_id, read_id)?;
         let key = scoped(&self.tenant, zone)?;
-        if !allowed() {
-            return Err(Error::Rejected);
-        }
-        let Some(row) = self
-            .session
-            .locate(locate_id, 0, ScalarRef::Text(&key))
-            .map_err(read_error)?
-        else {
-            return if allowed() {
-                Ok(None)
-            } else {
-                Err(Error::Rejected)
-            };
-        };
-        if !allowed() {
-            return Err(Error::Rejected);
-        }
-        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
-        let Outcome::Data { version, bytes } = self
-            .session
-            .read(read_id, row.get(), &COLUMNS)
-            .map_err(read_error)?
-        else {
-            return Err(Error::UnexpectedReply);
-        };
-        if !allowed() {
-            return Err(Error::Rejected);
-        }
-        decode(
-            self.origin.clone(),
-            zone,
-            &key,
-            row,
-            version,
-            &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
-        )
-        .map(Some)
+        let observed = guarded_lookup(
+            allowed,
+            || {
+                self.session
+                    .locate(locate_id, 0, ScalarRef::Text(&key))
+                    .map_err(read_error)
+            },
+            |row| {
+                let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+                let Outcome::Data { version, bytes } = self
+                    .session
+                    .read(read_id, row.get(), &COLUMNS)
+                    .map_err(read_error)?
+                else {
+                    return Err(Error::UnexpectedReply);
+                };
+                Ok((row, version, bytes))
+            },
+        )?;
+        observed
+            .map(|(row, version, bytes)| {
+                decode(
+                    self.origin.clone(),
+                    zone,
+                    &key,
+                    row,
+                    version,
+                    &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
+                )
+            })
+            .transpose()
     }
 
     /// Terminal tombstone keeps all identities reserved. It cannot be used to
@@ -138,6 +132,28 @@ impl Registry {
             },
         ))
     }
+}
+
+// Each call observes authorization immediately before and after native I/O.
+// The closure boundary also permits testing expiry without a network listener.
+fn guarded_lookup<T>(
+    allowed: &dyn Fn() -> bool,
+    locate: impl FnOnce() -> Result<Option<u64>, Error>,
+    read: impl FnOnce(u64) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    let row = locate()?;
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    let Some(row) = row else { return Ok(None) };
+    let value = read(row)?;
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    Ok(Some(value))
 }
 
 fn scoped(tenant: &Name, key: &ZoneKey) -> Result<String, Error> {
@@ -205,6 +221,54 @@ mod tests {
             zero_id: name("zero-one"),
             mini_id: name("mini-one"),
         }
+    }
+
+    #[test]
+    fn expiry_never_exposes_placement_or_starts_later_io() {
+        use std::cell::Cell;
+        for stop in 0..3 {
+            let calls = Cell::new(0);
+            let operations = Cell::new(0);
+            let allowed = || {
+                let n = calls.get();
+                calls.set(n + 1);
+                n < stop
+            };
+            let result = guarded_lookup(
+                &allowed,
+                || {
+                    operations.set(operations.get() + 1);
+                    Ok(Some(7))
+                },
+                |_| {
+                    operations.set(operations.get() + 1);
+                    Ok(99)
+                },
+            );
+            assert_eq!(result, Err(Error::Rejected));
+            assert_eq!(operations.get(), stop.min(2));
+        }
+        assert_eq!(guarded_lookup(&|| true, || Ok(Some(7)), Ok), Ok(Some(7)));
+        assert_eq!(
+            guarded_lookup(
+                &|| true,
+                || Ok(None),
+                |_| -> Result<(), Error> { panic!("unexpected read") }
+            ),
+            Ok(None)
+        );
+        let checks = Cell::new(0);
+        assert_eq!(
+            guarded_lookup(
+                &|| {
+                    checks.set(checks.get() + 1);
+                    checks.get() == 1
+                },
+                || Ok(None),
+                |_| -> Result<(), Error> { panic!("unexpected read") }
+            ),
+            Err(Error::Rejected)
+        );
     }
 
     #[test]
