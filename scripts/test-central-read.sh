@@ -37,6 +37,7 @@ trap 'exit 143' TERM
 umask 077
 mkdir -p "$work/src" "$work/store/src" "$work/examples"
 cp "$root/crates/horizon-central/src/"*.rs "$work/src/"
+cp -R "$root/crates/horizon-central/src/bin" "$work/src/"
 cp "$root/crates/horizon-store/src/"*.rs "$work/store/src/"
 cp -R "$root/crates/horizon-store/src/nonce" "$work/store/src/"
 cp "$root/crates/horizon-auth/examples/lab_probe.rs" "$work/examples/"
@@ -88,6 +89,18 @@ if [ -n "$engine" ]; then
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored native_descriptor_signed_package_pair
     fi
 fi
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --locked --offline
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" 0 bad manifest signature ssdb auth >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 2 ] && [ ! -s "$work/check.out" ] && grep -q "^usage:" "$work/check.err" || exit 1
+set +e
+"$CARGO_TARGET_DIR/debug/horizon-package-check" 1 abababababababababababababababababababababababababababababababab missing signature ssdb auth >"$work/check.out" 2>"$work/check.err"
+status=$?
+set -e
+[ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^PACKAGE_REFUSED " "$work/check.err" || exit 1
+echo "PACKAGE-PREFLIGHT-CLI-REFUSALS-PASS"
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
 python3 "$root/scripts/fixtures/auth_tls_contract.py" "$CARGO_TARGET_DIR/debug/examples/lab_probe"

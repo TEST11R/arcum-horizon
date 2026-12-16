@@ -1,0 +1,4 @@
+check	exit	observed
+central-read with exact SSDB and Auth	0	70 library and 1 CLI Rust tests; 2 explicit native descriptor and signed-package fixtures; strict Clippy; 42 TLS contract cases
+CLI boundary	0	bad pin exits 2 and noncanonical paths exit 1; no success receipt
+SSDB offline typed schema support	-	pinned client TableBinding lacks type/nullability; ordinary CLI does not provide introspection

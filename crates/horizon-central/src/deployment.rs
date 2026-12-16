@@ -37,6 +37,48 @@ pub struct DeploymentPaths<'a> {
     pub auth_connection: &'a Path,
 }
 
+/// Read-only manifest and package verification. No state paths or processes.
+pub struct ReleasePaths<'a> {
+    pub manifest: &'a Path,
+    pub signature: &'a Path,
+    pub ssdb_binary: &'a Path,
+    pub auth_binary: &'a Path,
+}
+
+struct CheckedPackages {
+    release: VerifiedRelease,
+    ssdb: PackageBinary,
+    auth: PackageBinary,
+}
+
+impl ReleasePaths<'_> {
+    /// Package verification only. This receipt does not authorize startup, pin
+    /// the checked inodes after return, or certify runtime compatibility.
+    pub fn preflight(
+        self,
+        release_key: &[u8; 32],
+        sequence: u64,
+    ) -> Result<VerifiedRelease, OpenError> {
+        Ok(self.check(release_key, sequence)?.release)
+    }
+
+    fn check(self, release_key: &[u8; 32], sequence: u64) -> Result<CheckedPackages, OpenError> {
+        let release = read_release(
+            open_controlled(self.manifest)?,
+            open_controlled(self.signature)?,
+            release_key,
+            sequence,
+        )?;
+        let ssdb = PackageBinary::open(self.ssdb_binary, &release, PackageRole::Ssdb)?;
+        let auth = PackageBinary::open(self.auth_binary, &release, PackageRole::Auth)?;
+        Ok(CheckedPackages {
+            release,
+            ssdb,
+            auth,
+        })
+    }
+}
+
 /// Provision this independently of the signed distribution.
 pub struct OperatorPolicy<'a> {
     pub release_key: &'a [u8; 32],
@@ -80,15 +122,18 @@ impl SignedDeployment {
         paths: DeploymentPaths<'_>,
         policy: OperatorPolicy<'_>,
     ) -> Result<Self, OpenError> {
-        let release = read_release(
-            open_controlled(paths.manifest)?,
-            open_controlled(paths.signature)?,
-            &policy,
-        )?;
+        let CheckedPackages {
+            release,
+            ssdb: ssdb_binary,
+            auth: auth_binary,
+        } = ReleasePaths {
+            manifest: paths.manifest,
+            signature: paths.signature,
+            ssdb_binary: paths.ssdb_binary,
+            auth_binary: paths.auth_binary,
+        }
+        .check(policy.release_key, policy.release_sequence)?;
         let managed = policy_for_release(&release, policy.max_probe_age_ms)?;
-        // All package and state validation must succeed before either can start.
-        let ssdb_binary = PackageBinary::open(paths.ssdb_binary, &release, PackageRole::Ssdb)?;
-        let auth_binary = PackageBinary::open(paths.auth_binary, &release, PackageRole::Auth)?;
         if paths.ssdb_state.starts_with(paths.auth_state)
             || paths.auth_state.starts_with(paths.ssdb_state)
         {
@@ -285,13 +330,14 @@ pub(crate) fn record<const N: usize>(mut reader: impl Read) -> io::Result<[u8; N
 fn read_release(
     manifest: impl Read,
     signature: impl Read,
-    policy: &OperatorPolicy<'_>,
+    release_key: &[u8; 32],
+    sequence: u64,
 ) -> Result<VerifiedRelease, OpenError> {
     VerifiedRelease::verify(
         &record::<MANIFEST_LEN>(manifest)?,
         &record::<64>(signature)?,
-        policy.release_key,
-        policy.release_sequence,
+        release_key,
+        sequence,
     )
     .map_err(OpenError::Release)
 }
@@ -382,7 +428,13 @@ mod tests {
     fn exact_operator_pinned_release_drives_one_scoped_supervisor() {
         let (manifest, signature, key) = crate::release::fixture_release(23, [5; 32], [6; 32]);
         let policy = policy(&key);
-        let release = read_release(&manifest[..], &signature[..], &policy).unwrap();
+        let release = read_release(
+            &manifest[..],
+            &signature[..],
+            policy.release_key,
+            policy.release_sequence,
+        )
+        .unwrap();
         assert_eq!(release.sequence(), 23);
         assert!(matches!(
             policy_for_release(&release, 0),
@@ -421,20 +473,35 @@ mod tests {
         let signature_with_tail = [signature.as_slice(), &[0]].concat();
         for sig in [&signature[..63], &signature_with_tail] {
             assert!(matches!(
-                read_release(&manifest[..], sig, &policy),
+                read_release(
+                    &manifest[..],
+                    sig,
+                    policy.release_key,
+                    policy.release_sequence
+                ),
                 Err(OpenError::Io(_))
             ));
         }
         let manifest_with_tail = [manifest.as_slice(), &[0]].concat();
         for wire in [&manifest[..79], &manifest_with_tail] {
             assert!(matches!(
-                read_release(wire, &signature[..], &policy),
+                read_release(
+                    wire,
+                    &signature[..],
+                    policy.release_key,
+                    policy.release_sequence
+                ),
                 Err(OpenError::Io(_))
             ));
         }
         policy.release_sequence = 24;
         assert!(matches!(
-            read_release(&manifest[..], &signature[..], &policy),
+            read_release(
+                &manifest[..],
+                &signature[..],
+                policy.release_key,
+                policy.release_sequence
+            ),
             Err(OpenError::Release(ReleaseError::WrongSequence))
         ));
     }

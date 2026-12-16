@@ -239,3 +239,22 @@ reproduces that line with no SSDB socket. Central must not use that
 display label as native store readiness. Keep the managed collector's
 fresh signed evidence and real native round trip separate from the
 standalone CLI's diagnostic observations.
+
+### Check the two-package bundle without touching service state
+
+Use the Linux `horizon-package-check` binary with the independently
+provisioned Central release public key (lowercase, 64 hex characters) and
+exact sequence. For example:
+
+```sh
+horizon-package-check "$RELEASE_SEQUENCE" "$CENTRAL_RELEASE_PUBLIC_KEY" \
+  /opt/arcum-horizon/release.manifest /opt/arcum-horizon/release.sig \
+  /opt/arcum-horizon/ssdb /opt/arcum-horizon/arcum-auth
+```
+
+The command uses the same protected path and signed binary checks as
+deployment admission. It reads no database, doesn't lock service state,
+and launches nothing. Exit 0 reports only matched package bytes and the
+manifest digest; exit 1 refuses the package, and exit 2 means bad invocation
+or an unsupported platform. The actual launch opens and verifies again.
+This does not check Sentinel, compatibility, upgrade state or health.
