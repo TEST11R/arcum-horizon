@@ -1,0 +1,12 @@
+check	exit	observed
+initial-compile-only	101	Cold cache lacked exact block-buffer 0.12.1; no compilation or CLI performed
+dependency-cache-recovery	0	Fetched missing Cargo lock dependencies, no source or pin changes
+compile-only-retry	0	Official client compiled; strict Clippy and 51 Rust checks passed
+nonce-ids-only	0	51 Rust checks; real pinned CLI private enrollments; legacy and fenced request-ID denials
+fixture	0	nonce-invalid-native-ids-denied-before-io
+fixture	0	preflight-invalid-native-ids-denied-before-io
+fixture	0	HZ-NATIVE-NONCE-ID-PASS (native enrollment descriptors; no engine or data operation)
+wrong-cli-digest	1	Refused before CLI or build
+syntax-and-patch	0	sh -n, rustfmt and Git whitespace checks
+test-log-sha256	0	eca5ca26a31573bf199af1862f5551e96a748490277c6647ff1d61c5ff5dae5a
+native-data-operations	not-run	No listener, native data row write/read, route issue, or replay qualification
