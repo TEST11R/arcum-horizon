@@ -3,7 +3,7 @@
 //! A trusted operator binds each private endpoint to its owning tenant and
 //! provisions the schema below; never accept endpoints from a network caller.
 use horizon_core::advisory::{CurrentService, OperationName};
-use horizon_core::catalogue::{Name, NamedServices, Protocol, ServiceKey};
+use horizon_core::catalogue::{AppKey, Name, NamedServices, Protocol, ServiceKey};
 use libssdb::client::{
     decode_scalars, Error as ClientError, Operation, Outcome, Profile, Scalar, ScalarRef, Session,
 };
@@ -21,6 +21,11 @@ pub mod zone;
 
 pub const TABLE: &str = "horizon-services";
 pub const SCHEMA: [&str; 6] = ["!text", "integer", "integer", "bytes", "integer", "boolean"];
+/// Fresh deployments can provision the same table with an exact membership
+/// discriminator. It is written in the service mutation, never in a side table.
+pub const MEMBERSHIP_SCHEMA: [&str; 7] = [
+    "!text", "integer", "integer", "bytes", "integer", "boolean", "text",
+];
 const COLUMNS: [u8; 6] = [0, 1, 2, 3, 4, 5];
 const MAX_OPERATIONS: usize = 16;
 const MAX_OPERATION_BYTES: usize = MAX_OPERATIONS * 161;
@@ -84,6 +89,7 @@ pub struct Store {
     origin: Arc<()>,
     tenant: Name,
     session: Session,
+    membership_layout: bool,
 }
 
 impl Store {
@@ -93,6 +99,7 @@ impl Store {
             origin: Arc::new(()),
             tenant,
             session,
+            membership_layout: false,
         })
     }
 
@@ -112,11 +119,17 @@ impl Store {
     ) -> Result<u64, Error> {
         let exact = scoped_key(&self.tenant, key)?;
         let encoded = encode_operations(manifest)?;
+        let scope = membership_key(&self.tenant, &key.app)?;
+        let row_values = row_fields(
+            self.membership_layout,
+            values(&exact, 1, manifest, &encoded, true),
+            Some(&scope),
+        );
         mutation(self.session.submit(
             id,
             &Operation::Insert {
                 row: row.get(),
-                values: &values(&exact, 1, manifest, &encoded, true),
+                values: &row_values,
             },
         ))
     }
@@ -198,12 +211,18 @@ impl Store {
         ensure_origin(&self.origin, &current.origin)?;
         let revision = successor(current.revision, current.active)?;
         let encoded = encode_operations(manifest)?;
+        let scope = membership_key(&self.tenant, &current.key.app)?;
+        let row_values = row_fields(
+            self.membership_layout,
+            values(&exact, revision, manifest, &encoded, active),
+            active.then_some(scope.as_str()),
+        );
         mutation(self.session.submit(
             id,
             &Operation::Update {
                 row: current.row.get(),
                 version: current.row_version.get(),
-                values: &values(&exact, revision, manifest, &encoded, active),
+                values: &row_values,
             },
         ))
     }
@@ -279,21 +298,38 @@ fn validate_named_reads(
     Ok(())
 }
 
-fn scoped_key(tenant: &Name, key: &ServiceKey) -> Result<String, Error> {
-    let app = &key.app;
+fn membership_key(tenant: &Name, app: &AppKey) -> Result<String, Error> {
     if tenant != &app.zone.tenant {
         return Err(Error::Scope);
     }
-    // Name excludes '|'; each field is preserved exactly and cannot alias.
-    Ok([
-        tenant,
-        &app.zone.zone,
-        &app.app,
-        &app.deployment,
-        &key.service,
-    ]
-    .map(Name::as_str)
-    .join("|"))
+    // Names cannot contain the separator. The final separator also allows
+    // decoding exactly one service name without a prefix query.
+    Ok(format!(
+        "{}|{}|{}|{}|",
+        tenant.as_str(),
+        app.zone.zone.as_str(),
+        app.app.as_str(),
+        app.deployment.as_str(),
+    ))
+}
+
+fn row_fields<'a>(
+    membership_layout: bool,
+    base: [ScalarRef<'a>; 6],
+    active_scope: Option<&'a str>,
+) -> Vec<ScalarRef<'a>> {
+    let mut fields = Vec::from(base);
+    if membership_layout {
+        // Metadata receipts, fences, and tombstones are never members.
+        fields.push(ScalarRef::Text(active_scope.unwrap_or("-")));
+    }
+    fields
+}
+
+fn scoped_key(tenant: &Name, key: &ServiceKey) -> Result<String, Error> {
+    let mut scope = membership_key(tenant, &key.app)?;
+    scope.push_str(key.service.as_str());
+    Ok(scope)
 }
 
 fn encode_operations(manifest: &Manifest) -> Result<Vec<u8>, Error> {
@@ -422,6 +458,31 @@ mod tests {
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
     }
+    #[test]
+    fn membership_discriminator_is_exact_and_legacy_rows_are_unchanged() {
+        let key = key();
+        let manifest = manifest();
+        let exact = scoped_key(&key.app.zone.tenant, &key).unwrap();
+        let scope = membership_key(&key.app.zone.tenant, &key.app).unwrap();
+        assert_eq!(exact, format!("{scope}{}", key.service.as_str()));
+        assert!(membership_key(&name("outsider"), &key.app).is_err());
+        let changed = horizon_core::catalogue::AppKey {
+            deployment: name("other"),
+            ..key.app.clone()
+        };
+        assert_ne!(
+            scope,
+            membership_key(&key.app.zone.tenant, &changed).unwrap()
+        );
+        let base = values(&exact, 1, &manifest, b"", true);
+        assert_eq!(row_fields(false, base, Some(&scope)), base);
+        assert_eq!(
+            row_fields(true, base, Some(&scope))[6],
+            ScalarRef::Text(&scope)
+        );
+        assert_eq!(row_fields(true, base, None)[6], ScalarRef::Text("-"));
+    }
+
     #[test]
     fn named_reads_deny_scope_and_repeated_request_ids_before_lookup() {
         let first = key();
