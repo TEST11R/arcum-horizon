@@ -61,6 +61,30 @@ pub struct BatchEntry<'a> {
     pub manifest: &'a Manifest,
 }
 
+/// Each tombstone must come from an exact active row and preserve its manifest.
+pub struct WithdrawalEntry<'a> {
+    pub current: &'a Stored,
+    pub nonce_row: NonZeroU64,
+    pub withdrawal: &'a Publication<'a>,
+}
+
+impl<'a> WithdrawalEntry<'a> {
+    fn as_change(&self) -> BatchEntry<'a> {
+        BatchEntry {
+            target: Target::Revise(self.current),
+            nonce_row: self.nonce_row,
+            publication: self.withdrawal,
+            manifest: &self.current.manifest,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BatchEffect {
+    Activate,
+    Tombstone,
+}
+
 type RevisionRecord = (NonZeroU64, NonZeroU64, Vec<Scalar>);
 
 struct PreparedEntry<'a> {
@@ -103,7 +127,7 @@ impl Store {
         request_id: [u8; 16],
         entries: &[BatchEntry<'_>],
     ) -> Result<u64, Error> {
-        self.commit_batch(request_id, entries, None)
+        self.commit_batch(request_id, entries, None, BatchEffect::Activate)
     }
 
     /// Advance a deployment-scoped fence, write its historical receipt,
@@ -114,7 +138,22 @@ impl Store {
         entries: &[BatchEntry<'_>],
         fence: &RevisionWrite<'_>,
     ) -> Result<u64, Error> {
-        self.commit_batch(request_id, entries, Some(fence))
+        self.commit_batch(request_id, entries, Some(fence), BatchEffect::Activate)
+    }
+
+    /// Tombstone only explicitly named services while advancing the same
+    /// deployment fence used by publication. All receipts land atomically.
+    pub fn commit_fenced_withdrawals(
+        &self,
+        request_id: [u8; 16],
+        entries: &[WithdrawalEntry<'_>],
+        fence: &RevisionWrite<'_>,
+    ) -> Result<u64, Error> {
+        if !(1..=MAX_FENCED_PUBLICATIONS).contains(&entries.len()) {
+            return Err(Error::Rejected);
+        }
+        let changes: Vec<_> = entries.iter().map(WithdrawalEntry::as_change).collect();
+        self.commit_batch(request_id, &changes, Some(fence), BatchEffect::Tombstone)
     }
 
     fn commit_batch(
@@ -122,6 +161,7 @@ impl Store {
         request_id: [u8; 16],
         entries: &[BatchEntry<'_>],
         fence: Option<&RevisionWrite<'_>>,
+        effect: BatchEffect,
     ) -> Result<u64, Error> {
         let prepared = prepare_batch(&self.tenant, &self.origin, entries)?;
         let pairs: Vec<_> = prepared
@@ -133,7 +173,7 @@ impl Store {
                         entry.entry.publication.revision,
                         entry.entry.manifest,
                         &entry.encoded,
-                        true,
+                        matches!(effect, BatchEffect::Activate),
                     ),
                     receipt_values(&entry.receipt, entry.entry.publication),
                 )
@@ -256,29 +296,16 @@ impl Store {
         nonce_row: NonZeroU64,
         withdrawal: &Publication<'_>,
     ) -> Result<u64, Error> {
-        let entry = BatchEntry {
-            target: Target::Revise(current),
+        let entry = WithdrawalEntry {
+            current,
             nonce_row,
-            publication: withdrawal,
-            manifest: &current.manifest,
+            withdrawal,
         };
-        let entries = [entry];
-        let prepared = prepare_batch(&self.tenant, &self.origin, &entries)?;
-        let [row] = prepared.as_slice() else {
-            return Err(Error::Rejected);
-        };
-        let tombstone = values(
-            &row.service,
-            withdrawal.revision,
-            &current.manifest,
-            &row.encoded,
-            false,
-        );
-        let receipt = receipt_values(&row.receipt, withdrawal);
-        let changes = ordered_changes(row.row, row.version, nonce_row, &tombstone, &receipt)?;
-        mutation(
-            self.session
-                .submit(request_id, &Operation::Commit { changes: &changes }),
+        self.commit_batch(
+            request_id,
+            &[entry.as_change()],
+            None,
+            BatchEffect::Tombstone,
         )
     }
 
