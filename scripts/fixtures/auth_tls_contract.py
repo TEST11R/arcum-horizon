@@ -36,12 +36,16 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
     gateway = mode.startswith("gateway-")
     kind = mode.split("-")[1] if gateway else None
     if gateway:
-        namespace = "route" if kind in {"publish", "withdraw"} else "domain"
-        action = f"mcp.horizon.gateway.{namespace}.{kind}"
-        digest = "08" if namespace == "route" else "07"
-        resource = f"horizon.gateway.{namespace}/" + digest * 32
-    echoed_resource = resource + "-foreign" if mode in {"revision-wrong-deployment", "read-wrong-service", "membership-other-deployment", "gateway-publish-wrong-resource"} else resource
-    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION, "read-revision-token": REVISION, "membership-revision-token": REVISION, "read-membership-token": MEMBERSHIP, "gateway-renew-wrong-token": "mcp.horizon.gateway.domain.reserve", "gateway-read-publish-token": "mcp.horizon.gateway.route.publish"}.get(mode, action)
+        if kind in {"app", "owner"}:
+            action = f"mcp.horizon.gateway.{kind}.access"
+            resource = "horizon.gateway.access/" + "09" * 32
+        else:
+            namespace = "route" if kind in {"publish", "withdraw"} else "domain"
+            action = f"mcp.horizon.gateway.{namespace}.{kind}"
+            digest = "08" if namespace == "route" else "07"
+            resource = f"horizon.gateway.{namespace}/" + digest * 32
+    echoed_resource = resource + "-foreign" if mode in {"revision-wrong-deployment", "read-wrong-service", "membership-other-deployment", "gateway-publish-wrong-resource", "gateway-app-wrong-policy"} else resource
+    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION, "read-revision-token": REVISION, "membership-revision-token": REVISION, "read-membership-token": MEMBERSHIP, "gateway-renew-wrong-token": "mcp.horizon.gateway.domain.reserve", "gateway-read-publish-token": "mcp.horizon.gateway.route.publish", "gateway-owner-app-token": "mcp.horizon.gateway.app.access", "gateway-app-admin-token": "mcp.horizon.gateway.route.publish"}.get(mode, action)
     echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH, "revision-service-echo": ACTION, "membership-revision-echo": REVISION, "gateway-publish-wrong-action": "mcp.horizon.gateway.route.withdraw"}.get(mode, action)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -171,6 +175,11 @@ def main():
             ("gateway-revoke-reused-proof", "deny:InvalidRequest", []),
             ("gateway-read-publish-token", "deny:WrongScope", inspect),
             ("gateway-withdraw-allow", "allow:gateway", full),
+            ("gateway-app-allow", "allow:gateway", full),
+            ("gateway-owner-allow", "allow:gateway", full),
+            ("gateway-owner-app-token", "deny:WrongScope", inspect),
+            ("gateway-app-admin-token", "deny:WrongScope", inspect),
+            ("gateway-app-wrong-policy", "deny:WrongScope", full),
 
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)

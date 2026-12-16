@@ -181,3 +181,81 @@ fn wall_ms() -> Result<u64, Error> {
         .map_err(|_| Error::Unavailable)?;
     u64::try_from(duration.as_millis()).map_err(|_| Error::Unavailable)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(value: &str) -> Name {
+        Name::parse(value).unwrap()
+    }
+
+    #[test]
+    fn only_declared_anonymous_reads_can_skip_app_session_and_never_fallback() {
+        let owner = name("a");
+        let app = Exposure::AppAuthenticated {
+            policy: name("customers"),
+        };
+        let restricted = Exposure::OwnerRestricted {
+            policy: name("operators"),
+        };
+        assert_eq!(
+            access_rule(&Exposure::AnonymousReadOnly, &owner, [1; 32], false),
+            Ok(AccessRule::AnonymousRead)
+        );
+        for (mode, session) in [
+            (app.clone(), false),
+            (restricted.clone(), false),
+            (Exposure::AnonymousReadOnly, true),
+        ] {
+            assert_eq!(
+                access_rule(&mode, &owner, [1; 32], session),
+                Err(Error::Denied)
+            );
+        }
+        assert!(matches!(
+            access_rule(&app, &owner, [1; 32], true),
+            Ok(AccessRule::Authenticated {
+                action: GatewayAction::AppAccess,
+                class: AccessClass::AppSession,
+                ..
+            })
+        ));
+        assert!(matches!(
+            access_rule(&restricted, &owner, [1; 32], true),
+            Ok(AccessRule::Authenticated {
+                action: GatewayAction::OwnerAccess,
+                class: AccessClass::OwnerPolicy,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn exact_app_access_scope_changes_with_manifest_owner_and_policy() {
+        let owner = name("a");
+        let config = Exposure::AppAuthenticated {
+            policy: name("customers"),
+        };
+        let baseline = access_rule(&config, &owner, [1; 32], true).unwrap();
+        assert_ne!(
+            baseline,
+            access_rule(&config, &owner, [2; 32], true).unwrap()
+        );
+        assert_ne!(
+            baseline,
+            access_rule(&config, &name("b"), [1; 32], true).unwrap()
+        );
+        let replacement = Exposure::AppAuthenticated {
+            policy: name("staff"),
+        };
+        assert_ne!(
+            baseline,
+            access_rule(&replacement, &owner, [1; 32], true).unwrap()
+        );
+        assert_eq!(
+            access_rule(&config, &owner, [0; 32], true),
+            Err(Error::Denied)
+        );
+    }
+}

@@ -219,3 +219,22 @@ The optional Sentinel composition returns local advice with its accounting
 slot only after the route is eligible. These counters are process-local,
 must be shared by the local worker pool, and reset across process restarts.
 They neither apply fleet-wide limits nor authorize any actual HTTP traffic.
+
+### Application access and one-shot local advice (HZ-055)
+
+A checked request needs the exposure policy of its exact approved route.
+Anonymous requests are allowed only by the anonymous-read policy; supplied
+credentials never fall back to anonymous access. Authenticated applications
+and owner-restricted routes use separate Arcum Auth actions
+`mcp.horizon.gateway.app.access` and `mcp.horizon.gateway.owner.access`.
+The resource identifier binds owner, exact signed route manifest digest,
+and the configured application policy. Tenant and principal must come
+from an independently bound session. Management authority cannot be used
+as application access.
+
+The optional Sentinel composition consumes a per-request access observation,
+rechecks it before and after selecting current signed health and reserving a
+local budget slot, and returns only local advice. It does not mint a
+downstream credential or send a packet. Real application authorization,
+network transport, failure recovery and end-to-end qualification still
+require independent verification.

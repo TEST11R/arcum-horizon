@@ -24,6 +24,8 @@ fn main() {
             "--gateway-publish" => GatewayAction::PublishRoute,
             "--gateway-withdraw" => GatewayAction::WithdrawRoute,
             "--gateway-read" => GatewayAction::ReadDomain,
+            "--gateway-app" => GatewayAction::AppAccess,
+            "--gateway-owner" => GatewayAction::OwnerAccess,
             _ => return None,
         })
     });
@@ -70,7 +72,12 @@ fn main() {
         ),
     };
     let result = if let Some(action) = gateway {
-        let digest = if action.route_scope() {
+        let digest = if matches!(
+            action,
+            GatewayAction::AppAccess | GatewayAction::OwnerAccess
+        ) {
+            [9; 32]
+        } else if action.route_scope() {
             [8; 32]
         } else {
             [7; 32]

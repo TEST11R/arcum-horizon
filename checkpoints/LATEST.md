@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-054
+# Current checkpoint: HZ-055
 
-See [HZ-054](HZ-054.md) and [test evidence](evidence/HZ-054/results.tsv).
-Local gateway advice can hold a bounded rate/concurrency slot tied to
-exact checked route publication. No public forwarding or fleet quota
-is qualified. Formal acceptance remains 0/11.
+See [HZ-055](HZ-055.md) and [test evidence](evidence/HZ-055/results.tsv).
+Exact checked requests now require the applicable anonymous, app-session,
+or owner access decision before local gateway advice. There is no live
+serving; formal acceptance remains 0/11.

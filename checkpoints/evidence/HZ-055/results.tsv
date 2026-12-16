@@ -1,0 +1,11 @@
+stage	command	exit	result
+sync	verified authenticated HZ-054 branch commit and exact local tree	0	parent d0ae164b3e698cabffddb39c21f4550ba7a3a4dd; tree a14fb0671f6018937d750d7732498e343d4666c2
+policy contract	reuse pinned Arcum Auth exact scope and verified manifest digest	0	distinct app/owner access actions; owner plus exact signed route and app policy hashed into bounded resource
+intermediate-1	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 8f012675ba9bf54313f3b37f3487b18209049ad9e5457afd70e22642a65f64d3
+intermediate-2	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 63a445ac78f629ed270275fae94ffdd2c24f2376feb71ccc779cec6272d48893
+intermediate-3	isolated Central compatibility runner through strict Clippy	0	compiled exact stage; SHA256 61f8c1228ac410abc514bd05c29a297f02df3ae0fba3726bd5c2900c21104623
+central	env -u SSDB_BIN sh scripts/test-central-read.sh	0	62 Rust tests, 1 descriptor ignored, strict Clippy, 39 Auth TLS cases; SHA256 b160d2d0c677c634db9a76074929b1c0c5d2e2c31e57f5c200ea2bbeb9686a09
+core	sh scripts/build-local.sh	0	33 Rust tests and offline build; SHA256 2668f8cdeecc218ca7c10e799bace0de1353428c0c3f3596d05a32c32579efef
+sentinel	HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	24 Rust tests, strict Clippy, local collector pipe, exact admission composition compiled; SHA256 99180a9eaa95b73ee1d886c17c31fddf4e243ea3e542ac1c0af603c9674778b3
+syntax	rustfmt --check; python3 -m py_compile; git diff --check	0	updated Rust and fixture formatting and patches validated
+live	not run	n/a	sandbox only; no actual app policies, native serving, public listener or backend deployment; 0/11
