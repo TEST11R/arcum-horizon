@@ -16,6 +16,15 @@ use std::{
     process::ExitStatus,
 };
 
+pub use crate::supervisor::ShutdownProgress;
+
+/// A request sent by a trusted adapter is distinct from an observed exit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShutdownAdvance {
+    Observed(ShutdownProgress),
+    Requested(Component, Instance),
+}
+
 /// A trusted local operator selects these paths, not the package or a caller.
 pub struct DeploymentPaths<'a> {
     pub manifest: &'a Path,
@@ -148,6 +157,28 @@ impl SignedDeployment {
             .probe_readiness(&mut self.supervisor, instance, measured_at_ms, canary)
     }
 
+    /// Close this in-memory deployment to new launches and probes. This
+    /// method does not signal a process or count an exit.
+    pub fn begin_shutdown(&mut self) {
+        self.supervisor.begin_shutdown();
+    }
+
+    pub fn shutdown_progress(&mut self, now_ms: u64) -> ShutdownProgress {
+        self.supervisor.shutdown_progress(now_ms)
+    }
+
+    /// Advance at most one eligible signed stop request. If the result is
+    /// ambiguous, observe before doing anything further: the supervisor
+    /// never offers the same invocation's stop again automatically.
+    pub fn advance_shutdown(&mut self, now_ms: u64) -> Result<ShutdownAdvance, supervisor::Error> {
+        let progress = self.shutdown_progress(now_ms);
+        dispatch_shutdown(progress, |component, instance| match component {
+            Component::Auth => self.request_auth_termination(instance, now_ms),
+            Component::Ssdb => self.request_ssdb_stop(instance, now_ms),
+            _ => Err(supervisor::Error::NotAllowed),
+        })
+    }
+
     /// Send SIGTERM only to the tracked Auth invocation after its dependents
     /// stop. It must be observed separately; this does not drain requests.
     pub fn request_auth_termination(
@@ -177,6 +208,23 @@ impl SignedDeployment {
     ) -> Result<(), supervisor::Error> {
         self.ssdb
             .request_stop(&mut self.supervisor, instance, now_ms)
+    }
+}
+
+fn dispatch_shutdown(
+    progress: ShutdownProgress,
+    stop: impl FnOnce(Component, Instance) -> Result<(), supervisor::Error>,
+) -> Result<ShutdownAdvance, supervisor::Error> {
+    match progress {
+        ShutdownProgress::StopEligible(
+            component @ (Component::Auth | Component::Ssdb),
+            instance,
+        ) => {
+            stop(component, instance)?;
+            Ok(ShutdownAdvance::Requested(component, instance))
+        }
+        ShutdownProgress::StopEligible(_, _) => Err(supervisor::Error::NotAllowed),
+        observation => Ok(ShutdownAdvance::Observed(observation)),
     }
 }
 
