@@ -12,7 +12,8 @@ fn main() {
     assert!(matches!(args.len(), 2 | 3));
     let publish = args.get(2).is_some_and(|mode| mode == "--publish");
     let withdraw = args.get(2).is_some_and(|mode| mode == "--withdraw");
-    assert!(args.len() == 2 || publish || withdraw);
+    let revision = args.get(2).is_some_and(|mode| mode == "--revision");
+    assert!(args.len() == 2 || publish || withdraw || revision);
     let addr: std::net::SocketAddrV4 = args[0].parse().expect("loopback address");
     assert_eq!(*addr.ip(), Ipv4Addr::LOCALHOST);
     let origin = format!("https://{addr}");
@@ -49,6 +50,13 @@ fn main() {
             .map(|decision| {
                 assert!(decision.is_unexpired());
                 decision.id().to_owned()
+            })
+    } else if revision {
+        client
+            .catalogue_revision_read("at_fixture", &name("app-1"), &key.app, proofs)
+            .map(|decision| {
+                assert!(decision.is_unexpired());
+                "revision".to_owned()
             })
     } else if withdraw {
         client

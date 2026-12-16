@@ -13,7 +13,9 @@ AUD = "https://central.example.test/catalogue"
 ACTION = "mcp.horizon.catalogue.read"
 PUBLISH = "mcp.horizon.catalogue.publish"
 WITHDRAW = "mcp.horizon.catalogue.withdraw"
+REVISION = "mcp.horizon.catalogue.revision.read"
 RESOURCE = "horizon.catalogue/owner/EU1/shop/one/items"
+REVISION_RESOURCE = "horizon.catalogue.revision/owner/EU1/shop/one"
 
 
 def openssl(directory, *args):
@@ -25,9 +27,12 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
     issues = []
     publish = mode.startswith("publish-")
     withdraw = mode.startswith("withdraw-")
-    action = WITHDRAW if withdraw else PUBLISH if publish else ACTION
-    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH}.get(mode, action)
-    echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH}.get(mode, action)
+    revision = mode.startswith("revision-")
+    action = REVISION if revision else WITHDRAW if withdraw else PUBLISH if publish else ACTION
+    resource = REVISION_RESOURCE if revision else RESOURCE
+    echoed_resource = resource + "-foreign" if mode == "revision-wrong-deployment" else resource
+    scope = {"publish-read-token": ACTION, "withdraw-publish-token": PUBLISH, "revision-service-token": ACTION}.get(mode, action)
+    echo = {"publish-read-echo": ACTION, "withdraw-publish-echo": PUBLISH, "revision-service-echo": ACTION}.get(mode, action)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -69,14 +74,14 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 else:
                     self.data(dict(active=True, tenant="owner", principal_id="app-1", scope=scope,
                                    exp=int(time.time())+120, aud=["https://outside.example.test"] if mode == "audience" else [AUD]))
-            elif self.path == "/v1/authorize" and data == {"action": action, "resource": RESOURCE}:
+            elif self.path == "/v1/authorize" and data == {"action": action, "resource": resource}:
                 if mode == "redirect":
                     self.data({}, 307, "/tripwire")
                 elif mode == "revoked":
                     self.data(dict(error="unauthenticated"), 401)
                 else:
                     self.data(dict(id="dec_fixture", effect="allow", policy_version="v1", action=echo,
-                                   resource=RESOURCE, tenant="owner", obligations=[],
+                                   resource=echoed_resource, tenant="owner", obligations=[],
                                    reason="x"*9000 if mode == "oversized" else "policy", cache_ms=60000))
             else:
                 issues.append("unexpected endpoint or JSON body")
@@ -92,6 +97,8 @@ def scenario(probe, directory, context, mode, outcome, expected_routes):
                 args.append("--publish")
             if withdraw:
                 args.append("--withdraw")
+            if revision:
+                args.append("--revision")
             result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)
         finally:
             server.shutdown()
@@ -131,6 +138,10 @@ def main():
             ("withdraw-allow", "allow:withdraw", full),
             ("withdraw-publish-token", "deny:WrongScope", inspect),
             ("withdraw-publish-echo", "deny:WrongScope", full),
+            ("revision-allow", "allow:revision", full),
+            ("revision-service-token", "deny:WrongScope", inspect),
+            ("revision-service-echo", "deny:WrongScope", full),
+            ("revision-wrong-deployment", "deny:WrongScope", full),
         ]:
             scenario(sys.argv[1], directory, ctx, mode, expected, routes)
 
