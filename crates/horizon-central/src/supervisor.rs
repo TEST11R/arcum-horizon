@@ -262,6 +262,17 @@ impl Supervisor {
                 return Err(Error::StaleInstance);
             }
         }
+        let observed = self.observe_at(measured_at_ms);
+        if observed[component as usize].process != Process::Owned(instance) {
+            return Err(Error::StaleInstance);
+        }
+        let state = self.managed.status(&observed, measured_at_ms);
+        if Component::ALL.into_iter().any(|provider| {
+            component.depends_on(provider) && state[provider as usize] != Status::Ready
+        }) {
+            self.advance_clock(measured_at_ms);
+            return Err(Error::NotAllowed);
+        }
         self.invalidate_probe(component, instance)?;
         self.advance_clock(measured_at_ms);
         Ok(())
@@ -532,6 +543,41 @@ mod tests {
         assert!(deadline.expired(now, validity));
         assert!(deadline.expired(now + remaining, wall - Duration::from_secs(1)));
         assert!(ProbeDeadline::for_authorization(now, validity, validity).is_none());
+    }
+
+    #[test]
+    fn auth_refresh_will_not_use_credentials_when_provider_is_stale() {
+        let mut s = Supervisor::for_confirmed_empty_scope(managed());
+        let ssdb = s
+            .start_owned(Component::Ssdb, 10, |_, _| fixture())
+            .unwrap();
+        s.record_probe(
+            Component::Ssdb,
+            Probe {
+                instance: ssdb,
+                measured_at_ms: 11,
+                evidence: Evidence::Ssdb {
+                    native_round_trip: true,
+                },
+            },
+        )
+        .unwrap();
+        let auth = s
+            .start_owned(Component::Auth, 12, |_, _| fixture())
+            .unwrap();
+        s.begin_probe(Component::Auth, auth, 13).unwrap();
+        assert!(matches!(
+            s.begin_probe(Component::Auth, auth, 72),
+            Err(Error::NotAllowed)
+        ));
+        assert_eq!(s.status(12)[1], Status::BlockedByDependency);
+        for slot in &mut s.slots[..2] {
+            let Slot::Owned(owned) = slot else {
+                panic!("lost fixture")
+            };
+            close_pipe(&mut owned.child).unwrap();
+            assert!(owned.child.wait().unwrap().success());
+        }
     }
 
     #[test]
