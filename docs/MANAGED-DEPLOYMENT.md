@@ -554,3 +554,13 @@ Sentinel or Horizon is ready. Application readiness is verified separately.
 The scoped Auth challenge must name the enrolled commissioning tenant. It
 can name a separately authorized resource in that tenant, but a grant for a
 different tenant cannot establish readiness and is rejected before Auth I/O.
+
+For an independently recorded catalogue canary, a protected `HZCAT1` file
+holds the expected release digest and typed service record (not a secret).
+Its ordered fields after the header are `manifest_sha256`, `tenant`, `zone`,
+`application`, `deployment`, `service`, `revision`, `protocol` (mcp, http
+or custom), and `max_payload_bytes`, followed by one to sixteen distinct
+`operation` lines in lexical order. Each line is `key=value` with LF.
+Use `TrustedOperatorPlan::catalogue_expectation` to verify the file against
+the release and native tenant before opening the descriptor. Never derive
+this expectation from the response being qualified.

@@ -20,6 +20,8 @@ pub enum TrustedPlanError {
     Plan(PlanError),
     Preflight(crate::deployment::OpenError),
     CanaryScope,
+    ExpectationSyntax,
+    ExpectationRelease,
     Canary(horizon_store::Error),
     AuthPolicy,
     CaPin,
@@ -117,6 +119,16 @@ impl TrustedOperatorPlan {
         Ok((seq, digest))
     }
 
+    /// Read a protected expectation enrolled independently of live catalogue
+    /// results. Verify its release and tenant before any native descriptor I/O.
+    pub fn catalogue_expectation(
+        &self,
+        path: &Path,
+    ) -> Result<CatalogueExpectation, TrustedPlanError> {
+        let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
+        read_expectation(file, &self.0)
+    }
+
     /// Operator explicitly confirms exclusive empty custody. Nothing is
     /// launched. The release digest is rechecked on the held signed files.
     pub fn open_confirmed_empty_session(
@@ -158,6 +170,96 @@ fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), Tru
         return Err(TrustedPlanError::AuthPolicy);
     }
     Ok(())
+}
+
+fn read_expectation(
+    reader: impl Read,
+    plan: &OperatorPlan,
+) -> Result<CatalogueExpectation, TrustedPlanError> {
+    use horizon_core::{
+        advisory::OperationName,
+        catalogue::{AppKey, Protocol, ServiceKey, ZoneKey},
+    };
+    const LIMIT: usize = 4096;
+    let mut bytes = Vec::new();
+    reader
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    let invalid = || TrustedPlanError::ExpectationSyntax;
+    if bytes.len() > LIMIT {
+        return Err(invalid());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+    let mut lines = text.strip_suffix('\n').ok_or_else(invalid)?.split('\n');
+    if lines.next() != Some("HZCAT1") {
+        return Err(invalid());
+    }
+    let mut field = |name| {
+        lines
+            .next()
+            .and_then(|line| line.split_once('='))
+            .filter(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+            .ok_or_else(invalid)
+    };
+    let release = hex32(field("manifest_sha256")?).map_err(|_| invalid())?;
+    if release != plan.manifest_digest {
+        return Err(TrustedPlanError::ExpectationRelease);
+    }
+    let name = |value| Name::parse(value).map_err(|_| invalid());
+    let tenant = name(field("tenant")?)?;
+    if tenant != plan.tenant {
+        return Err(TrustedPlanError::CanaryScope);
+    }
+    let key = ServiceKey {
+        app: AppKey {
+            zone: ZoneKey {
+                tenant,
+                zone: name(field("zone")?)?,
+            },
+            app: name(field("application")?)?,
+            deployment: name(field("deployment")?)?,
+        },
+        service: name(field("service")?)?,
+    };
+    let raw = field("revision")?;
+    let revision: i64 = raw.parse().map_err(|_| invalid())?;
+    if revision <= 0 || revision.to_string() != raw {
+        return Err(invalid());
+    }
+    let protocol = match field("protocol")? {
+        "mcp" => Protocol::Mcp,
+        "http" => Protocol::Http,
+        "custom" => Protocol::Custom,
+        _ => return Err(invalid()),
+    };
+    let raw = field("max_payload_bytes")?;
+    let max_payload_bytes: u32 = raw.parse().map_err(|_| invalid())?;
+    if !(64..=65_536).contains(&max_payload_bytes) || max_payload_bytes.to_string() != raw {
+        return Err(invalid());
+    }
+    let mut operations = std::collections::BTreeSet::new();
+    for line in lines {
+        let value = line.strip_prefix("operation=").ok_or_else(invalid)?;
+        let operation = OperationName::parse(value).ok_or_else(invalid)?;
+        if operations.len() == 16 || operations.last().is_some_and(|last| last >= &operation) {
+            return Err(invalid());
+        }
+        operations.insert(operation);
+    }
+    if operations.is_empty() {
+        return Err(invalid());
+    }
+    Ok(CatalogueExpectation {
+        key,
+        revision,
+        manifest: horizon_store::Manifest {
+            protocol,
+            operations,
+            max_payload_bytes,
+        },
+    })
 }
 
 fn read_bounded(reader: impl Read) -> Result<OperatorPlan, TrustedPlanError> {
@@ -386,6 +488,50 @@ mod tests {
             read_pinned_ca(&b""[..], &hash),
             Err(TrustedPlanError::CaPin)
         ));
+    }
+
+    #[test]
+    fn catalogue_expectation_requires_independent_exact_base_and_typed_record() {
+        let plan = OperatorPlan::parse(&draft()).unwrap();
+        let text = format!(
+            "HZCAT1\nmanifest_sha256={}\ntenant=example\nzone=z1\napplication=central\ndeployment=b1\nservice=canary\nrevision=3\nprotocol=http\nmax_payload_bytes=64\noperation=GET /probe\n",
+            "34".repeat(32)
+        );
+        let expected = read_expectation(text.as_bytes(), &plan).unwrap();
+        assert_eq!(expected.revision, 3);
+        assert_eq!(expected.key.service.as_str(), "canary");
+        assert_eq!(
+            expected.manifest.operations.first().unwrap().as_str(),
+            "GET /probe"
+        );
+        assert!(matches!(
+            read_expectation(
+                text.replace(&"34".repeat(32), &"35".repeat(32)).as_bytes(),
+                &plan
+            ),
+            Err(TrustedPlanError::ExpectationRelease)
+        ));
+        assert!(matches!(
+            read_expectation(
+                text.replace("tenant=example", "tenant=another").as_bytes(),
+                &plan
+            ),
+            Err(TrustedPlanError::CanaryScope)
+        ));
+        for bad in [
+            text.replace("revision=3", "revision=03"),
+            text.replace("max_payload_bytes=64", "max_payload_bytes=0"),
+            text.replace("operation=GET /probe\n", ""),
+            text.clone() + "operation=GET /probe\n",
+            text.clone() + "operation=GET /earlier\n",
+            text.clone() + "token=not-a-field\n",
+            text.clone() + &"a".repeat(4097),
+        ] {
+            assert!(matches!(
+                read_expectation(bad.as_bytes(), &plan),
+                Err(TrustedPlanError::ExpectationSyntax)
+            ));
+        }
     }
 
     #[test]
