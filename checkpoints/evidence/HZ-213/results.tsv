@@ -1,0 +1,16 @@
+check	exit	observation
+AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	test result: ok. 134 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 5.96s
+evidence-2	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-3	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-4	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-5	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 136 filtered out; finished in 0.00s
+evidence-6	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+evidence-7	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-8	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-9	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 136 filtered out; finished in 0.31s
+evidence-10	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+evidence-11	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-12	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-13	0	    Checking horizon-central v0.1.0 (/tmp/hz-central.c5paeubs)
+evidence-14	0	HZ-CENTRAL-OFFLINE-PASS (no TLS listener or live data path)

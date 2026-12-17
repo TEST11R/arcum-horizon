@@ -54,6 +54,7 @@ pub struct SourceRevisions {
 
 pub struct AppFact {
     pub app: AppKey,
+    pub auth_principal: Name,
     pub verifying_key: [u8; 32],
     pub active: bool,
 }
@@ -283,7 +284,7 @@ impl ZonePolicy {
     /// committed in canonical order. No lengths depend on a request.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut h = Sha256::new();
-        h.update(b"HZPOL002");
+        h.update(b"HZPOL003");
         zone(&mut h, &self.destination);
         field(&mut h, self.placement.zero.as_str());
         field(&mut h, self.placement.mini.as_str());
@@ -295,6 +296,7 @@ impl ZonePolicy {
         count(&mut h, self.apps.len());
         for (key, fact) in &self.apps {
             app(&mut h, key);
+            field(&mut h, fact.auth_principal.as_str());
             h.update(fact.verifying_key);
             h.update([u8::from(fact.active)]);
         }
@@ -532,6 +534,16 @@ impl VerifiedZonePolicy {
         self.policy.matches_placement(placement)
     }
 
+    /// Issuer subject named by the signed declaration for the exact active
+    /// app deployment, not a credential or an Auth decision.
+    pub fn application_subject(&self, app: &AppKey) -> Option<&Name> {
+        self.policy
+            .apps
+            .get(app)
+            .filter(|fact| fact.active)
+            .map(|fact| &fact.auth_principal)
+    }
+
     /// Compare a signed original intent against this independently pinned
     /// producer's current declaration. This runs no I/O and is not an Auth
     /// decision, native publication check, transport grant or write permit.
@@ -715,6 +727,7 @@ mod tests {
                 app: name(label),
                 deployment: name("native"),
             },
+            auth_principal: name(label),
             verifying_key: [key; 32],
             active: true,
         };
@@ -802,6 +815,13 @@ mod tests {
             payload_bytes: 32,
             eligible: true,
         };
+        assert_eq!(
+            verified.application_subject(&record.binding.scope.service.app),
+            Some(&name("shop"))
+        );
+        let mut wrong = record.binding.scope.service.app.clone();
+        wrong.deployment = name("foreign-deployment");
+        assert_eq!(verified.application_subject(&wrong), None);
         let stamp = verified.stamp();
         let sign = |record: &RecordedIntent| {
             app.sign(&intent_signature::signing_payload(record, stamp).unwrap())
@@ -973,6 +993,12 @@ mod tests {
         let mut facts = fixture();
         facts.apps.reverse();
         assert_eq!(ZonePolicy::new(facts).unwrap().fingerprint(), base);
+        let mut different_subject = fixture();
+        different_subject.apps[0].auth_principal = name("another-principal");
+        assert_ne!(
+            ZonePolicy::new(different_subject).unwrap().fingerprint(),
+            base
+        );
         let mut unrelated = fixture();
         unrelated.apps[1].active = false;
         assert_ne!(ZonePolicy::new(unrelated).unwrap().fingerprint(), base);
