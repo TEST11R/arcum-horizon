@@ -740,3 +740,17 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: qualify issuer policy and independently sourced application key provenance, and exercise exact/conflicting/missing reconciliation in an authorized lab. Continue H01–H11 without replaying uncertain writes or bypassing upstream gates. Formal acceptance remains 0/11.
+
+## Independently authorized intent reconciliation
+
+Canonical parent `9dbad509535b21e77bfa4527289a14a2e90923f6`, implementation `78925f8cd9143542f0b95e14b9a3080e227e28a6`. Central now composes the read-only native reconciliation with a separate `mcp.horizon.application.intent.read` Auth decision over the exact immutable intent digest. The trusted Central caller supplies the independent subject and continuing authority check. Native submission and read IDs are checked for zero and aliasing before Auth, scope is checked before Auth, and authorization plus monotonic trusted time are rechecked around disclosure. A failed read guard remains denied during that operation. No mutation or retry is issued; not-observed remains unresolved. This does not prove the app signing key's issuer provenance, provide current execution permission, or configure an Auth grant. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-auth/src/lib.rs` and `rustfmt --edition 2021 crates/horizon-central/src/intent_writer.rs` — 0.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 0, 11 tests.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — final 0, 136 main library tests passed, 3 ignored, 1 CLI test passed, selected offline native fixtures and strict Clippy passed. One intermediate run exited 101 with E0716 due to a short-lived closure; binding the closure fixed it and the final run passed.
+- `sh scripts/test-ssdb-catalogue.sh --nonce-ids-only` — 0, 91 store tests and native descriptor denial fixture passed, strict Clippy, no listener.
+- `git diff --check` — 0.
+
+Next builder: qualify the independent read scope and application key provenance with the actual issuer owner, and verify signed Auth and exact/conflicting/missing native reads in an authorized lab. Continue independent H01–H11 gaps without replaying uncertain writes or bypassing upstream gates. Formal acceptance 0/11.

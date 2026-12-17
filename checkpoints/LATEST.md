@@ -6,3 +6,5 @@ No deployment; formal acceptance 0/11.
 Codex intent signature field-binding evidence is in [the project evidence](evidence/codex-project/README.md#application-intent-signature-field-binding-after-hz-216). Canonical checkpoint remains HZ-216.
 
 Codex intent reconciliation denial evidence is in [the project evidence](evidence/codex-project/README.md#intent-reconciliation-denial-before-native-io). Canonical checkpoint remains HZ-216.
+
+Codex independently authorized intent reconciliation evidence is in [the project evidence](evidence/codex-project/README.md#independently-authorized-intent-reconciliation). Canonical checkpoint remains HZ-216.
