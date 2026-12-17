@@ -797,3 +797,15 @@ file is not proof that SSDB has published the policy, that the same placement
 is active, or that any app has permission to write or execute. The existing
 short-lived write approval, scoped Auth, native fencing, and separate dispatch
 restrictions continue to apply.
+
+The independent producer can use `PreparedZonePolicy::observe` rather than
+retyping service definitions or Zero/Mini identity and revision. Supply an
+independently enumerated app inventory and authority facts for enrollment, Auth
+grants and workforce, with fresh distinct request IDs. The producer reads the
+exact active placement and the complete selected native app catalogue, then
+rechecks placement. Sign `policy()` outside Central. The exact observations can
+then be carried into the guarded native fence write with `publish_signed()`.
+The method reuses the native revision comparison, same-source confirmations
+on both sides, and continuing producer authorization. The caller
+still has to establish authority provenance and inventory completeness outside
+the catalogue.

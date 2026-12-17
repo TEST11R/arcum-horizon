@@ -3,7 +3,7 @@
 use crate::{
     intent_signature,
     regional_advisory::PolicyProjection,
-    zone_catalogue::{CatalogueEvidence, NativeId},
+    zone_catalogue::{CatalogueEvidence, NativeId, ObservationIds},
 };
 use horizon_core::{
     advisory::{
@@ -97,6 +97,271 @@ pub struct PlacementFact {
     pub zero: Name,
     pub mini: Name,
     pub revision: i64,
+}
+
+/// Facts from the independent enrollment, Auth and workforce authorities.
+/// Native catalogue and placement facts are observed separately rather than
+/// accepted from this input. A caller must act under all producer authorities.
+pub struct AuthorityFacts {
+    pub region_key: [u8; 32],
+    pub sources: SourceRevisions,
+    pub apps: Vec<AppFact>,
+    pub grants: Vec<GrantFact>,
+    pub workers: Vec<WorkerFact>,
+}
+
+pub struct NativePolicyObservation<'a> {
+    pub catalogue: &'a Store,
+    pub registry: &'a Registry,
+    pub expected_placement: &'a Zone,
+    pub placement_ids: [NativeId; 2],
+    pub app_ids: &'a BTreeMap<AppKey, ObservationIds>,
+    pub final_placement_ids: [NativeId; 2],
+    pub authorized: &'a dyn Fn() -> bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum PolicyWorkflowError {
+    Facts(Error),
+    Native(horizon_store::Error),
+}
+
+/// Placement and catalogue observations used to construct the record to sign.
+/// They are not leases, nor a proof of an atomic whole-zone snapshot.
+pub struct PreparedZonePolicy<'a> {
+    policy: ZonePolicy,
+    catalogue: CatalogueEvidence<'a>,
+    placement: ActivePlacement,
+    source: &'a Store,
+    registry: &'a Registry,
+    final_ids: [NativeId; 2],
+    observation_authority: &'a dyn Fn() -> bool,
+}
+
+/// Publish only after the independent producer has signed the exact observed
+/// policy. These IDs must be fresh; a possibly successful write is not retried.
+pub struct NativePolicyCommit<'a> {
+    pub fence: &'a Fence,
+    pub current: &'a Snapshot,
+    pub commit_id: NativeId,
+    pub placement_before: [NativeId; 2],
+    pub placement_after: [NativeId; 2],
+    pub catalogue_before: &'a BTreeMap<AppKey, NativeId>,
+    pub catalogue_after: &'a BTreeMap<AppKey, NativeId>,
+    pub producer: &'a [u8; 32],
+    pub revision: NonZeroU64,
+    pub validity: Validity,
+    pub signature: &'a [u8],
+    pub clock: &'a dyn Fn() -> Option<u64>,
+    pub authorized: &'a dyn Fn() -> bool,
+}
+
+impl<'a> PreparedZonePolicy<'a> {
+    /// Reads the actual active Zero/Mini placement and the native service
+    /// definitions for the independently supplied complete app inventory.
+    /// No caller-provided service definition or placement revision gets signed.
+    /// This neither writes a native stamp nor permits a dispatch.
+    pub fn observe(
+        observation: NativePolicyObservation<'a>,
+        authority: AuthorityFacts,
+    ) -> Result<Self, PolicyWorkflowError> {
+        use PolicyWorkflowError::{Facts, Native};
+        let tenant = &observation.expected_placement.key.tenant;
+        let enrolled =
+            validate_inventory_facts(tenant, &authority, observation.app_ids).map_err(Facts)?;
+        let mut ids = BTreeSet::new();
+        for id in observation
+            .placement_ids
+            .into_iter()
+            .chain(observation.final_placement_ids)
+            .chain(
+                observation
+                    .app_ids
+                    .values()
+                    .flat_map(|i| [i.read, i.confirm]),
+            )
+        {
+            if id == [0; 16] || !ids.insert(id) {
+                return Err(Facts(Error::Duplicate));
+            }
+        }
+        let placement = observation
+            .registry
+            .observe_active_while(
+                observation.placement_ids,
+                observation.expected_placement,
+                observation.authorized,
+            )
+            .map_err(Native)?;
+        let catalogue = CatalogueEvidence::collect(
+            observation.catalogue,
+            tenant,
+            observation.app_ids,
+            observation.authorized,
+        )
+        .map_err(Native)?;
+        let services = native_service_facts(
+            &enrolled,
+            catalogue.apps().flat_map(|(_, app)| app.services()),
+        )
+        .map_err(Facts)?;
+        observation
+            .registry
+            .confirm_active_while(
+                observation.final_placement_ids,
+                &placement,
+                observation.authorized,
+            )
+            .map_err(Native)?;
+        if !(observation.authorized)() {
+            return Err(Native(horizon_store::Error::Rejected));
+        }
+        let zone = placement.zone();
+        let policy = ZonePolicy::new(ZoneFacts {
+            destination: zone.key.clone(),
+            placement: PlacementFact {
+                zero: zone.zero_id.clone(),
+                mini: zone.mini_id.clone(),
+                revision: placement.revision(),
+            },
+            region_key: authority.region_key,
+            sources: authority.sources,
+            apps: authority.apps,
+            services,
+            grants: authority.grants,
+            workers: authority.workers,
+        })
+        .map_err(Facts)?;
+        Ok(Self {
+            policy,
+            catalogue,
+            placement,
+            source: observation.catalogue,
+            registry: observation.registry,
+            final_ids: observation.final_placement_ids,
+            observation_authority: observation.authorized,
+        })
+    }
+
+    pub fn policy(&self) -> &ZonePolicy {
+        &self.policy
+    }
+
+    /// Carry the exact recorded origins into the two-sided native fence CAS.
+    /// The independent producer is pinned by the trusted caller, not learned
+    /// from the supplied signature. Do not replay an uncertain native result.
+    pub fn publish_signed(
+        self,
+        commit: NativePolicyCommit<'_>,
+    ) -> Result<(VerifiedZonePolicy, u64), PolicyWorkflowError> {
+        use PolicyWorkflowError::{Facts, Native};
+        if std::iter::once(commit.commit_id)
+            .chain(commit.placement_before)
+            .chain(commit.placement_after)
+            .chain(commit.catalogue_before.values().copied())
+            .chain(commit.catalogue_after.values().copied())
+            .any(|id| self.final_ids.contains(&id))
+        {
+            return Err(Facts(Error::Duplicate));
+        }
+        let authorized = || (self.observation_authority)() && (commit.authorized)();
+        if !authorized() {
+            return Err(Native(horizon_store::Error::Rejected));
+        }
+        let now = (commit.clock)().ok_or(Facts(Error::Time))?;
+        let verified = VerifiedZonePolicy::verify(
+            self.policy,
+            &self.placement.zone().key,
+            commit.producer,
+            commit.revision,
+            commit.validity,
+            commit.signature,
+            now,
+        )
+        .map_err(Facts)?;
+        let version = verified
+            .publish_while(PolicyPublication {
+                fence: commit.fence,
+                current: commit.current,
+                commit_id: commit.commit_id,
+                producer: commit.producer,
+                catalogue: self.source,
+                evidence: &self.catalogue,
+                placement_registry: self.registry,
+                placement: PlacementFence {
+                    evidence: &self.placement,
+                    before: commit.placement_before,
+                    after: commit.placement_after,
+                },
+                before: commit.catalogue_before,
+                after: commit.catalogue_after,
+                clock: commit.clock,
+                authorized: &authorized,
+            })
+            .map_err(Native)?;
+        Ok((verified, version))
+    }
+}
+
+fn validate_inventory_facts(
+    tenant: &Name,
+    authority: &AuthorityFacts,
+    ids: &BTreeMap<AppKey, ObservationIds>,
+) -> Result<BTreeSet<AppKey>, Error> {
+    if authority.apps.len() > MAX_ROWS
+        || authority.grants.len() > MAX_ROWS
+        || authority.workers.len() > MAX_ROWS
+        || authority.region_key == [0; 32]
+        || ![
+            authority.sources.enrollment,
+            authority.sources.catalogue,
+            authority.sources.grants,
+            authority.sources.workforce,
+        ]
+        .into_iter()
+        .all(revision)
+    {
+        return Err(Error::Shape);
+    }
+    let mut enrolled = BTreeSet::new();
+    for fact in &authority.apps {
+        if &fact.app.zone.tenant != tenant {
+            return Err(Error::Scope);
+        }
+        if fact.verifying_key == [0; 32] || fact.verifying_key == authority.region_key {
+            return Err(Error::Shape);
+        }
+        if !enrolled.insert(fact.app.clone()) {
+            return Err(Error::Duplicate);
+        }
+    }
+    if !enrolled.iter().eq(ids.keys()) {
+        return Err(Error::Scope);
+    }
+    Ok(enrolled)
+}
+
+fn native_service_facts<'a>(
+    enrolled: &BTreeSet<AppKey>,
+    evidence: impl Iterator<Item = CurrentService<'a>>,
+) -> Result<Vec<ServiceFact>, Error> {
+    let mut services = Vec::new();
+    for observed in evidence {
+        if !enrolled.contains(&observed.key.app) {
+            return Err(Error::Scope);
+        }
+        if services.len() >= MAX_ROWS || observed.operations.len() > MAX_OPERATIONS {
+            return Err(Error::Shape);
+        }
+        services.push(ServiceFact {
+            key: observed.key.clone(),
+            operations: observed.operations.clone(),
+            protocol: observed.protocol,
+            revision: observed.revision,
+            max_payload_bytes: observed.max_payload_bytes,
+        });
+    }
+    Ok(services)
 }
 
 /// Immutable, validated facts from one zone. Construction checks structure,
@@ -1039,6 +1304,48 @@ mod tests {
                 100
             ),
             Err(Error::Shape)
+        ));
+    }
+
+    #[test]
+    fn native_policy_inputs_require_complete_inventory_and_preserve_service_definition() {
+        let f = fixture();
+        let tenant = &f.destination.tenant;
+        let inventory: BTreeMap<_, _> = f
+            .apps
+            .iter()
+            .map(|a| {
+                (
+                    a.app.clone(),
+                    ObservationIds {
+                        read: [1; 16],
+                        confirm: [2; 16],
+                    },
+                )
+            })
+            .collect();
+        let authority = AuthorityFacts {
+            region_key: f.region_key,
+            sources: f.sources,
+            apps: f.apps,
+            grants: f.grants,
+            workers: f.workers,
+        };
+        let enrolled = validate_inventory_facts(tenant, &authority, &inventory).unwrap();
+        assert_eq!(
+            validate_inventory_facts(tenant, &authority, &BTreeMap::new()),
+            Err(Error::Scope)
+        );
+        let observed = &f.services[0];
+        let reproduced =
+            native_service_facts(&enrolled, std::iter::once(service_definition(observed))).unwrap();
+        assert!(service_definition(observed).same_definition(&service_definition(&reproduced[0])));
+        assert!(matches!(
+            native_service_facts(
+                &BTreeSet::new(),
+                std::iter::once(service_definition(observed))
+            ),
+            Err(Error::Scope)
         ));
     }
 
