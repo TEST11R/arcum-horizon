@@ -271,82 +271,269 @@ impl ZonePolicy {
     /// committed in canonical order. No lengths depend on a request.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut h = Sha256::new();
-        h.update(b"HZPOL003");
-        zone(&mut h, &self.destination);
-        field(&mut h, self.placement.zero.as_str());
-        field(&mut h, self.placement.mini.as_str());
-        h.update(self.placement.revision.to_be_bytes());
-        h.update(self.region_key);
+        self.encode(&mut |bytes| h.update(bytes));
+        h.finalize().into()
+    }
+
+    /// Export the same canonical bytes committed by the producer signature.
+    /// The bytes contain policy facts, not the signing key.
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode(&mut |bytes| out.extend_from_slice(bytes));
+        out
+    }
+
+    fn encode(&self, emit: &mut dyn FnMut(&[u8])) {
+        emit(POLICY_TAG);
+        zone(emit, &self.destination);
+        field(emit, self.placement.zero.as_str());
+        field(emit, self.placement.mini.as_str());
+        emit(&self.placement.revision.to_be_bytes());
+        emit(&self.region_key);
         for rev in self.source_revisions {
-            h.update(rev.to_be_bytes());
+            emit(&rev.to_be_bytes());
         }
-        count(&mut h, self.apps.len());
+        count(emit, self.apps.len());
         for (key, fact) in &self.apps {
-            app(&mut h, key);
-            field(&mut h, fact.auth_principal.as_str());
-            h.update(fact.verifying_key);
-            h.update([u8::from(fact.active)]);
+            app(emit, key);
+            field(emit, fact.auth_principal.as_str());
+            emit(&fact.verifying_key);
+            emit(&[u8::from(fact.active)]);
         }
-        count(&mut h, self.services.len());
+        count(emit, self.services.len());
         for (key, fact) in &self.services {
-            service(&mut h, key);
-            h.update([match fact.protocol {
+            service(emit, key);
+            emit(&[match fact.protocol {
                 Protocol::Http => 1,
                 Protocol::Mcp => 2,
                 Protocol::Custom => 3,
             }]);
-            h.update(fact.revision.to_be_bytes());
-            h.update(fact.max_payload_bytes.to_be_bytes());
-            count(&mut h, fact.operations.len());
+            emit(&fact.revision.to_be_bytes());
+            emit(&fact.max_payload_bytes.to_be_bytes());
+            count(emit, fact.operations.len());
             for operation in &fact.operations {
-                field(&mut h, operation.as_str());
+                field(emit, operation.as_str());
             }
         }
-        count(&mut h, self.grants.len());
+        count(emit, self.grants.len());
         for (key, fact) in &self.grants {
-            scope(&mut h, key);
-            h.update(fact.revision.to_be_bytes());
-            h.update([u8::from(fact.active)]);
+            scope(emit, key);
+            emit(&fact.revision.to_be_bytes());
+            emit(&[u8::from(fact.active)]);
         }
-        count(&mut h, self.workers.len());
+        count(emit, self.workers.len());
         for ((key, worker), fact) in &self.workers {
-            scope(&mut h, key);
-            field(&mut h, worker.as_str());
-            h.update(fact.workflow_revision.to_be_bytes());
-            h.update([u8::from(fact.ready)]);
+            scope(emit, key);
+            field(emit, worker.as_str());
+            emit(&fact.workflow_revision.to_be_bytes());
+            emit(&[u8::from(fact.ready)]);
         }
-        h.finalize().into()
     }
 }
 
-fn count(h: &mut Sha256, n: usize) {
-    h.update(
-        u16::try_from(n)
+fn count(emit: &mut dyn FnMut(&[u8]), n: usize) {
+    emit(
+        &u16::try_from(n)
             .expect("policy field length bounded")
             .to_be_bytes(),
     );
 }
-fn field(h: &mut Sha256, value: &str) {
-    count(h, value.len());
-    h.update(value.as_bytes());
+fn field(emit: &mut dyn FnMut(&[u8]), value: &str) {
+    count(emit, value.len());
+    emit(value.as_bytes());
 }
-fn zone(h: &mut Sha256, key: &ZoneKey) {
-    field(h, key.tenant.as_str());
-    field(h, key.zone.as_str());
+fn zone(emit: &mut dyn FnMut(&[u8]), key: &ZoneKey) {
+    field(emit, key.tenant.as_str());
+    field(emit, key.zone.as_str());
 }
-fn app(h: &mut Sha256, key: &AppKey) {
-    zone(h, &key.zone);
-    field(h, key.app.as_str());
-    field(h, key.deployment.as_str());
+fn app(emit: &mut dyn FnMut(&[u8]), key: &AppKey) {
+    zone(emit, &key.zone);
+    field(emit, key.app.as_str());
+    field(emit, key.deployment.as_str());
 }
-fn service(h: &mut Sha256, key: &ServiceKey) {
-    app(h, &key.app);
-    field(h, key.service.as_str());
+fn service(emit: &mut dyn FnMut(&[u8]), key: &ServiceKey) {
+    app(emit, &key.app);
+    field(emit, key.service.as_str());
 }
-fn scope(h: &mut Sha256, (key, operation, class): &Selector) {
-    service(h, key);
-    field(h, operation.as_str());
-    h.update([*class]);
+fn scope(emit: &mut dyn FnMut(&[u8]), (key, operation, class): &Selector) {
+    service(emit, key);
+    field(emit, operation.as_str());
+    emit(&[*class]);
+}
+
+/// Cap operator-imported policy files independently of the structural row limits.
+pub const MAX_POLICY_FILE_BYTES: usize = 16 * 1024 * 1024;
+const POLICY_TAG: &[u8; 8] = b"HZPOL003";
+const SIGNATURE_LEN: usize = 64;
+
+struct PolicyDecoder<'a>(&'a [u8]);
+
+impl<'a> PolicyDecoder<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], Error> {
+        let (value, rest) = self.0.split_at_checked(len).ok_or(Error::Shape)?;
+        self.0 = rest;
+        Ok(value)
+    }
+
+    fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        self.take(N)?.try_into().map_err(|_| Error::Shape)
+    }
+
+    fn count(&mut self, max: usize) -> Result<usize, Error> {
+        let count = usize::from(u16::from_be_bytes(self.bytes()?));
+        (count <= max).then_some(count).ok_or(Error::Shape)
+    }
+
+    fn field(&mut self, max: usize) -> Result<&'a str, Error> {
+        let len = self.count(max)?;
+        std::str::from_utf8(self.take(len)?).map_err(|_| Error::Shape)
+    }
+
+    fn name(&mut self) -> Result<Name, Error> {
+        Name::parse(self.field(128)?).map_err(|_| Error::Shape)
+    }
+
+    fn operation(&mut self) -> Result<OperationName, Error> {
+        OperationName::parse(self.field(160)?).ok_or(Error::Shape)
+    }
+
+    fn zone(&mut self) -> Result<ZoneKey, Error> {
+        Ok(ZoneKey {
+            tenant: self.name()?,
+            zone: self.name()?,
+        })
+    }
+
+    fn app(&mut self) -> Result<AppKey, Error> {
+        Ok(AppKey {
+            zone: self.zone()?,
+            app: self.name()?,
+            deployment: self.name()?,
+        })
+    }
+
+    fn service(&mut self) -> Result<ServiceKey, Error> {
+        Ok(ServiceKey {
+            app: self.app()?,
+            service: self.name()?,
+        })
+    }
+
+    fn flag(&mut self) -> Result<bool, Error> {
+        match self.bytes()? {
+            [0] => Ok(false),
+            [1] => Ok(true),
+            _ => Err(Error::Shape),
+        }
+    }
+
+    fn number(&mut self) -> Result<u64, Error> {
+        Ok(u64::from_be_bytes(self.bytes()?))
+    }
+
+    fn scope(&mut self, destination: &ZoneKey) -> Result<OperationScope, Error> {
+        let service = self.service()?;
+        let operation = self.operation()?;
+        let worker_class = match self.bytes()? {
+            [1] => WorkerClass::Transport,
+            [2] => WorkerClass::Passenger,
+            [3] => WorkerClass::PassengerPlus,
+            [4] => WorkerClass::Shield,
+            [5] => WorkerClass::ActionMcp,
+            [6] => WorkerClass::Custom,
+            _ => return Err(Error::Shape),
+        };
+        Ok(OperationScope {
+            service,
+            destination: destination.clone(),
+            operation,
+            worker_class,
+        })
+    }
+
+    fn rows<T>(&mut self, read: impl Fn(&mut Self) -> Result<T, Error>) -> Result<Vec<T>, Error> {
+        (0..self.count(MAX_ROWS)?).map(|_| read(self)).collect()
+    }
+}
+
+fn decode_policy(input: &[u8]) -> Result<ZonePolicy, Error> {
+    let mut d = PolicyDecoder(input);
+    if &d.bytes::<8>()? != POLICY_TAG {
+        return Err(Error::Shape);
+    }
+    let destination = d.zone()?;
+    let placement = PlacementFact {
+        zero: d.name()?,
+        mini: d.name()?,
+        revision: i64::from_be_bytes(d.bytes()?),
+    };
+    let region_key = d.bytes()?;
+    let sources = SourceRevisions {
+        enrollment: d.number()?,
+        catalogue: d.number()?,
+        grants: d.number()?,
+        workforce: d.number()?,
+    };
+    let apps = d.rows(|d| {
+        Ok(AppFact {
+            app: d.app()?,
+            auth_principal: d.name()?,
+            verifying_key: d.bytes()?,
+            active: d.flag()?,
+        })
+    })?;
+    let services = d.rows(|d| {
+        let key = d.service()?;
+        let protocol = match d.bytes()? {
+            [1] => Protocol::Http,
+            [2] => Protocol::Mcp,
+            [3] => Protocol::Custom,
+            _ => return Err(Error::Shape),
+        };
+        let revision = d.number()?;
+        let max_payload_bytes = u32::from_be_bytes(d.bytes()?);
+        let mut operations = BTreeSet::new();
+        for _ in 0..d.count(MAX_OPERATIONS)? {
+            if !operations.insert(d.operation()?) {
+                return Err(Error::Duplicate);
+            }
+        }
+        Ok(ServiceFact {
+            key,
+            operations,
+            protocol,
+            revision,
+            max_payload_bytes,
+        })
+    })?;
+    let grants = d.rows(|d| {
+        Ok(GrantFact {
+            scope: d.scope(&destination)?,
+            revision: d.number()?,
+            active: d.flag()?,
+        })
+    })?;
+    let workers = d.rows(|d| {
+        Ok(WorkerFact {
+            scope: d.scope(&destination)?,
+            worker: d.name()?,
+            workflow_revision: d.number()?,
+            ready: d.flag()?,
+        })
+    })?;
+    if !d.0.is_empty() {
+        return Err(Error::Shape);
+    }
+    ZonePolicy::new(ZoneFacts {
+        destination,
+        placement,
+        region_key,
+        sources,
+        apps,
+        services,
+        grants,
+        workers,
+    })
 }
 
 const SIGNED_TAG: &[u8; 8] = b"HZPSIG01";
@@ -484,6 +671,59 @@ fn service_definition(row: &ServiceFact) -> CurrentService<'_> {
 }
 
 impl VerifiedZonePolicy {
+    /// Open an operator-importable artifact: the existing 96-byte signing
+    /// payload, its detached Ed25519 signature, then the canonical policy bytes.
+    /// The expected zone and producer pin must come from outside the artifact.
+    pub fn from_signed_artifact(
+        artifact: &[u8],
+        destination: &ZoneKey,
+        pinned_producer: &[u8; 32],
+        now: u64,
+    ) -> Result<Self, Error> {
+        if artifact.len() > MAX_POLICY_FILE_BYTES {
+            return Err(Error::Shape);
+        }
+        let mut header = PolicyDecoder(artifact);
+        let payload = header.bytes::<PAYLOAD_LEN>()?;
+        let signature = header.take(SIGNATURE_LEN)?;
+        let mut fields = PolicyDecoder(&payload);
+        if &fields.bytes::<8>()? != SIGNED_TAG {
+            return Err(Error::Shape);
+        }
+        let revision = NonZeroU64::new(fields.number()?).ok_or(Error::Shape)?;
+        let validity = Validity {
+            starts_at: fields.number()?,
+            ends_before: fields.number()?,
+        };
+        if fields.bytes::<32>()? != *pinned_producer {
+            return Err(Error::Signature);
+        }
+        let digest = fields.bytes::<32>()?;
+        if !validity.includes(now) {
+            return Err(Error::Time);
+        }
+        UnparsedPublicKey::new(&ED25519, pinned_producer)
+            .verify(&payload, signature)
+            .map_err(|_| Error::Signature)?;
+        let actual: [u8; 32] = Sha256::digest(header.0).into();
+        if actual != digest {
+            return Err(Error::Signature);
+        }
+        let policy = decode_policy(header.0)?;
+        if policy.fingerprint() != digest {
+            return Err(Error::Shape);
+        }
+        Self::verify(
+            policy,
+            destination,
+            pinned_producer,
+            revision,
+            validity,
+            signature,
+            now,
+        )
+    }
+
     pub fn verify(
         policy: ZonePolicy,
         destination: &ZoneKey,
@@ -729,6 +969,77 @@ mod tests {
 
     fn name(value: &str) -> Name {
         Name::parse(value).unwrap()
+    }
+
+    #[test]
+    fn verifies_independently_signed_policy_artifact_and_rejects_substitutions() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[41; 32]).unwrap();
+        let pin: [u8; 32] = signer.public_key().as_ref().try_into().unwrap();
+        let policy = ZonePolicy::new(fixture()).unwrap();
+        let validity = Validity {
+            starts_at: 100,
+            ends_before: 120,
+        };
+        let revision = NonZeroU64::new(3).unwrap();
+        let payload = signing_payload(&policy, &pin, revision, validity).unwrap();
+        // Independent golden digest for the pre-artifact HZPOL003 layout.
+        let digest = policy.fingerprint().map(|b| format!("{b:02x}")).join("");
+        assert_eq!(
+            digest,
+            "0c397846939e3d277ce421af876d15580b92d6a6b521dcc611366de4d200ed67"
+        );
+        let bytes = policy.canonical_bytes();
+        let sign = |payload: [u8; PAYLOAD_LEN], bytes: &[u8]| {
+            [&payload[..], signer.sign(&payload).as_ref(), bytes].concat()
+        };
+        let artifact = sign(payload, &bytes);
+        let destination = policy.destination();
+        let parsed = VerifiedZonePolicy::from_signed_artifact(&artifact, destination, &pin, 100)
+            .expect("independently signed canonical artifact");
+        assert_eq!(parsed.stamp().revision, revision);
+        assert_eq!(parsed.policy.canonical_bytes(), bytes);
+        let bad_zone = ZoneKey {
+            zone: Name::parse("wrong-zone").unwrap(),
+            ..destination.clone()
+        };
+        assert!(matches!(
+            VerifiedZonePolicy::from_signed_artifact(&artifact, &bad_zone, &pin, 100),
+            Err(Error::Scope)
+        ));
+        for (artifact, pin, now, error) in [
+            (artifact.clone(), [11; 32], 100, Error::Signature),
+            (artifact.clone(), pin, 120, Error::Time),
+            (artifact[..PAYLOAD_LEN].to_vec(), pin, 100, Error::Shape),
+        ] {
+            assert!(matches!(
+                VerifiedZonePolicy::from_signed_artifact(&artifact, destination, &pin, now),
+                Err(actual) if actual == error
+            ));
+        }
+        let mut changed = bytes;
+        changed.push(0);
+        assert!(matches!(
+            VerifiedZonePolicy::from_signed_artifact(
+                &sign(payload, &changed),
+                destination,
+                &pin,
+                100
+            ),
+            Err(Error::Signature)
+        ));
+        let mut malformed = payload;
+        malformed[64..].copy_from_slice(&Sha256::digest(&changed));
+        assert!(matches!(
+            VerifiedZonePolicy::from_signed_artifact(
+                &sign(malformed, &changed),
+                destination,
+                &pin,
+                100
+            ),
+            Err(Error::Shape)
+        ));
     }
 
     fn fixture() -> ZoneFacts {

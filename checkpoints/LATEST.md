@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-231
+# Current checkpoint: HZ-232
 
-See [HZ-231](HZ-231.md) and [evidence](evidence/HZ-231/results.tsv).
+See [HZ-232](HZ-232.md) and [evidence](evidence/HZ-232/results.tsv).
 No deployment; formal acceptance 0/11.

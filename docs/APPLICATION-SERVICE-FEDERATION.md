@@ -779,3 +779,21 @@ and rereads the approval through native submission. Removing or changing it
 denies the next check; if a mutation may already have committed, use only the
 independent historical reconciliation path. This approval cannot authorize
 a different row, signed policy, request, issuer subject, or a worker job.
+
+### Transporting the signed zone policy to a Central operator
+
+An independent policy producer exports one private artifact: concatenate the
+96 bytes from `zone_policy::signing_payload`, its raw 64-byte Ed25519 signature,
+and `ZonePolicy::canonical_bytes()` in that order. The body is the existing
+`HZPOL003` fingerprint input, not a second policy representation. Keep the
+producer key on the producer side and the artifact in operator-controlled
+storage. Imports are capped at 16 MiB; the artifact must use canonical ordering.
+
+The Central operator loads it with
+`TrustedOperatorPlan::load_application_policy(submission_profile, artifact, expected_zone)`
+and gives the verified policy to `submit_application_intent`. The profile's
+producer pin and the expected zone are independent of the artifact. A verified
+file is not proof that SSDB has published the policy, that the same placement
+is active, or that any app has permission to write or execute. The existing
+short-lived write approval, scoped Auth, native fencing, and separate dispatch
+restrictions continue to apply.

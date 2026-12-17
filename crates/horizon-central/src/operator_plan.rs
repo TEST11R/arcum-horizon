@@ -30,6 +30,7 @@ pub enum TrustedPlanError {
     SubmissionScope,
     HistoricalApproval,
     IntentWriteApproval,
+    PolicyArtifact(crate::zone_policy::Error),
     Submission(crate::managed_submission::Error),
     BackupScope,
     Backup(crate::backup_preflight::Error),
@@ -276,6 +277,44 @@ impl TrustedOperatorPlan {
             recovery: &profile.recovery,
         })
         .map_err(TrustedPlanError::Submission)
+    }
+
+    /// Load an independently signed policy from operator custody. A file
+    /// cannot select the expected zone, producer key, or verification clock.
+    /// This does not publish the policy or prove native activation.
+    pub fn load_application_policy(
+        &self,
+        submission: &Path,
+        artifact: &Path,
+        destination: &horizon_core::catalogue::ZoneKey,
+    ) -> Result<crate::zone_policy::VerifiedZonePolicy, TrustedPlanError> {
+        use crate::zone_policy::{Error, VerifiedZonePolicy, MAX_POLICY_FILE_BYTES};
+        use std::os::unix::fs::PermissionsExt;
+        if destination.tenant != self.0.tenant {
+            return Err(TrustedPlanError::PolicyArtifact(Error::Scope));
+        }
+        let profile = read_submission_profile(
+            crate::components::open_controlled(submission).map_err(TrustedPlanError::Io)?,
+            &self.0,
+        )?;
+        let file = crate::components::open_controlled(artifact).map_err(TrustedPlanError::Io)?;
+        if file
+            .metadata()
+            .map_err(TrustedPlanError::Io)?
+            .permissions()
+            .mode()
+            & 0o007
+            != 0
+        {
+            return Err(TrustedPlanError::PolicyArtifact(Error::Scope));
+        }
+        let mut artifact = Vec::new();
+        file.take((MAX_POLICY_FILE_BYTES + 1) as u64)
+            .read_to_end(&mut artifact)
+            .map_err(TrustedPlanError::Io)?;
+        let now = unix_seconds().ok_or(TrustedPlanError::PolicyArtifact(Error::Time))?;
+        VerifiedZonePolicy::from_signed_artifact(&artifact, destination, &profile.producer, now)
+            .map_err(TrustedPlanError::PolicyArtifact)
     }
 
     /// Operator-owned live submission boundary. A root-controlled, short
