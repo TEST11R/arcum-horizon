@@ -168,6 +168,29 @@ impl RegionalDecision {
     }
 }
 
+const INTENT_RECORD: &str = "mcp.horizon.application.intent.record";
+
+/// Separate from publication, preflight and historical receipt scopes.
+pub struct IntentRecordDecision(Decision);
+
+impl IntentRecordDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
+
+fn intent_record_resource(digest: [u8; 32]) -> Result<String, Denial> {
+    use std::fmt::Write;
+    if digest == [0; 32] {
+        return Err(Denial::InvalidRequest);
+    }
+    let mut resource = format!("{INTENT_RECORD}/");
+    for byte in digest {
+        write!(resource, "{byte:02x}").map_err(|_| Denial::InvalidRequest)?;
+    }
+    Ok(resource)
+}
+
 #[derive(Clone, Copy)]
 enum CatalogueAction {
     Read,
@@ -178,6 +201,7 @@ enum CatalogueAction {
     Gateway(GatewayAction),
     Workforce(WorkforceAction),
     Regional(RegionalAction),
+    IntentRecord,
 }
 
 impl CatalogueAction {
@@ -191,6 +215,7 @@ impl CatalogueAction {
             Self::Gateway(action) => action.as_str(),
             Self::Workforce(action) => action.as_str(),
             Self::Regional(action) => action.as_str(),
+            Self::IntentRecord => INTENT_RECORD,
         }
     }
 }
@@ -537,6 +562,30 @@ impl Client {
             CatalogueAction::Regional(action),
         )
         .map(RegionalDecision)
+    }
+
+    /// Require an issuer decision for exactly the application principal,
+    /// tenant and immutable intent digest. No app role implies this scope.
+    pub fn application_intent_record(
+        &self,
+        token: &str,
+        principal: &Name,
+        tenant: &Name,
+        intent: [u8; 32],
+        proofs: Proofs<'_>,
+    ) -> Result<IntentRecordDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            tenant,
+            &intent_record_resource(intent)?,
+            proofs,
+            CatalogueAction::IntentRecord,
+        )
+        .map(IntentRecordDecision)
     }
 
     fn catalogue_authorize(
@@ -931,6 +980,43 @@ mod tests {
         }))
         .unwrap()
     }
+    #[test]
+    fn app_intent_write_requires_its_own_scope_and_exact_target() {
+        let tenant = n("owner");
+        let app = n("app-1");
+        let action = CatalogueAction::IntentRecord;
+        let target = intent_record_resource([6; 32]).unwrap();
+        assert_ne!(target, intent_record_resource([7; 32]).unwrap());
+        let mut claims = introspect();
+        claims.scope = Some(RegionalAction::Preflight.as_str().into());
+        assert_eq!(
+            check_introspection_for(claims, &tenant, &app, AUD, 100, action),
+            Err(Denial::WrongScope)
+        );
+        let mut claims = introspect();
+        claims.scope = Some(INTENT_RECORD.into());
+        assert_eq!(
+            check_introspection_for(claims, &tenant, &app, AUD, 100, action),
+            Ok(102)
+        );
+        let mut wire = decision();
+        wire.action = INTENT_RECORD.into();
+        wire.resource = target.clone();
+        assert!(check_decision_for(wire, &tenant, &target, action).is_ok());
+        let mut wire = decision();
+        wire.action = INTENT_RECORD.into();
+        wire.resource = intent_record_resource([7; 32]).unwrap();
+        assert!(matches!(
+            check_decision_for(wire, &tenant, &target, action),
+            Err(Denial::WrongScope)
+        ));
+        let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
+        assert!(matches!(
+            client.application_intent_record("fixture", &app, &tenant, [6; 32], Proofs::default()),
+            Err(Denial::InvalidRequest)
+        ));
+    }
+
     #[test]
     fn regional_preflight_and_receipt_read_require_different_scope_and_echo() {
         use RegionalAction::{Preflight, ReceiptRead};
