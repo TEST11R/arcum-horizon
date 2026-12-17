@@ -12,6 +12,7 @@ use horizon_store::{
         fenced::{AdviceEvidence, AdviceLookup, AdviceObservation, Fence, PolicyStamp, Snapshot},
         prepare_advisory, AdvisoryPreparationError,
     },
+    zone::Registry,
     Error as StorageError,
 };
 use std::{num::NonZeroU64, time::SystemTime};
@@ -91,18 +92,20 @@ pub enum Error {
     Unknown,
 }
 
-pub struct RegionalAdvisory {
+pub struct RegionalAdvisory<'a> {
     auth: Client,
+    placement_registry: &'a Registry,
     policy_producer: [u8; 32],
 }
 
-impl RegionalAdvisory {
+impl<'a> RegionalAdvisory<'a> {
     /// This producer key is pinned by Central's operator, independently of
     /// the regional request, its peer and the candidate declaration.
-    pub fn new(auth: Client, policy_producer: [u8; 32]) -> Self {
+    pub fn new(auth: Client, policy_producer: [u8; 32], placement_registry: &'a Registry) -> Self {
         Self {
             auth,
             policy_producer,
+            placement_registry,
         }
     }
 
@@ -121,6 +124,9 @@ impl RegionalAdvisory {
         if !policy.snapshot.is_from(&self.policy_producer) {
             return Err(Error::Policy);
         }
+        self.placement_registry
+            .check_active_origin(policy.placement.evidence)
+            .map_err(|_| Error::Policy)?;
         let stamp = policy.snapshot.stamp();
         attempt
             .fence
@@ -196,7 +202,9 @@ impl RegionalAdvisory {
         let before_deadline =
             || allowed() && clock().is_some_and(|current| current < prepared.deadline());
         let placement_guard = two_phase_guard(&before_deadline, |phase| {
-            policy.placement.confirm(phase, &before_deadline)
+            policy
+                .placement
+                .confirm(self.placement_registry, phase, &before_deadline)
         });
         attempt
             .fence
@@ -348,6 +356,24 @@ mod tests {
 
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_closed_admission_window_cannot_observe_placement_again() {
+        use std::cell::Cell;
+        let alive = Cell::new(true);
+        let calls = Cell::new(0);
+        let allowed = || alive.get();
+        let confirm = two_phase_guard(&allowed, |phase| {
+            assert_eq!(phase, 0);
+            calls.set(calls.get() + 1);
+            alive.set(false);
+            true
+        });
+        assert!(!confirm());
+        alive.set(true);
+        assert!(!confirm());
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

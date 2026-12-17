@@ -488,3 +488,15 @@ leaves the outcome unknown. This does not supply the app-enrollment
 inventory, attest visibility, or turn sequential reads into a transaction
 across applications. Grants and AMF readiness still need independent
 authoritative source collection.
+
+### Native zone placement evidence
+
+The signed policy commits the exact destination tenant/zone, physical Zero ID,
+Mini ID, and registry business revision separately from the enrollment-source
+revision. Regional advisory uses the operator's configured Registry, not one
+chosen per request. Confirmations compare the native row and row version before
+and after the mutation with distinct request IDs; a lost confirmation after
+submission never authorizes replay. Native placement is identity metadata, not
+a peer signature, grant, atomic cross-table fence, or carrier authorization.
+Historical receipt reconciliation remains separately authorized and does not
+require the retired placement to become active again.

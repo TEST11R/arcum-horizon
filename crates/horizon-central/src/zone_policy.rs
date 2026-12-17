@@ -407,9 +407,8 @@ pub struct VerifiedZonePolicy {
     validity: Validity,
 }
 
-/// Independently enrolled native registry and exact active observation.
+/// Exact active native observation and fresh confirmation request IDs.
 pub struct PlacementFence<'a> {
-    pub registry: &'a Registry,
     pub evidence: &'a ActivePlacement,
     pub before: [NativeId; 2],
     pub after: [NativeId; 2],
@@ -424,11 +423,16 @@ impl PlacementFence<'_> {
         distinct_placement_ids(ids, self.before, self.after, operation_ids)
     }
 
-    pub(crate) fn confirm(&self, index: usize, allowed: &dyn Fn() -> bool) -> bool {
+    pub(crate) fn confirm(
+        &self,
+        registry: &Registry,
+        index: usize,
+        allowed: &dyn Fn() -> bool,
+    ) -> bool {
         let Some(ids) = [self.before, self.after].get(index).copied() else {
             return false;
         };
-        self.registry
+        registry
             .confirm_active_while(ids, self.evidence, allowed)
             .is_ok()
     }
@@ -464,6 +468,7 @@ pub struct PolicyPublication<'a> {
     pub producer: &'a [u8; 32],
     pub catalogue: &'a Store,
     pub evidence: &'a CatalogueEvidence<'a>,
+    pub placement_registry: &'a Registry,
     pub placement: PlacementFence<'a>,
     pub before: &'a BTreeMap<AppKey, NativeId>,
     pub after: &'a BTreeMap<AppKey, NativeId>,
@@ -567,6 +572,8 @@ impl VerifiedZonePolicy {
         if !self.is_from(p.producer) {
             return Err(horizon_store::Error::Scope);
         }
+        p.placement_registry
+            .check_active_origin(p.placement.evidence)?;
         if !self.policy.matches_placement(p.placement.evidence)
             || !self.policy.matches_catalogue(p.evidence)
         {
@@ -583,7 +590,8 @@ impl VerifiedZonePolicy {
         let open = publication_window(self.validity, p.clock, p.authorized);
         let guarded = two_phase_guard(&open, |index| {
             let ids = [p.before, p.after][index];
-            p.placement.confirm(index, &open) && p.evidence.confirm(p.catalogue, ids, &open).is_ok()
+            p.placement.confirm(p.placement_registry, index, &open)
+                && p.evidence.confirm(p.catalogue, ids, &open).is_ok()
         });
         p.fence.publish_stamp_while(
             p.commit_id,

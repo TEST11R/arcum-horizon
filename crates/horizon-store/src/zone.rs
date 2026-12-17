@@ -158,6 +158,12 @@ impl Registry {
         Ok(ActivePlacement { placement, ids })
     }
 
+    /// Reject a witness from any other registry instance before Auth or
+    /// database calls. This does not revalidate freshness.
+    pub fn check_active_origin(&self, observed: &ActivePlacement) -> Result<(), Error> {
+        ensure_origin(&self.origin, &observed.placement.origin)
+    }
+
     /// Re-read with fresh IDs under the same registry instance. A retired,
     /// lost, or replaced row can never validate an older observation.
     pub fn confirm_active_while(
@@ -166,7 +172,7 @@ impl Registry {
         expected: &ActivePlacement,
         allowed: &dyn Fn() -> bool,
     ) -> Result<(), Error> {
-        ensure_origin(&self.origin, &expected.placement.origin)?;
+        self.check_active_origin(expected)?;
         fresh_confirmation_ids(ids, expected.ids)?;
         let current = self
             .read_while(ids[0], ids[1], &expected.zone().key, allowed)?
