@@ -15,6 +15,7 @@ use horizon_store::{
     zone::Registry,
     Error as StorageError,
 };
+use ring::signature::{UnparsedPublicKey, ED25519};
 use std::{num::NonZeroU64, time::SystemTime};
 
 /// Independently authenticated peer and its current enrolled destination.
@@ -28,6 +29,7 @@ pub struct RegionalPeer<'a> {
 pub struct Credentials<'a> {
     pub token: &'a str,
     pub proofs: Proofs<'a>,
+    pub peer_signature: &'a [u8],
 }
 
 /// The full zone stamp is supplied by the trusted policy producer, not
@@ -163,6 +165,12 @@ impl<'a> RegionalAdvisory<'a> {
         let digest = original
             .authorization_digest(&peer.destination.tenant, peer.principal, stamp)
             .map_err(Error::Store)?;
+        verify_peer_proof(
+            peer.key,
+            RegionalAction::Preflight,
+            digest,
+            credentials.peer_signature,
+        )?;
         let grant = self
             .auth
             .regional_authorize(
@@ -249,6 +257,12 @@ impl<'a> RegionalAdvisory<'a> {
                 observation.original_stamp,
             )
             .map_err(Error::Store)?;
+        verify_peer_proof(
+            peer.key,
+            RegionalAction::ReceiptRead,
+            digest,
+            credentials.peer_signature,
+        )?;
         let grant = self
             .auth
             .regional_authorize(
@@ -312,6 +326,34 @@ fn starts_current(now: Option<u64>, submitted: u64) -> bool {
             .is_some_and(|age| age <= 5)
 }
 
+/// Domain-separated proof of possession for the exact regional Auth target.
+/// Fresh Auth proofs, native nonce uniqueness and placement checks remain
+/// independently mandatory. This signature is not a transport credential.
+pub fn peer_signing_payload(action: RegionalAction, digest: [u8; 32]) -> [u8; 41] {
+    let mut payload = [0; 41];
+    payload[..8].copy_from_slice(b"HZRPPR01");
+    payload[8] = match action {
+        RegionalAction::Preflight => 1,
+        RegionalAction::ReceiptRead => 2,
+    };
+    payload[9..].copy_from_slice(&digest);
+    payload
+}
+
+fn verify_peer_proof(
+    key: [u8; 32],
+    action: RegionalAction,
+    digest: [u8; 32],
+    signature: &[u8],
+) -> Result<(), Error> {
+    if key == [0; 32] || digest == [0; 32] {
+        return Err(Error::Identity);
+    }
+    UnparsedPublicKey::new(&ED25519, &key)
+        .verify(&peer_signing_payload(action, digest), signature)
+        .map_err(|_| Error::Identity)
+}
+
 fn match_peer(peer: &RegionalPeer<'_>, original: &AdviceLookup<'_>) -> Result<(), Error> {
     if peer.key == [0; 32]
         || peer.key != original.region_key
@@ -356,6 +398,35 @@ mod tests {
 
     fn name(s: &str) -> Name {
         Name::parse(s).unwrap()
+    }
+
+    #[test]
+    fn regional_proof_binds_operation_and_target_before_auth() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let key = signer.public_key().as_ref().try_into().unwrap();
+        let digest = [5; 32];
+        let signature = signer.sign(&peer_signing_payload(RegionalAction::Preflight, digest));
+        let attempt = |key, action, hash, proof: &[u8]| verify_peer_proof(key, action, hash, proof);
+        assert_eq!(
+            attempt(key, RegionalAction::Preflight, digest, signature.as_ref()),
+            Ok(())
+        );
+        for (substitute, action, target) in [
+            ([9; 32], RegionalAction::Preflight, digest),
+            (key, RegionalAction::ReceiptRead, digest),
+            (key, RegionalAction::Preflight, [2; 32]),
+            (key, RegionalAction::Preflight, [0; 32]),
+        ] {
+            assert_eq!(
+                attempt(substitute, action, target, signature.as_ref()),
+                Err(Error::Identity)
+            );
+        }
+        assert_eq!(
+            attempt(key, RegionalAction::Preflight, digest, &[]),
+            Err(Error::Identity)
+        );
     }
 
     #[test]
