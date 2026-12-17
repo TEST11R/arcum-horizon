@@ -87,7 +87,7 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
-cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --bin horizon-intent-prepare --locked --offline
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --bin horizon-intent-prepare --bin horizon-intent-reconcile --locked --offline
 # Exercise the real executable. Invalid credentials must fail before any connection.
 status=0
 printf 'placeholder\nidentical\nidentical\n' |
@@ -197,6 +197,20 @@ status=0
 "$CARGO_TARGET_DIR/debug/horizon-package-check" --application-submission-check "$work/unsafe.plan" "$work/unsafe.auth" "$work/unsafe.submission" >"$work/check.out" 2>"$work/check.err" || status=$?
 [ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -qx "APP_SUBMISSION_CONFIG_REFUSED" "$work/check.err" || exit 1
 echo "HZ-APP-SUBMISSION-PROFILE-CLI-PASS"
+status=0
+"$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" >"$work/intent-read.out" 2>"$work/intent-read.err" || status=$?
+[ "$status" -eq 2 ] && [ ! -s "$work/intent-read.out" ] && grep -q "^usage:" "$work/intent-read.err" || exit 1
+printf 'retained payload
+' >"$work/private-payload"
+status=0
+printf 'private-token
+proof-one
+proof-two
+' |
+    "$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" "$work/unsafe.plan" "$work/unsafe.auth" "$work/unsafe.submission" "$work/unsafe.approval" "$work/private-payload" tenant zone-one shop primary orders zone-two 'GET /orders' passenger worker 01010101010101010101010101010101 0202020202020202020202020202020202020202020202020202020202020202 1 2 3 100 >"$work/intent-read.out" 2>"$work/intent-read.err" || status=$?
+[ "$status" -eq 4 ] && [ ! -s "$work/intent-read.out" ] && grep -qx "HISTORICAL_INTENT_REFUSED" "$work/intent-read.err" || exit 1
+echo "HZ-HISTORICAL-INTENT-CLI-REFUSAL-PASS"
+
 
 set +e
 "$CARGO_TARGET_DIR/debug/horizon-package-check" --catalogue-backup-check "$work/unsafe.plan" >"$work/check.out" 2>"$work/check.err"
@@ -253,6 +267,8 @@ resource = run("auth-resource", body)
 assert resource.returncode == 0 and not resource.stderr
 digest = hashlib.sha256(b"HZIAUTH1" + wire.stdout).hexdigest()
 assert resource.stdout == f"mcp.horizon.application.intent.record/{digest}\n".encode()
+identity = run("intent-digest", body)
+assert identity.returncode == 0 and bytes.fromhex(identity.stdout.decode().strip()) == wire.stdout[48:]
 for changed in [body + b"\n", b"", bytes(65536)]:
     candidate = run("signing-bytes", changed)
     assert candidate.returncode == 0 and candidate.stdout != wire.stdout

@@ -28,6 +28,7 @@ pub enum TrustedPlanError {
     CaPin,
     SubmissionProfileSyntax,
     SubmissionScope,
+    HistoricalApproval,
     Submission(crate::managed_submission::Error),
     BackupScope,
     Backup(crate::backup_preflight::Error),
@@ -276,6 +277,51 @@ impl TrustedOperatorPlan {
         .map_err(TrustedPlanError::Submission)
     }
 
+    /// Observe an uncertain app intent using an independent, protected
+    /// short-lived historical approval. Only an exact scoped Auth read is
+    /// allowed; request data never chooses the expected reviewer principal.
+    pub fn reconcile_application_submission(
+        &self,
+        auth: &Path,
+        submission: &Path,
+        approval_path: &Path,
+        expected: &horizon_core::advisory::RecordedIntent,
+        token: &str,
+        proofs: horizon_auth::Proofs<'_>,
+    ) -> Result<horizon_store::intent::IntentObservation, TrustedPlanError> {
+        let rejected = || TrustedPlanError::HistoricalApproval;
+        let digest = horizon_store::intent::intent_digest(expected).map_err(|_| rejected())?;
+        if expected.binding.scope.service.app.zone.tenant != self.0.tenant {
+            return Err(rejected());
+        }
+        let approval = load_historical_approval(approval_path, &self.0, digest)?;
+        let now = unix_seconds().ok_or_else(rejected)?;
+        if !approval.current(now) || approval.not_after - now > 60 {
+            return Err(rejected());
+        }
+        let still_authoritative = || {
+            unix_seconds().is_some_and(|time| time >= now && approval.current(time))
+                && load_historical_approval(approval_path, &self.0, digest)
+                    .is_ok_and(|fresh| fresh == approval)
+        };
+        let boundary = self.application_submission(auth, submission)?;
+        if !still_authoritative() {
+            return Err(rejected());
+        }
+        boundary
+            .reconcile(
+                expected,
+                crate::intent_writer::HistoricalRead {
+                    principal: &approval.principal,
+                    token,
+                    proofs,
+                    clock: &unix_seconds,
+                    still_authoritative: &still_authoritative,
+                },
+            )
+            .map_err(TrustedPlanError::Submission)
+    }
+
     /// Compare an independently pinned backup with the exact signed base and
     /// stopped source schema. Separate custody checks are observations and
     /// do not give the caller a lock or authority for a later restore.
@@ -505,6 +551,88 @@ fn read_submission_profile(
         zones,
         fence,
         recovery,
+    })
+}
+
+fn unix_seconds() -> Option<u64> {
+    Some(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    )
+}
+
+#[derive(Eq, PartialEq)]
+struct HistoricalApproval {
+    principal: Name,
+    not_before: u64,
+    not_after: u64,
+}
+
+impl HistoricalApproval {
+    fn current(&self, now: u64) -> bool {
+        self.not_before <= now && now < self.not_after
+    }
+}
+
+fn load_historical_approval(
+    path: &Path,
+    plan: &OperatorPlan,
+    digest: [u8; 32],
+) -> Result<HistoricalApproval, TrustedPlanError> {
+    let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
+    read_historical_approval(file, plan, digest)
+}
+
+fn read_historical_approval(
+    reader: impl Read,
+    plan: &OperatorPlan,
+    digest: [u8; 32],
+) -> Result<HistoricalApproval, TrustedPlanError> {
+    let denied = || TrustedPlanError::HistoricalApproval;
+    const LIMIT: usize = 1024;
+    let mut bytes = Vec::new();
+    reader
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    if bytes.len() > LIMIT {
+        return Err(denied());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| denied())?;
+    let mut lines = text.strip_suffix('\n').ok_or_else(denied)?.split('\n');
+    if lines.next() != Some("HZIREAD1") {
+        return Err(denied());
+    }
+    let mut field = |name| {
+        lines
+            .next()
+            .and_then(|line| line.split_once('='))
+            .filter(|(key, value)| {
+                *key == name
+                    && !value.is_empty()
+                    && value.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+            .map(|(_, value)| value)
+            .ok_or_else(denied)
+    };
+    if hex32(field("manifest_sha256")?).map_err(|_| denied())? != plan.manifest_digest
+        || Name::parse(field("tenant")?).map_err(|_| denied())? != plan.tenant
+        || hex32(field("intent_sha256")?).map_err(|_| denied())? != digest
+    {
+        return Err(denied());
+    }
+    let principal = Name::parse(field("principal")?).map_err(|_| denied())?;
+    let not_before = crate::intent_input::number(field("not_before")?).ok_or_else(denied)?;
+    let not_after = crate::intent_input::number(field("not_after")?).ok_or_else(denied)?;
+    if lines.next().is_some() || not_after <= not_before || not_after - not_before > 60 {
+        return Err(denied());
+    }
+    Ok(HistoricalApproval {
+        principal,
+        not_before,
+        not_after,
     })
 }
 
@@ -782,6 +910,31 @@ mod tests {
 
     fn draft() -> String {
         format!("HZOPLAN1\nsequence=5\nrelease_key={}\nmanifest_sha256={}\nmanifest=/srv/releases/base\nsignature=/srv/releases/proof\nssdb_binary=/srv/releases/ssdb\nauth_binary=/srv/releases/auth\nssdb_state=/var/lib/central-db\nauth_state=/var/lib/central-auth\nauth_connection=/var/lib/central-db/apps/auth/connection\ncatalogue_connection=/var/lib/central-db/apps/catalogue/connection\ntenant=example\nlayout=classic\n", "12".repeat(32), "34".repeat(32))
+    }
+
+    #[test]
+    fn historical_approval_is_exact_and_short_lived() {
+        let plan = OperatorPlan::parse(&draft()).unwrap();
+        let input = format!(
+            "HZIREAD1\nmanifest_sha256={}\ntenant=example\nintent_sha256={}\nprincipal=reviewer\nnot_before=100\nnot_after=160\n",
+            "34".repeat(32), "56".repeat(32),
+        );
+        let approval = read_historical_approval(input.as_bytes(), &plan, [0x56; 32]).unwrap();
+        assert_eq!(approval.principal, Name::parse("reviewer").unwrap());
+        assert!(!approval.current(99));
+        assert!(approval.current(100));
+        assert!(approval.current(159));
+        assert!(!approval.current(160));
+        for wrong in [
+            input.replace(&"34".repeat(32), &"78".repeat(32)),
+            input.replace("tenant=example", "tenant=other"),
+            input.replace(&"56".repeat(32), &"78".repeat(32)),
+            input.replace("not_after=160", "not_after=161"),
+            input.replace("not_after=160", "not_after=100"),
+            format!("{input}token=unexpected\n"),
+        ] {
+            assert!(read_historical_approval(wrong.as_bytes(), &plan, [0x56; 32]).is_err());
+        }
     }
 
     #[test]

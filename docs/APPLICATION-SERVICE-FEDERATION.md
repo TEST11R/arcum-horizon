@@ -721,3 +721,33 @@ not reuse Auth or catalogue custody, and the recovery directory must not be
 nested in either managed state directory. A successful check means the
 construction bound the native descriptors; it does not certify a row, service
 readiness or worker execution.
+
+### Reconcile one unresolved attempt
+
+Use the read-only command on an authorized Central operator deployment.
+Keep the exact original request fields and a copy of its body in private
+custody. With the original preparation arguments, `horizon-intent-prepare
+intent-digest` prints the native immutable request digest. The owner
+independently pins that digest and the permitted Auth principal in a
+root-controlled approval file:
+
+```text
+HZIREAD1
+manifest_sha256=<exact base manifest digest>
+tenant=example
+intent_sha256=<native immutable intent digest>
+principal=reviewer
+not_before=<epoch seconds>
+not_after=<epoch seconds, at most 60 seconds later>
+```
+
+`horizon-intent-reconcile` takes the regular plan, Auth and submission
+profiles, that approval, a private retained-payload path, and the original
+15 intent fields (through `CREATED_AT`; no policy-stamp arguments). Supply
+the independently scoped read access token, introspection proof and
+authorization proof as three lines on stdin, not as command arguments. The
+approval is rechecked as the scoped read proceeds. Neither a current app
+grant nor an old write credential can substitute for this historical read
+grant. Return codes are 0 for an exact observation, 5 for not observed,
+6 for a conflict, 4 for refusal/unavailability, and 2 for usage.
+Not observed remains unresolved; the command never replays an insertion.
