@@ -394,7 +394,7 @@ fn match_peer(peer: &RegionalPeer<'_>, original: &AdviceLookup<'_>) -> Result<()
     Ok(())
 }
 
-fn read_window<'a>(
+pub(crate) fn read_window<'a>(
     start: u64,
     clock: &'a dyn Fn() -> Option<u64>,
     allowed: &'a dyn Fn() -> bool,
