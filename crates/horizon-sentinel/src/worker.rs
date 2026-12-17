@@ -73,19 +73,23 @@ impl TickIds {
         lookup_receipt: [u8; 16],
         read_receipt: [u8; 16],
     ) -> Result<Self, Error> {
-        let all = [
-            commit.locate,
-            commit.read,
-            commit.commit,
-            lookup_receipt,
-            read_receipt,
-        ];
-        check_request_ids(&all)?;
-        Ok(Self {
+        let ids = Self {
             commit,
             lookup_receipt,
             read_receipt,
-        })
+        };
+        check_request_ids(&ids.native_request_ids())?;
+        Ok(ids)
+    }
+
+    fn native_request_ids(&self) -> [[u8; 16]; 5] {
+        [
+            self.commit.locate,
+            self.commit.read,
+            self.commit.commit,
+            self.lookup_receipt,
+            self.read_receipt,
+        ]
     }
 }
 
@@ -98,6 +102,19 @@ fn check_request_ids(all: &[[u8; 16]]) -> Result<(), Error> {
     Ok(())
 }
 
+fn check_reconciliation_ids(attempt: &[[u8; 16]; 5], reads: &[[u8; 16]; 4]) -> Result<(), Error> {
+    check_request_ids(reads)?;
+    if reads.iter().any(|id| attempt.contains(id)) {
+        return Err(Error::RequestIds);
+    }
+    Ok(())
+}
+
+struct UnresolvedAttempt {
+    memory: SignedMemory,
+    request_ids: [[u8; 16]; 5],
+}
+
 /// One instance per node. Caller retains signing custody and supplies fresh,
 /// operator-allocated native IDs. This runner never stores the signing key.
 pub struct Worker<'a> {
@@ -105,7 +122,7 @@ pub struct Worker<'a> {
     ledger: &'a Ledger,
     verifier: &'a mut Verifier,
     state: Schedule,
-    unresolved: Option<SignedMemory>,
+    unresolved: Option<UnresolvedAttempt>,
     confirmed: Option<ConfirmedReceipt>,
 }
 
@@ -154,8 +171,8 @@ impl<'a> Worker<'a> {
     /// Exact attempted metadata for read-only reconciliation with Ledger::inspect.
     /// Absence of a receipt is not permission to resubmit an ambiguous write.
     pub fn unresolved(&self) -> Option<horizon_store::evidence::Observation> {
-        let memory = self.unresolved.as_ref()?;
-        Some(expected_receipt(&self.binding, memory))
+        let attempt = self.unresolved.as_ref()?;
+        Some(expected_receipt(&self.binding, &attempt.memory))
     }
 
     /// Resolve a held attempt through reads only. A matching receipt cannot
@@ -168,13 +185,17 @@ impl<'a> Worker<'a> {
         checkpoint_lookup: [u8; 16],
         checkpoint_read: [u8; 16],
     ) -> Result<u64, Error> {
-        check_request_ids(&[
-            receipt_lookup,
-            receipt_read,
-            checkpoint_lookup,
-            checkpoint_read,
-        ])?;
-        let observed = self.unresolved().ok_or(Error::NoUnresolvedReceipt)?;
+        let attempt = self.unresolved.as_ref().ok_or(Error::NoUnresolvedReceipt)?;
+        check_reconciliation_ids(
+            &attempt.request_ids,
+            &[
+                receipt_lookup,
+                receipt_read,
+                checkpoint_lookup,
+                checkpoint_read,
+            ],
+        )?;
+        let observed = expected_receipt(&self.binding, &attempt.memory);
         let receipt = self
             .ledger
             .inspect(receipt_lookup, receipt_read, &observed)
@@ -263,6 +284,7 @@ impl<'a> Worker<'a> {
                 .filter(|time| *time > 0)
                 .ok_or(Error::Capture(CaptureError::Clock))?;
             let expected = expected_receipt(&self.binding, &memory);
+            let request_ids = ids.native_request_ids();
             let result = run_and_confirm(
                 || {
                     self.verifier.record_bound_observation(
@@ -293,7 +315,10 @@ impl<'a> Worker<'a> {
                 }
                 Err(error) => {
                     if requires_reconciliation(&error) {
-                        self.unresolved = Some(memory);
+                        self.unresolved = Some(UnresolvedAttempt {
+                            memory,
+                            request_ids,
+                        });
                     }
                     Err(error)
                 }
@@ -576,6 +601,21 @@ mod tests {
                 TickIds::new(commit(), [4; 16], bad),
                 Err(Error::RequestIds)
             ));
+        }
+    }
+
+    #[test]
+    fn recovery_reads_cannot_reuse_any_attempt_identifier() {
+        let attempt = [[1; 16], [2; 16], [3; 16], [4; 16], [5; 16]];
+        let fresh = [[6; 16], [7; 16], [8; 16], [9; 16]];
+        assert_eq!(check_reconciliation_ids(&attempt, &fresh), Ok(()));
+        for id in attempt.into_iter().chain([[0; 16], [6; 16]]) {
+            let mut reads = fresh;
+            reads[3] = id;
+            assert_eq!(
+                check_reconciliation_ids(&attempt, &reads),
+                Err(Error::RequestIds)
+            );
         }
     }
 
