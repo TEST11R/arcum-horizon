@@ -1,13 +1,14 @@
 //! Content commitment for a producer's full zone policy, not request input.
 //! A digest is not producer identity, freshness, or an execution grant.
 use crate::{
+    intent_signature,
     regional_advisory::PolicyProjection,
     zone_catalogue::{CatalogueEvidence, NativeId},
 };
 use horizon_core::{
     advisory::{
-        CurrentGrant, CurrentService, CurrentWorker, IntentBinding, OperationName, OperationScope,
-        WorkerClass,
+        evaluate_policy, CurrentGrant, CurrentService, CurrentWorker, IntentBinding, OperationName,
+        OperationScope, RecordedIntent, WorkerClass,
     },
     catalogue::{AppKey, Name, Protocol, ServiceKey, Zone, ZoneKey},
 };
@@ -33,6 +34,13 @@ pub enum Error {
     Reference,
     Signature,
     Time,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum IntentCheckError {
+    Policy(Error),
+    Signature(intent_signature::Error),
+    Facts(horizon_core::advisory::Denial),
 }
 
 /// Exact source revisions, respectively for enrolled identities, the service
@@ -524,6 +532,40 @@ impl VerifiedZonePolicy {
         self.policy.matches_placement(placement)
     }
 
+    /// Compare a signed original intent against this independently pinned
+    /// producer's current declaration. This runs no I/O and is not an Auth
+    /// decision, native publication check, transport grant or write permit.
+    pub fn check_signed_intent(
+        &self,
+        producer: &[u8; 32],
+        record: &RecordedIntent,
+        signature: &[u8],
+        now: u64,
+    ) -> Result<(), IntentCheckError> {
+        if !self.is_from(producer) {
+            return Err(IntentCheckError::Policy(Error::Signature));
+        }
+        if !self.is_current_at(now) {
+            return Err(IntentCheckError::Policy(Error::Time));
+        }
+        let projected = self
+            .project(&record.binding)
+            .map_err(IntentCheckError::Policy)?;
+        let expected_app = projected.current_app_key.ok_or(IntentCheckError::Facts(
+            horizon_core::advisory::Denial::ApplicationIdentity,
+        ))?;
+        intent_signature::verify(record, self.stamp, &expected_app, signature)
+            .map_err(IntentCheckError::Signature)?;
+        evaluate_policy(
+            &record.binding,
+            self.policy.region_key,
+            projected.with_intent(record),
+            now,
+        )
+        .map(|_| ())
+        .map_err(IntentCheckError::Facts)
+    }
+
     /// Derive one advisory projection from the verified whole-zone policy.
     /// No mutable caller facts or retained intent are accepted here.
     pub(crate) fn project(&self, intent: &IntentBinding) -> Result<PolicyProjection<'_>, Error> {
@@ -722,6 +764,67 @@ mod tests {
                 ready: true,
             }],
         }
+    }
+
+    #[test]
+    fn current_policy_checks_app_possession_and_exact_service_grant_workflow() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let producer = Ed25519KeyPair::from_seed_unchecked(&[41; 32]).unwrap();
+        let app = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();
+        let pin = producer.public_key().as_ref().try_into().unwrap();
+        let key = app.public_key().as_ref().try_into().unwrap();
+        let mut input = fixture();
+        input.apps[0].verifying_key = key;
+        let scope = input.grants[0].scope.clone();
+        let dest = input.destination.clone();
+        let policy = ZonePolicy::new(input).unwrap();
+        let rev = NonZeroU64::MIN;
+        let validity = Validity {
+            starts_at: 90,
+            ends_before: 130,
+        };
+        let proof = producer.sign(&signing_payload(&policy, &pin, rev, validity).unwrap());
+        let verified =
+            VerifiedZonePolicy::verify(policy, &dest, &pin, rev, validity, proof.as_ref(), 100)
+                .unwrap();
+        let mut record = RecordedIntent {
+            binding: IntentBinding {
+                scope,
+                intent_nonce: [3; 16],
+                payload_sha256: [4; 32],
+                catalogue_revision: 2,
+                grant_revision: 3,
+                workflow_revision: 4,
+                worker: name("one"),
+            },
+            app_key: key,
+            created_at_seconds: 100,
+            payload_bytes: 32,
+            eligible: true,
+        };
+        let stamp = verified.stamp();
+        let sign = |record: &RecordedIntent| {
+            app.sign(&intent_signature::signing_payload(record, stamp).unwrap())
+        };
+        assert_eq!(
+            verified.check_signed_intent(&pin, &record, sign(&record).as_ref(), 100),
+            Ok(())
+        );
+        assert_eq!(
+            verified.check_signed_intent(&[1; 32], &record, sign(&record).as_ref(), 100),
+            Err(IntentCheckError::Policy(Error::Signature))
+        );
+        assert_eq!(
+            verified.check_signed_intent(&pin, &record, sign(&record).as_ref(), 130),
+            Err(IntentCheckError::Policy(Error::Time))
+        );
+        record.binding.grant_revision += 1;
+        assert_eq!(
+            verified.check_signed_intent(&pin, &record, sign(&record).as_ref(), 100),
+            Err(IntentCheckError::Facts(
+                horizon_core::advisory::Denial::GrantChanged
+            ))
+        );
     }
 
     #[test]

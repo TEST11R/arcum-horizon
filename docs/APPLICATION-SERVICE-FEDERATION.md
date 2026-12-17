@@ -500,3 +500,16 @@ submission never authorizes replay. Native placement is identity metadata, not
 a peer signature, grant, atomic cross-table fence, or carrier authorization.
 Historical receipt reconciliation remains separately authorized and does not
 require the retired placement to become active again.
+
+
+### Original signed application intents
+
+An offline signature check can now bind an exact immutable intent and
+the exact current signed policy stamp. Central validates signatures
+against the active application key in the independently pinned producer's
+policy, then reuses the canonical service, grant and workflow checks.
+Regional preflight and receipt reads require a separate action-bound peer
+signature that commits to the exact pair of Arcum Auth proofs. Neither
+signature creates an Auth permission, native write authorization, transport
+credential or dispatch path. Live application key provenance and Mini
+connectivity must be qualified separately.
