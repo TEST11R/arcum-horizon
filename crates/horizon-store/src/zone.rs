@@ -38,6 +38,23 @@ impl Placement {
     }
 }
 
+/// A guarded observation of the exact active Zero/Mini placement. This is
+/// registry evidence only: it does not authenticate either peer.
+pub struct ActivePlacement {
+    placement: Placement,
+    ids: [[u8; 16]; 2],
+}
+
+impl ActivePlacement {
+    pub fn zone(&self) -> &Zone {
+        &self.placement.zone
+    }
+
+    pub fn revision(&self) -> i64 {
+        self.placement.revision
+    }
+}
+
 impl Registry {
     /// All Central operator instances use the same registry enrollment. The
     /// tenant must come from trusted Central context, never the caller's path.
@@ -103,7 +120,7 @@ impl Registry {
                 Ok((row, version, bytes))
             },
         )?;
-        observed
+        let decoded = observed
             .map(|(row, version, bytes)| {
                 decode(
                     self.origin.clone(),
@@ -114,7 +131,43 @@ impl Registry {
                     &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
                 )
             })
-            .transpose()
+            .transpose();
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        decoded
+    }
+
+    /// Observe exact active placement in the operator's native enrollment.
+    pub fn observe_active_while(
+        &self,
+        ids: [[u8; 16]; 2],
+        expected: &Zone,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<ActivePlacement, Error> {
+        let placement = self
+            .read_while(ids[0], ids[1], &expected.key, allowed)?
+            .ok_or(Error::Rejected)?;
+        if placement.active_zone() != Some(expected) {
+            return Err(Error::Rejected);
+        }
+        Ok(ActivePlacement { placement, ids })
+    }
+
+    /// Re-read with fresh IDs under the same registry instance. A retired,
+    /// lost, or replaced row can never validate an older observation.
+    pub fn confirm_active_while(
+        &self,
+        ids: [[u8; 16]; 2],
+        expected: &ActivePlacement,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<(), Error> {
+        ensure_origin(&self.origin, &expected.placement.origin)?;
+        fresh_confirmation_ids(ids, expected.ids)?;
+        let current = self
+            .read_while(ids[0], ids[1], &expected.zone().key, allowed)?
+            .ok_or(Error::Rejected)?;
+        match_active_placement(&expected.placement, &current)
     }
 
     /// Terminal tombstone keeps all identities reserved. It cannot be used to
@@ -135,6 +188,22 @@ impl Registry {
             },
         ))
     }
+}
+
+fn fresh_confirmation_ids(ids: [[u8; 16]; 2], original: [[u8; 16]; 2]) -> Result<(), Error> {
+    read_ids(ids[0], ids[1])?;
+    if ids.iter().any(|id| original.contains(id)) {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn match_active_placement(expected: &Placement, actual: &Placement) -> Result<(), Error> {
+    ensure_origin(&expected.origin, &actual.origin)?;
+    if !actual.active || expected != actual {
+        return Err(Error::Rejected);
+    }
+    Ok(())
 }
 
 fn scoped(tenant: &Name, key: &ZoneKey) -> Result<String, Error> {
@@ -201,6 +270,51 @@ mod tests {
             },
             zero_id: name("zero-one"),
             mini_id: name("mini-one"),
+        }
+    }
+
+    #[test]
+    fn confirmation_requires_disjoint_ids_and_exact_native_placement() {
+        let placement = Placement {
+            zone: zone(),
+            row: NonZeroU64::MIN,
+            row_version: NonZeroU64::MIN,
+            revision: 1,
+            active: true,
+            origin: Arc::new(()),
+        };
+        let mut later = Placement {
+            origin: placement.origin.clone(),
+            zone: placement.zone.clone(),
+            ..placement
+        };
+        assert_eq!(match_active_placement(&placement, &later), Ok(()));
+        later.row_version = NonZeroU64::new(2).unwrap();
+        assert_eq!(
+            match_active_placement(&placement, &later),
+            Err(Error::Rejected)
+        );
+        later.row_version = placement.row_version;
+        later.zone.mini_id = name("different-mini");
+        assert_eq!(
+            match_active_placement(&placement, &later),
+            Err(Error::Rejected)
+        );
+        later.zone = placement.zone.clone();
+        later.active = false;
+        assert_eq!(
+            match_active_placement(&placement, &later),
+            Err(Error::Rejected)
+        );
+        later.active = true;
+        later.origin = Arc::new(());
+        assert_eq!(
+            match_active_placement(&placement, &later),
+            Err(Error::Scope)
+        );
+        assert!(fresh_confirmation_ids([[3; 16], [4; 16]], [[1; 16], [2; 16]]).is_ok());
+        for ids in [[[2; 16], [3; 16]], [[0; 16], [4; 16]], [[3; 16], [3; 16]]] {
+            assert!(fresh_confirmation_ids(ids, [[1; 16], [2; 16]]).is_err());
         }
     }
 
