@@ -48,6 +48,8 @@ pub mod release_staging;
 #[cfg(target_os = "linux")]
 pub mod release_transition;
 pub mod supervisor;
+#[cfg(target_os = "linux")]
+pub mod zone_policy;
 
 use horizon_auth::{Client, Denial, Proofs};
 use horizon_core::{
