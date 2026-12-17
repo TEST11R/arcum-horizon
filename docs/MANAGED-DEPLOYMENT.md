@@ -708,3 +708,40 @@ and uses a separately pinned rollback to select the original slot.
 After a write, selected bytes are observed again. An observation failure
 after publication is not reported as a refusal that can be blindly
 retried. The fixture executes no binary and does not update production.
+
+### Signed base commissioning console
+
+On an authorized, locally operated deployment, build the Linux Rust
+`horizon-commission` binary and run it in an interactive terminal:
+
+```sh
+horizon-commission "$OPERATOR_PLAN" "$AUTH_PROFILE" \
+  "$CATALOGUE_EXPECTATION" "$PRIVATE_AUTH_CHALLENGE"
+```
+
+Use the existing independently pinned signed release and operator files.
+The console checks the exact release before asking the operator to confirm
+that the state directories are empty of live processes and under exclusive
+custody. The process owns the same cooperative locks as the library
+operator session. It does not provision, adopt or repair an existing
+deployment, open a public listener, or change which release is selected.
+
+Use `status` to inspect the tracked children, `next` to review or probe
+one component, and `shutdown` to explicitly stop only this session's
+children in order. A short-lived prompt separately approves starting each
+exact signed component; it cannot be supplied by a pipe. SSDB's real
+native check must succeed before the Auth launch is eligible. The Auth
+probe reads a new four-line challenge from a canonical private regular
+file owned by the operator (single link, no group or other access). The
+lines are the expected Auth principal, access token, fresh introspection
+DPoP proof and distinct authorization DPoP proof. Refresh them from the
+authorized canary caller before probing. The request targets the exact
+service in the independent catalogue expectation. Credentials are not
+accepted from commands or printed. Remove the file securely when done.
+
+An orderly console close requires observed exits and cleared managed
+endpoints. The initial consent includes a bounded ordered shutdown attempt
+if command input or output disappears. It does not cover abrupt process
+death or guarantee clean drain; a lost or unresolved stop is not retried
+blindly and does not permit a restart. A signed base being ready does not
+qualify Sentinel, Mini, workers, or public ingress.

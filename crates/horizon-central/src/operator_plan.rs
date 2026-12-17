@@ -130,6 +130,11 @@ pub struct PreparedCommissioning {
 }
 
 impl PreparedCommissioning {
+    /// Identity of the independently configured native catalogue canary.
+    pub fn catalogue_key(&self) -> &horizon_core::catalogue::ServiceKey {
+        &self.expectation.key
+    }
+
     pub fn preflight(&self) -> Result<(u64, [u8; 32]), TrustedPlanError> {
         self.plan.preflight()
     }

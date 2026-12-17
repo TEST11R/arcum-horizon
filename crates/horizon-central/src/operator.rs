@@ -65,6 +65,12 @@ impl<T: Copy + Eq> PendingOffer<T> {
     }
 }
 
+#[derive(Debug)]
+pub enum LocalAuthProbeError {
+    Input,
+    Probe(AuthProbeError),
+}
+
 /// An explicit close never sends a stop. If evidence is incomplete it
 /// returns the same session so the owner can keep observing it.
 pub enum CloseOutcome {
@@ -342,6 +348,66 @@ impl OperatorSession {
     pub fn probe_ssdb(&mut self, instance: Instance) -> Result<(), SsdbProbeError> {
         self.pending_launch = None;
         self.deployment.probe_ssdb(instance, self.now_ms())
+    }
+
+    /// Use a fresh, private challenge from the independently authorized
+    /// Auth caller. Credentials are never supplied as operator arguments.
+    /// A malformed challenge never refreshes readiness.
+    pub fn probe_auth_from_private_file(
+        &mut self,
+        instance: Instance,
+        key: &horizon_core::catalogue::ServiceKey,
+        path: &std::path::Path,
+    ) -> Result<(), LocalAuthProbeError> {
+        use horizon_auth::Proofs;
+        use horizon_core::catalogue::Name;
+        use std::{io::Read, os::unix::fs::MetadataExt};
+        const MAX: u64 = 128 + 512 + 8192 + 8192 + 4;
+        let mut bytes = Vec::new();
+        let file = crate::components::open_operator_staging(path)
+            .map_err(|_| LocalAuthProbeError::Input)?;
+        if file
+            .metadata()
+            .map_err(|_| LocalAuthProbeError::Input)?
+            .nlink()
+            != 1
+        {
+            return Err(LocalAuthProbeError::Input);
+        }
+        file.take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| LocalAuthProbeError::Input)?;
+        if bytes.len() as u64 > MAX {
+            return Err(LocalAuthProbeError::Input);
+        }
+        let normalized = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|s| s.strip_suffix('\n'))
+            .ok_or(LocalAuthProbeError::Input)?;
+        let mut rows = normalized.split('\n');
+        let mut next = || {
+            rows.next()
+                .filter(|s| !s.is_empty())
+                .ok_or(LocalAuthProbeError::Input)
+        };
+        let principal = Name::parse(next()?).map_err(|_| LocalAuthProbeError::Input)?;
+        let (token, introspect, authorize) = (next()?, next()?, next()?);
+        if rows.next().is_some() || introspect == authorize {
+            return Err(LocalAuthProbeError::Input);
+        }
+        self.probe_auth(
+            instance,
+            AuthChallenge {
+                token,
+                principal: &principal,
+                key,
+                proofs: Proofs {
+                    introspect: Some(introspect),
+                    authorize: Some(authorize),
+                },
+            },
+        )
+        .map_err(LocalAuthProbeError::Probe)
     }
 
     pub fn probe_auth(
