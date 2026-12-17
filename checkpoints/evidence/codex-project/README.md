@@ -974,3 +974,15 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `sha256sum scripts/fixtures/mini_amf_guard.lock`, `git diff --check` and `git diff --cached --check`.
 
 Next builder: design and qualify the actual authenticated payload and policy binding with the independent issuer and Mini owners, then test revocation and isolation against the real allowed lab services. Do not interpret this experiment as dispatch authority or retry unknown writes. Formal acceptance remains 0/11.
+
+## Gateway access denial latch
+
+Canonical parent `476d4f3400b4a297ebc4f081e93725f7b42f8485`. `RequestAccess` now starts its time observation before Auth and permanently closes the request-local window after a failed validation, clock error, zero time, or observed wall-clock rollback. A later successful observation cannot revive the same evidence. Tests cover denial, rollback and clock failure followed by otherwise valid observations. This is a local non-listening boundary; it does not qualify a real ingress, live issuer revocation, or cross-process policy. The issuer decision itself still uses wall-clock expiry, and an expiry followed by rollback entirely between observations is not detected by this latch. A monotonic expiry bound for the issuer decision remains to be qualified.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-central/Cargo.toml`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 138 Central library tests passed, 3 ignored, CLI and selected fixture tests passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: bind issuer decision expiry to a conservative monotonic deadline, validate real issuer revocation and local ingress, and continue H01–H11 without enabling dispatch, publication or deployment before their gates. Formal acceptance remains 0/11.

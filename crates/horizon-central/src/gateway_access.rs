@@ -58,6 +58,7 @@ pub fn access_rule(
 
 use crate::gateway_ingress::PublishedRequest;
 use horizon_auth::{Client, Denial, GatewayDecision, Proofs};
+use std::cell::Cell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Facts from the established local application session, never raw headers
@@ -82,6 +83,37 @@ pub struct RequestAccess<'a> {
     request: &'a PublishedRequest<'a>,
     class: AccessClass,
     decision: Option<GatewayDecision>,
+    window: AccessWindow,
+}
+
+#[derive(Default)]
+struct AccessWindow {
+    last_ms: Cell<u64>,
+    closed: Cell<bool>,
+}
+
+impl AccessWindow {
+    fn check(
+        &self,
+        now: Result<u64, Error>,
+        validate: impl FnOnce(u64) -> Result<(), Error>,
+    ) -> Result<u64, Error> {
+        if self.closed.get() {
+            return Err(Error::StaleRequest);
+        }
+        let result = now.and_then(|now| {
+            if now == 0 || now < self.last_ms.get() {
+                return Err(Error::StaleRequest);
+            }
+            self.last_ms.set(now);
+            validate(now)?;
+            Ok(now)
+        });
+        if result.is_err() {
+            self.closed.set(true);
+        }
+        result
+    }
 }
 
 impl ApplicationGate {
@@ -94,8 +126,9 @@ impl ApplicationGate {
         request: &'a PublishedRequest<'a>,
         caller: Caller<'_>,
     ) -> Result<RequestAccess<'a>, Error> {
+        let observed = wall_ms()?;
         let (published, _, _) = request
-            .selection(wall_ms()?)
+            .selection(observed)
             .map_err(|_| Error::StaleRequest)?;
         let manifest = published.manifest();
         let owner = &manifest.route.owner;
@@ -132,6 +165,10 @@ impl ApplicationGate {
             request,
             class,
             decision,
+            window: AccessWindow {
+                last_ms: Cell::new(observed),
+                closed: Cell::new(false),
+            },
         };
         result.current()?;
         Ok(result)
@@ -144,18 +181,19 @@ impl RequestAccess<'_> {
     }
 
     pub fn current(&self) -> Result<u64, Error> {
-        let now = wall_ms()?;
-        self.request
-            .selection(now)
-            .map_err(|_| Error::StaleRequest)?;
-        if self
-            .decision
-            .as_ref()
-            .is_some_and(|decision| !decision.is_unexpired())
-        {
-            return Err(Error::Denied);
-        }
-        Ok(now)
+        self.window.check(wall_ms(), |now| {
+            self.request
+                .selection(now)
+                .map_err(|_| Error::StaleRequest)?;
+            if self
+                .decision
+                .as_ref()
+                .is_some_and(|decision| !decision.is_unexpired())
+            {
+                return Err(Error::Denied);
+            }
+            Ok(())
+        })
     }
 
     /// Trusted local callers may inspect the exact request for advisory
@@ -185,6 +223,27 @@ fn wall_ms() -> Result<u64, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_window_never_recovers_after_denial_or_clock_rollback() {
+        let window = AccessWindow::default();
+        assert_eq!(window.check(Ok(100), |_| Ok(())), Ok(100));
+        assert_eq!(
+            window.check(Ok(101), |_| Err(Error::Denied)),
+            Err(Error::Denied)
+        );
+        assert_eq!(window.check(Ok(102), |_| Ok(())), Err(Error::StaleRequest));
+        let window = AccessWindow::default();
+        assert_eq!(window.check(Ok(100), |_| Ok(())), Ok(100));
+        assert_eq!(window.check(Ok(99), |_| Ok(())), Err(Error::StaleRequest));
+        assert_eq!(window.check(Ok(101), |_| Ok(())), Err(Error::StaleRequest));
+        let window = AccessWindow::default();
+        assert_eq!(
+            window.check(Err(Error::Unavailable), |_| Ok(())),
+            Err(Error::Unavailable)
+        );
+        assert_eq!(window.check(Ok(100), |_| Ok(())), Err(Error::StaleRequest));
+    }
 
     fn name(value: &str) -> Name {
         Name::parse(value).unwrap()
