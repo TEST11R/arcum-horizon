@@ -51,13 +51,14 @@ impl ProbeDeadline {
         monotonic: Instant,
         wall: SystemTime,
         validity: SystemTime,
+        issuer_deadline: Instant,
     ) -> Option<Self> {
         let remaining = validity.duration_since(wall).ok()?;
         if remaining.is_zero() {
             return None;
         }
         Some(Self {
-            monotonic: monotonic.checked_add(remaining)?,
+            monotonic: monotonic.checked_add(remaining)?.min(issuer_deadline),
             wall: Some(validity),
         })
     }
@@ -346,10 +347,15 @@ impl Supervisor {
         component: Component,
         probe: Probe,
         valid_until: SystemTime,
+        issuer_deadline: Instant,
     ) -> Result<(), Error> {
-        let deadline =
-            ProbeDeadline::for_authorization(Instant::now(), SystemTime::now(), valid_until)
-                .ok_or(Error::StaleInstance)?;
+        let deadline = ProbeDeadline::for_authorization(
+            Instant::now(),
+            SystemTime::now(),
+            valid_until,
+            issuer_deadline,
+        )
+        .ok_or(Error::StaleInstance)?;
         self.install_probe(component, probe, Some(deadline))
     }
 
@@ -593,11 +599,24 @@ mod tests {
         let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(20);
         let remaining = Duration::from_millis(60);
         let validity = wall + remaining;
-        let deadline = ProbeDeadline::for_authorization(now, wall, validity).unwrap();
+        let deadline =
+            ProbeDeadline::for_authorization(now, wall, validity, now + remaining).unwrap();
         assert!(!deadline.expired(now, wall));
         assert!(deadline.expired(now, validity));
         assert!(deadline.expired(now + remaining, wall - Duration::from_secs(1)));
-        assert!(ProbeDeadline::for_authorization(now, validity, validity).is_none());
+        assert!(
+            ProbeDeadline::for_authorization(now, validity, validity, now + remaining).is_none()
+        );
+        let issuer_deadline = now + Duration::from_millis(10);
+        let shortened = ProbeDeadline::for_authorization(
+            now,
+            wall - Duration::from_secs(1),
+            validity,
+            issuer_deadline,
+        )
+        .unwrap();
+        assert!(!shortened.expired(now, wall));
+        assert!(shortened.expired(issuer_deadline, wall));
     }
 
     #[test]

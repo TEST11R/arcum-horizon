@@ -336,6 +336,11 @@ impl ReadDecision {
         UNIX_EPOCH.checked_add(Duration::from_secs(self.0.expires_at))
     }
 
+    /// Process-local upper bound captured before the issuer calls.
+    pub fn monotonic_deadline(&self) -> Option<Instant> {
+        self.0.deadline
+    }
+
     /// A disclosure-time expiry check, not a fresh revocation check.
     pub fn is_unexpired(&self) -> bool {
         self.0.is_unexpired()

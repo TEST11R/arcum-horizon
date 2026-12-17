@@ -1015,3 +1015,17 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: test actual issuer policy and revocation with the permitted lab, qualify Mini identity and isolated workers, and continue native recovery without retrying unknown writes or bypassing release gates. Formal acceptance remains 0/11.
+
+## Preserve Auth decision deadline in readiness
+
+Canonical parent `a934ed5a781f8e99529512c01e90d7de977bade2`. Readiness previously converted a checked Auth decision back to its wall expiry and independently recomputed a monotonic cutoff, potentially extending the original decision cutoff if wall time changed between the two steps. The canary now carries the original process-local decision deadline into the supervisor, which uses the earlier of that deadline and its own conservative wall-derived cutoff. The existing installation check rejects an already expired deadline. A deterministic test covers the original deadline winning despite a lower wall observation. This is readiness evidence handling only, not a live revocation check, live service qualification, or a change in authorization.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-auth/Cargo.toml` and `cargo fmt --manifest-path crates/horizon-central/Cargo.toml`.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 12 passed.
+- `cargo clippy --manifest-path crates/horizon-auth/Cargo.toml --all-targets --locked --offline -- -D warnings`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 139 Central library tests passed, 3 ignored, CLI and selected fixtures passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: qualify live issuer policy, revocation and readiness under the permitted lab, and continue Mini identity, worker isolation and native recovery without replaying uncertain writes or bypassing upstream gates. Formal acceptance remains 0/11.

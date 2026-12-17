@@ -714,6 +714,9 @@ impl Auth {
         let valid_until = decision
             .valid_until()
             .ok_or(AuthProbeError::Auth(Denial::Expired))?;
+        let issuer_deadline = decision
+            .monotonic_deadline()
+            .ok_or(AuthProbeError::Auth(Denial::Expired))?;
         supervisor
             .record_authorized_probe_until(
                 Component::Auth,
@@ -727,6 +730,7 @@ impl Auth {
                     },
                 },
                 valid_until,
+                issuer_deadline,
             )
             .map_err(AuthProbeError::Supervisor)
     }
