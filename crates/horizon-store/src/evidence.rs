@@ -55,6 +55,23 @@ impl Checkpoint {
     pub fn active(&self) -> bool {
         self.state.active
     }
+    /// Compare a previously verified, exact receipt with the current node
+    /// state. This is a consistency check, not a new grant.
+    pub fn covers_receipt(&self, observation: &Observation) -> bool {
+        let (Ok(sequence), Ok(time)) = (
+            positive(observation.sequence),
+            positive(observation.observed_unix_ms),
+        ) else {
+            return false;
+        };
+        self.state.active
+            && self.state.binding == observation.signer
+            && ((self.state.sequence == sequence
+                && self.state.observed_unix_ms == time
+                && self.state.signature == observation.signature)
+                || (self.state.sequence > sequence && self.state.observed_unix_ms >= time))
+    }
+
     pub fn sequence(&self) -> u64 {
         self.state.sequence as u64
     }
@@ -510,6 +527,40 @@ mod tests {
             observed_unix_ms: 100,
             signature: [5; 64],
         }
+    }
+
+    #[test]
+    fn checkpoint_must_cover_the_exact_receipt_without_regressing_time() {
+        let receipt = observation();
+        let (_, state) = receipt_state(&name("owner"), [1; 16], &receipt).unwrap();
+        let check = |state| {
+            Checkpoint {
+                origin: Arc::new(()),
+                row: NonZeroU64::MIN,
+                version: NonZeroU64::MIN,
+                state,
+            }
+            .covers_receipt(&receipt)
+        };
+        assert!(check(state.clone()));
+        assert!(!check(State {
+            signature: [8; 64],
+            ..state.clone()
+        }));
+        assert!(!check(State {
+            active: false,
+            ..state.clone()
+        }));
+        assert!(!check(State {
+            sequence: 2,
+            observed_unix_ms: 99,
+            ..state.clone()
+        }));
+        assert!(check(State {
+            sequence: 2,
+            signature: [8; 64],
+            ..state
+        }));
     }
 
     #[test]

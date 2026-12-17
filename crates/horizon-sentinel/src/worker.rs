@@ -24,6 +24,7 @@ pub enum Error {
     NeedsReconciliation,
     NoUnresolvedReceipt,
     CheckpointBehindReceipt,
+    CheckpointReceiptMismatch,
     RequestIds,
     ReceiptNotConfirmed(ReceiptState),
     ReceiptReadFailed(horizon_store::Error),
@@ -186,6 +187,12 @@ impl<'a> Worker<'a> {
                 .ok_or(Error::MissingEnrollment)?;
             if !checkpoint.active() {
                 return Err(Error::Revoked);
+            }
+            if checkpoint.sequence() < observed.sequence {
+                return Err(Error::CheckpointBehindReceipt);
+            }
+            if !checkpoint.covers_receipt(&observed) {
+                return Err(Error::CheckpointReceiptMismatch);
             }
             Ok(checkpoint.sequence())
         })?;
