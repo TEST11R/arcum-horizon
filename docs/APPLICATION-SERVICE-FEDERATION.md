@@ -565,3 +565,12 @@ It covers ASCII character positions, empty and boundary lengths, and selected
 UTF-8 and HTTP examples. It is a bounded compatibility check and does not
 establish transport, issuer identity, authorization or complete language
 parity. The fixture runs the AMF crate in an isolated temporary workspace.
+
+The pinned AMF invocation shape check rejects an all-zero nonce and zero
+policy revision. Central's intent shape also rejects zero nonces and zero
+revisions, and independently rejects an all-zero payload digest and a
+cross-tenant destination. The inspected AMF shape validation accepts a
+64-character zero digest and has no destination-tenant field to compare.
+These are distinct shape contracts. A revision in one must not be assumed to
+be the same authority or meaning as a revision in the other. A valid shape
+is not an AMF grant or authorization to dispatch.

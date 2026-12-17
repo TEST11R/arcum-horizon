@@ -809,3 +809,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: qualify issuer-owned application key provenance and live Auth/native reconciliation, and continue independent H01–H11 gaps. Do not infer an execution grant from parser compatibility or bypass upstream transport gates. Formal acceptance 0/11.
+
+## Pinned AMF invocation and Central intent shape
+
+Canonical parent `e28af018ec5f58d1b4363f1bfaf719f8d52d7ed2`, test commit `674597bac74c2acacedfc7686255f45bc3daaee3`. The isolated fixture constructs actual Central `IntentBinding` and pinned AMF `InvocationScope` values. Both reject a zero nonce and zero revision. Central rejects an all-zero payload digest and a cross-tenant destination, while the inspected AMF shape validation accepts the zero hex digest and has no destination-tenant field. The test does not assert that the two revision fields have equivalent semantics, map an operation for dispatch, establish issuer key provenance, or grant authority. AMF pin `a71d5aa57d01c752aba6074050e9cb1c13415643`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 scripts/fixtures/amf_contract_parity.rs` — 0.
+- `AMF_SOURCE=/workspace/amf-reference sh scripts/test-amf-contract-parity.sh` — 0, three tests and strict Clippy passed. The isolated fixture generated a temporary lockfile offline. No listener or production dependency change.
+- `git diff --check` — 0.
+
+Next builder: retain Central's additional checks when integrating the real AMF contract. Qualify issuer-owned application key provenance and live authorization independently. Continue H01–H11 without replaying unknown mutations or bypassing upstream release gates. Formal acceptance 0/11.

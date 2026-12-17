@@ -16,3 +16,5 @@ Codex pinned Mini and AMF key-provenance inspection is in [the project evidence]
 Codex pinned Auth key-binding source inspection is in [the project evidence](evidence/codex-project/README.md#pinned-auth-key-binding-source-inspection). Canonical checkpoint remains HZ-216.
 
 Codex pinned AMF parser compatibility evidence is in [the project evidence](evidence/codex-project/README.md#pinned-amf-parser-compatibility). Canonical checkpoint remains HZ-216.
+
+Codex AMF invocation-shape evidence is in [the project evidence](evidence/codex-project/README.md#pinned-amf-invocation-and-central-intent-shape). Canonical checkpoint remains HZ-216.
