@@ -143,28 +143,29 @@ impl<'a> ApplicationSubmission<'a> {
         if !continuing() {
             return Err(Error::Unavailable);
         }
-        let protocol = self
+        let definition = self
             .writer
             .precheck(policy, intent, request.write_authorization.signature, now)
             .map_err(Error::Writer)?;
-        if request.protocol != protocol {
+        if request.protocol != definition.protocol {
             return Err(Error::NotListed);
         }
         let immutable_digest =
             intent_digest(intent).map_err(|e| Error::Writer(intent_writer::Error::Store(e)))?;
         let listed = self
             .catalogue
-            .lookup_operation_while(
+            .lookup_exact_operation_while(
                 request.catalogue_token,
                 principal,
                 OperationSelection {
                     key: &binding.scope.service,
                     operation: &binding.scope.operation,
-                    protocol,
+                    protocol: definition.protocol,
                     revision: binding.catalogue_revision,
                     payload_bytes: payload_len,
                 },
                 request.catalogue_proofs,
+                &definition,
                 &continuing,
             )
             .map_err(Error::Catalogue)?;

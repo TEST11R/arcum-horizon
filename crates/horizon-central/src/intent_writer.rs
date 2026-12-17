@@ -162,19 +162,22 @@ impl<'a> IntentWriter<'a> {
 
     /// This offline precheck is shared with the application boundary. It
     /// grants neither a catalogue read nor an insert.
-    pub(crate) fn precheck(
+    pub(crate) fn precheck<'p>(
         &self,
-        policy: &VerifiedZonePolicy,
+        policy: &'p VerifiedZonePolicy,
         intent: &RecordedIntent,
         signature: &[u8],
         now: u64,
-    ) -> Result<horizon_core::catalogue::Protocol, Error> {
+    ) -> Result<horizon_core::advisory::CurrentService<'p>, Error> {
         self.intents
             .check_record_scope(intent)
             .map_err(Error::Store)?;
         policy
-            .check_signed_intent_protocol(&self.producer, intent, signature, now)
-            .map_err(Error::Intent)
+            .check_signed_intent(&self.producer, intent, signature, now)
+            .map_err(Error::Intent)?;
+        policy
+            .service_definition(&intent.binding.scope.service)
+            .ok_or(Error::Inactive)
     }
 
     pub fn record(

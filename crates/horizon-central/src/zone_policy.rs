@@ -259,25 +259,12 @@ impl ZonePolicy {
         &self.destination.tenant == tenant && self.apps.keys().eq(apps)
     }
 
-    fn matches_services<'a>(&self, observed: impl Iterator<Item = CurrentService<'a>>) -> bool {
-        let expected = self.services.values().map(|row| {
-            (
-                &row.key,
-                row.protocol,
-                &row.operations,
-                row.revision,
-                row.max_payload_bytes,
-            )
-        });
-        expected.eq(observed.map(|row| {
-            (
-                row.key,
-                row.protocol,
-                row.operations,
-                row.revision,
-                row.max_payload_bytes,
-            )
-        }))
+    fn matches_services<'a>(&self, mut observed: impl Iterator<Item = CurrentService<'a>>) -> bool {
+        self.services.values().all(|row| {
+            observed
+                .next()
+                .is_some_and(|current| service_definition(row).same_definition(&current))
+        }) && observed.next().is_none()
     }
 
     /// Every fact, including inactive entries and unrelated applications, is
@@ -486,6 +473,16 @@ pub struct PolicyPublication<'a> {
     pub authorized: &'a dyn Fn() -> bool,
 }
 
+fn service_definition(row: &ServiceFact) -> CurrentService<'_> {
+    CurrentService {
+        key: &row.key,
+        operations: &row.operations,
+        protocol: row.protocol,
+        revision: row.revision,
+        max_payload_bytes: row.max_payload_bytes,
+    }
+}
+
 impl VerifiedZonePolicy {
     pub fn verify(
         policy: ZonePolicy,
@@ -542,6 +539,10 @@ impl VerifiedZonePolicy {
             .get(app)
             .filter(|fact| fact.active)
             .map(|fact| &fact.auth_principal)
+    }
+
+    pub(crate) fn service_definition(&self, key: &ServiceKey) -> Option<CurrentService<'_>> {
+        self.policy.services.get(key).map(service_definition)
     }
 
     /// Compare a signed original intent against this independently pinned
@@ -609,20 +610,13 @@ impl VerifiedZonePolicy {
             .apps
             .get(&requested.service.app)
             .filter(|a| a.active);
-        let service = self.policy.services.get(&requested.service);
         let grant = self.policy.grants.get(&index);
         let worker = self.policy.workers.get(&(index, intent.worker.clone()));
         Ok(PolicyProjection {
             current_app_key: app.map(|app| app.verifying_key),
             destination: self.destination(),
             current_region_key: Some(self.policy.region_key),
-            service: service.map(|v| CurrentService {
-                key: &v.key,
-                operations: &v.operations,
-                protocol: v.protocol,
-                revision: v.revision,
-                max_payload_bytes: v.max_payload_bytes,
-            }),
+            service: self.service_definition(&requested.service),
             grant: grant.map(|v| CurrentGrant {
                 scope: &v.scope,
                 revision: v.revision,

@@ -580,7 +580,10 @@ revision, operation and protocol come from that signed policy stamp; an
 app cannot direct the lookup to a different protocol. The catalogue read
 checks both its scoped Auth grant and the continuing intent authority around
 native Locate and Read; expiry or revocation prevents disclosure and
-submission. The native writer then independently rechecks signature,
+submission. Even at the same revision, the active native catalogue entry
+must match the entire signed service definition, including its allowed
+operations and maximum payload size. This is a checked observation, not
+an atomic lock across the catalogue and intent tables. The native writer then independently rechecks signature,
 grant, policy and placement before inserting.
 
 After validating the exact signature and obtaining the scoped Auth grant,

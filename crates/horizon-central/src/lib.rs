@@ -174,24 +174,31 @@ impl Catalogue {
         selector: OperationSelection<'_>,
         proofs: Proofs<'_>,
     ) -> Result<Option<ListedOperation>, ReadError> {
-        self.lookup_operation_while(token, principal, selector, proofs, &|| true)
+        if !selector.is_well_formed() {
+            return Err(ReadError::Denied);
+        }
+        self.read_with(token, principal, selector.key, proofs, &|| true, |row| {
+            listed_operation(row.current_service(), &selector)
+        })
     }
 
-    /// The native lookup checks both the exact catalogue grant and the
-    /// enclosing intent's continuing authority at each read boundary.
-    pub(crate) fn lookup_operation_while(
+    /// Compare the entire exact active definition from native SSDB to the
+    /// independently signed policy. A same-revision disagreement is denied.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn lookup_exact_operation_while(
         &self,
         token: &str,
         principal: &Name,
         selector: OperationSelection<'_>,
         proofs: Proofs<'_>,
+        expected: &CurrentService<'_>,
         allowed: &dyn Fn() -> bool,
     ) -> Result<Option<ListedOperation>, ReadError> {
-        if !selector.is_well_formed() {
+        if !expected.lists(&selector) {
             return Err(ReadError::Denied);
         }
         self.read_with(token, principal, selector.key, proofs, allowed, |row| {
-            listed_operation(row.current_service(), &selector)
+            matching_listed_operation(row.current_service(), &selector, expected)
         })
     }
 
@@ -407,6 +414,18 @@ fn listed_operation(
         protocol: current.protocol,
         revision: current.revision,
     })
+}
+
+#[cfg(target_os = "linux")]
+fn matching_listed_operation(
+    observed: Option<CurrentService<'_>>,
+    selector: &OperationSelection<'_>,
+    expected: &CurrentService<'_>,
+) -> Option<ListedOperation> {
+    listed_operation(
+        observed.filter(|current| expected.same_definition(current)),
+        selector,
+    )
 }
 
 fn auth_error(error: Denial) -> ReadError {
@@ -671,6 +690,24 @@ mod tests {
             payload_bytes: 64,
         };
         let result = listed_operation(Some(current()), &exact).unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            assert!(matching_listed_operation(Some(current()), &exact, &current()).is_some());
+            let other_operations = [op.clone(), removed.clone()].into_iter().collect();
+            for changed in [
+                CurrentService {
+                    operations: &other_operations,
+                    ..current()
+                },
+                CurrentService {
+                    max_payload_bytes: 128,
+                    ..current()
+                },
+            ] {
+                assert!(changed.lists(&exact));
+                assert!(matching_listed_operation(Some(changed), &exact, &current()).is_none());
+            }
+        }
         assert_eq!(result.operation(), &op);
         assert_eq!(result.protocol(), Protocol::Http);
         assert_eq!(result.revision(), 2);

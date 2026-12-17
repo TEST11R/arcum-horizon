@@ -161,6 +161,16 @@ impl OperationSelection<'_> {
 }
 
 impl CurrentService<'_> {
+    /// Exact equality of independently observed active service definitions.
+    /// A matching revision alone never substitutes for matching contents.
+    pub fn same_definition(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.protocol == other.protocol
+            && self.operations == other.operations
+            && self.revision == other.revision
+            && self.max_payload_bytes == other.max_payload_bytes
+    }
+
     /// A match is only a metadata fact, never an operation grant, worker
     /// selection, payload inspection, or admission to a destination.
     pub fn lists(&self, request: &OperationSelection<'_>) -> bool {
