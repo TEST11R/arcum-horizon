@@ -29,6 +29,7 @@ pub enum TrustedPlanError {
     SubmissionProfileSyntax,
     SubmissionScope,
     HistoricalApproval,
+    IntentWriteApproval,
     Submission(crate::managed_submission::Error),
     BackupScope,
     Backup(crate::backup_preflight::Error),
@@ -275,6 +276,62 @@ impl TrustedOperatorPlan {
             recovery: &profile.recovery,
         })
         .map_err(TrustedPlanError::Submission)
+    }
+
+    /// Operator-owned live submission boundary. A root-controlled, short
+    /// approval binds the original intent, exact signed policy, issuer
+    /// subject, and Central-allocated row. App data never chooses the row.
+    /// This additional gate never substitutes for Arcum Auth or the native
+    /// policy/placement checks, and does not grant destination dispatch.
+    pub fn submit_application_intent(
+        &self,
+        auth: &Path,
+        submission: &Path,
+        approval_path: &Path,
+        policy: &crate::zone_policy::VerifiedZonePolicy,
+        request: crate::application_submission::Submission<'_>,
+    ) -> Result<crate::application_submission::Outcome, TrustedPlanError> {
+        use crate::{application_submission::Submission, intent_writer::Authorization};
+        let refused = || TrustedPlanError::IntentWriteApproval;
+        request.check_payload().map_err(|err| {
+            TrustedPlanError::Submission(crate::managed_submission::Error::Submission(err))
+        })?;
+        let app = &request.intent.binding.scope.service.app;
+        if app.zone.tenant != self.0.tenant || policy.destination().tenant != self.0.tenant {
+            return Err(refused());
+        }
+        let expected = WriteTarget {
+            stamp: policy.stamp(),
+            intent: horizon_store::intent::intent_digest(request.intent).map_err(|_| refused())?,
+            principal: policy.application_subject(app).ok_or_else(refused)?,
+        };
+        let approval = load_write_approval(approval_path, &self.0, &expected)?;
+        let start = unix_seconds().ok_or_else(refused)?;
+        let session_authority = request.write_authorization.still_authoritative;
+        let live = || {
+            session_authority()
+                && unix_seconds().is_some_and(|now| now >= start && approval.current(now))
+                && load_write_approval(approval_path, &self.0, &expected)
+                    .is_ok_and(|observed| observed == approval)
+        };
+        if !live() {
+            return Err(refused());
+        }
+        let boundary = self.application_submission(auth, submission)?;
+        if !live() {
+            return Err(refused());
+        }
+        let request = Submission {
+            write_authorization: Authorization {
+                clock: &unix_seconds,
+                still_authoritative: &live,
+                ..request.write_authorization
+            },
+            ..request
+        };
+        boundary
+            .submit(policy, request, approval.row)
+            .map_err(TrustedPlanError::Submission)
     }
 
     /// Observe an uncertain app intent using an independent, protected
@@ -574,6 +631,89 @@ impl HistoricalApproval {
     fn current(&self, now: u64) -> bool {
         self.not_before <= now && now < self.not_after
     }
+}
+
+struct WriteTarget<'a> {
+    stamp: horizon_store::nonce::fenced::PolicyStamp,
+    intent: [u8; 32],
+    principal: &'a Name,
+}
+
+#[derive(Eq, PartialEq)]
+struct WriteApproval {
+    row: std::num::NonZeroU64,
+    not_before: u64,
+    not_after: u64,
+}
+
+impl WriteApproval {
+    fn current(&self, now: u64) -> bool {
+        self.not_before <= now && now < self.not_after
+    }
+}
+
+fn load_write_approval(
+    path: &Path,
+    plan: &OperatorPlan,
+    expected: &WriteTarget<'_>,
+) -> Result<WriteApproval, TrustedPlanError> {
+    let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
+    read_write_approval(file, plan, expected)
+}
+
+fn read_write_approval(
+    reader: impl Read,
+    plan: &OperatorPlan,
+    expected: &WriteTarget<'_>,
+) -> Result<WriteApproval, TrustedPlanError> {
+    let denied = || TrustedPlanError::IntentWriteApproval;
+    const LIMIT: usize = 1024;
+    let mut bytes = Vec::new();
+    reader
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    if bytes.len() > LIMIT {
+        return Err(denied());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| denied())?;
+    let mut lines = text.strip_suffix('\n').ok_or_else(denied)?.split('\n');
+    if lines.next() != Some("HZIWRITE1") {
+        return Err(denied());
+    }
+    let mut field = |name| {
+        lines
+            .next()
+            .and_then(|line| line.split_once('='))
+            .filter(|(key, value)| {
+                *key == name
+                    && !value.is_empty()
+                    && value.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+            .map(|(_, value)| value)
+            .ok_or_else(denied)
+    };
+    let number = |raw| crate::intent_input::number(raw).ok_or_else(denied);
+    if hex32(field("manifest_sha256")?).map_err(|_| denied())? != plan.manifest_digest
+        || Name::parse(field("tenant")?).map_err(|_| denied())? != plan.tenant
+        || hex32(field("intent_sha256")?).map_err(|_| denied())? != expected.intent
+        || number(field("policy_revision")?)? != expected.stamp.revision.get()
+        || hex32(field("policy_fingerprint")?).map_err(|_| denied())? != expected.stamp.fingerprint
+        || Name::parse(field("principal")?).map_err(|_| denied())? != *expected.principal
+    {
+        return Err(denied());
+    }
+    let row = std::num::NonZeroU64::new(number(field("row")?)?).ok_or_else(denied)?;
+    let not_before = number(field("not_before")?)?;
+    let not_after = number(field("not_after")?)?;
+    if lines.next().is_some() || not_after <= not_before || not_after - not_before > 45 {
+        return Err(denied());
+    }
+    Ok(WriteApproval {
+        row,
+        not_before,
+        not_after,
+    })
 }
 
 fn load_historical_approval(
@@ -910,6 +1050,50 @@ mod tests {
 
     fn draft() -> String {
         format!("HZOPLAN1\nsequence=5\nrelease_key={}\nmanifest_sha256={}\nmanifest=/srv/releases/base\nsignature=/srv/releases/proof\nssdb_binary=/srv/releases/ssdb\nauth_binary=/srv/releases/auth\nssdb_state=/var/lib/central-db\nauth_state=/var/lib/central-auth\nauth_connection=/var/lib/central-db/apps/auth/connection\ncatalogue_connection=/var/lib/central-db/apps/catalogue/connection\ntenant=example\nlayout=classic\n", "12".repeat(32), "34".repeat(32))
+    }
+
+    #[test]
+    fn write_approval_pins_the_exact_row_subject_policy_and_intent() {
+        use std::num::NonZeroU64;
+        let plan = OperatorPlan::parse(&draft()).unwrap();
+        let principal = Name::parse("shop").unwrap();
+        let expected = WriteTarget {
+            stamp: horizon_store::nonce::fenced::PolicyStamp {
+                revision: NonZeroU64::new(5).unwrap(),
+                fingerprint: [0x78; 32],
+            },
+            intent: [0x56; 32],
+            principal: &principal,
+        };
+        let text = format!(
+            "HZIWRITE1\nmanifest_sha256={}\ntenant=example\nintent_sha256={}\npolicy_revision=5\npolicy_fingerprint={}\nprincipal=shop\nrow=42\nnot_before=100\nnot_after=145\n",
+            "34".repeat(32), "56".repeat(32), "78".repeat(32),
+        );
+        let approved = read_write_approval(text.as_bytes(), &plan, &expected).unwrap();
+        assert_eq!(approved.row.get(), 42);
+        assert!(!approved.current(99));
+        assert!(approved.current(100));
+        assert!(approved.current(144));
+        assert!(!approved.current(145));
+        let replacement = text.replace("row=42", "row=43");
+        assert!(
+            read_write_approval(replacement.as_bytes(), &plan, &expected)
+                .is_ok_and(|new| new != approved)
+        );
+        for denied in [
+            text.replace(&"34".repeat(32), &"ab".repeat(32)),
+            text.replace(&"56".repeat(32), &"ab".repeat(32)),
+            text.replace(&"78".repeat(32), &"ab".repeat(32)),
+            text.replace("policy_revision=5", "policy_revision=6"),
+            text.replace("principal=shop", "principal=other"),
+            text.replace("tenant=example", "tenant=other"),
+            text.replace("row=42", "row=0"),
+            text.replace("row=42", "row=042"),
+            text.replace("not_after=145", "not_after=146"),
+            format!("{text}token=unexpected\n"),
+        ] {
+            assert!(read_write_approval(denied.as_bytes(), &plan, &expected).is_err());
+        }
     }
 
     #[test]

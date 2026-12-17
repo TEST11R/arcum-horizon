@@ -751,3 +751,31 @@ grant nor an old write credential can substitute for this historical read
 grant. Return codes are 0 for an exact observation, 5 for not observed,
 6 for a conflict, 4 for refusal/unavailability, and 2 for usage.
 Not observed remains unresolved; the command never replays an insertion.
+
+### Authorize one native app submission from the operator boundary
+
+Trusted Central code can call `TrustedOperatorPlan::submit_application_intent`
+with the protected Auth and submission profiles, the original signed request,
+the independently verified current zone policy, and a root-controlled
+`HZIWRITE1` approval. Use these ordered fields:
+
+```text
+HZIWRITE1
+manifest_sha256=<exact base manifest digest>
+tenant=example
+intent_sha256=<native digest of the exact prepared intent>
+policy_revision=<signed policy revision>
+policy_fingerprint=<signed policy fingerprint>
+principal=<app issuer subject bound by that policy>
+row=<one nonzero row allocated by trusted Central>
+not_before=<epoch seconds>
+not_after=<epoch seconds, at most 45 seconds after not_before>
+```
+
+The operator/session adapter must still provide its continuing authorization
+check, the exact app signature, and the separate scoped Auth proofs. The
+approved row is never taken from app input. Central uses its own clock
+and rereads the approval through native submission. Removing or changing it
+denies the next check; if a mutation may already have committed, use only the
+independent historical reconciliation path. This approval cannot authorize
+a different row, signed policy, request, issuer subject, or a worker job.
