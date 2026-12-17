@@ -44,6 +44,7 @@ publish = false
 [dependencies]
 mh-amf = { path = "../mini/crates/mh-amf" }
 horizon-core = { path = "$root/crates/horizon-core" }
+horizon-store = { path = "$root/crates/horizon-store" }
 MANIFEST
 # The fixture lock retains upstream's yanked but pinned serde version.
 cargo test --manifest-path "$work/test/Cargo.toml" --locked --offline

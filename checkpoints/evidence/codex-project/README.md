@@ -959,3 +959,18 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: wire reliable, protected retention of the actual snapshots to real separately authorized readback, and qualify issuer key provenance, Mini handoff and persistent native behavior. Do not replay uncertain writes or bypass sandbox and upstream release gates. Formal acceptance remains 0/11.
+
+## Central intent commitment in Mini laboratory guard
+
+Canonical parent `f5e2eb352594fc938a5598e6af2115595e0cc68f`. The disposable fixture now computes the actual Central `horizon_store::intent::intent_digest` for the two distinct Central records from the scope projection example. It passes each digest as the test argument to pinned Mini's invocation builder. The in-memory AMF guard denies the changed digest against the exact test grant, permits the matching invocation once and denies replay. This demonstrates the tested commitment distinguishes these two records within that laboratory scope. It is not an approved application-payload or dispatch mapping: Mini hashes the supplied argument, and the experiment does not deliver the application's payload, authenticate the commitment or key, include the separate policy stamp, verify current placement or qualify live revocation and storage. No production dependency or runtime path was changed.
+
+The fixture uses Mini `2366bee760597e47dd683b11d387522b5d18d7a5`, AMF `a71d5aa57d01c752aba6074050e9cb1c13415643` and Central's pinned store dependency. Its updated test lock SHA-256 is `2178f51319c7bab58937ffb2e9bdbe25761d032f3ec503ef4000363c17a1d8d5`. AMF's test graph also contains its vendored libssdb; no live server or listener was opened.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo test --manifest-path /workspace/scratch/mini-guard/Cargo.toml --offline --no-run` — updated the disposable lock with Central's actual store dependency.
+- `rustfmt --edition 2021 scripts/fixtures/mini_amf_guard.rs`.
+- `MINI_SOURCE=/workspace/mini AMF_SOURCE=/workspace/amf-reference sh scripts/test-mini-amf-guard.sh` — two tests and strict Clippy passed with `--locked --offline`.
+- `sha256sum scripts/fixtures/mini_amf_guard.lock`, `git diff --check` and `git diff --cached --check`.
+
+Next builder: design and qualify the actual authenticated payload and policy binding with the independent issuer and Mini owners, then test revocation and isolation against the real allowed lab services. Do not interpret this experiment as dispatch authority or retry unknown writes. Formal acceptance remains 0/11.

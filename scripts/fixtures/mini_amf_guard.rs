@@ -100,4 +100,29 @@ fn naive_mini_scope_omits_central_binding_fields() {
     assert!(changed.check_shape().is_ok());
     assert_ne!(original, changed);
     assert_eq!(projection(&original), projection(&changed));
+
+    // A laboratory comparison of Central's actual immutable-intent digest as
+    // the AMF argument. This is not an approved application-payload mapping.
+    use horizon_core::advisory::RecordedIntent;
+    use horizon_store::intent::intent_digest;
+    use mh_amf::{grant_for, LaboratoryGuard};
+    let record = |binding| RecordedIntent {
+        binding,
+        app_key: [4; 32],
+        created_at_seconds: 55,
+        payload_bytes: 7,
+        eligible: true,
+    };
+    let exact = intent_digest(&record(original)).unwrap();
+    let retargeted = intent_digest(&record(changed)).unwrap();
+    assert_ne!(exact, retargeted);
+    let scope = |digest: &[u8; 32]| {
+        invocation("tenant-a", "shop", "items", "read", digest, 100, [3; 16], 1).unwrap()
+    };
+    let guard = LaboratoryGuard::memory();
+    let allowed = scope(&exact);
+    guard.insert(&grant_for(allowed.clone())).unwrap();
+    assert!(guard.authorize(&scope(&retargeted), 60).is_err());
+    assert!(guard.authorize(&allowed, 60).is_ok());
+    assert!(guard.authorize(&allowed, 60).is_err());
 }

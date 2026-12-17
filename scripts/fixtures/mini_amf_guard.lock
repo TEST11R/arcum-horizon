@@ -37,7 +37,7 @@ name = "amf-storage"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",
- "libssdb",
+ "libssdb 0.1.0",
 ]
 
 [[package]]
@@ -310,6 +310,15 @@ name = "horizon-core"
 version = "0.1.0"
 
 [[package]]
+name = "horizon-store"
+version = "0.1.0"
+dependencies = [
+ "horizon-core",
+ "libssdb 0.1.0 (git+https://github.com/TEST11R/ssdb-grid?rev=c79369139058319d808599322df94fa7bd1aa439)",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -323,6 +332,7 @@ name = "hz-mini-amf-guard"
 version = "0.0.0"
 dependencies = [
  "horizon-core",
+ "horizon-store",
  "mh-amf",
 ]
 
@@ -341,6 +351,18 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "libssdb"
 version = "0.1.0"
+dependencies = [
+ "ed25519-dalek 3.0.0",
+ "getrandom 0.3.4",
+ "rustix",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "libssdb"
+version = "0.1.0"
+source = "git+https://github.com/TEST11R/ssdb-grid?rev=c79369139058319d808599322df94fa7bd1aa439#c79369139058319d808599322df94fa7bd1aa439"
 dependencies = [
  "ed25519-dalek 3.0.0",
  "getrandom 0.3.4",

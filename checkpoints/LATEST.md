@@ -38,3 +38,5 @@ Codex Central and Mini scope projection evidence is in [the project evidence](ev
 Codex locked Mini laboratory dependencies evidence is in [the project evidence](evidence/codex-project/README.md#locked-mini-laboratory-fixture-dependencies). Canonical checkpoint remains HZ-216.
 
 Codex workforce attempt ID capture evidence is in [the project evidence](evidence/codex-project/README.md#workforce-attempt-id-capture). Canonical checkpoint remains HZ-216.
+
+Codex Central intent commitment laboratory evidence is in [the project evidence](evidence/codex-project/README.md#central-intent-commitment-in-mini-laboratory-guard). Canonical checkpoint remains HZ-216.
