@@ -1028,6 +1028,12 @@ mod tests {
             Err(Denial::WrongScope)
         );
         let mut claims = introspect();
+        claims.scope = Some(INTENT_READ.into());
+        assert_eq!(
+            check_introspection_for(claims, &tenant, &app, AUD, 100, action),
+            Err(Denial::WrongScope)
+        );
+        let mut claims = introspect();
         claims.scope = Some(INTENT_RECORD.into());
         assert_eq!(
             check_introspection_for(claims, &tenant, &app, AUD, 100, action),
@@ -1037,6 +1043,13 @@ mod tests {
         wire.action = INTENT_RECORD.into();
         wire.resource = target.clone();
         assert!(check_decision_for(wire, &tenant, &target, action).is_ok());
+        let mut wire = decision();
+        wire.action = INTENT_READ.into();
+        wire.resource = target.clone();
+        assert!(matches!(
+            check_decision_for(wire, &tenant, &target, action),
+            Err(Denial::WrongScope)
+        ));
         let mut wire = decision();
         wire.action = INTENT_RECORD.into();
         wire.resource = intent_resource(INTENT_RECORD, [7; 32]).unwrap();

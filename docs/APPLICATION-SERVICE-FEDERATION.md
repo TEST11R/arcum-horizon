@@ -524,3 +524,12 @@ insert; this is not atomic across tables. Loss of either observation after a
 native acknowledgement leaves an unknown result. Reconciliation is an
 independently authorized read with fresh request IDs and reports exact,
 conflicting, or not observed. No result permits automatic resubmission.
+
+The standalone historical reconciliation path uses
+`mcp.horizon.application.intent.read` over the exact immutable intent
+digest. The record action is separate. Central obtains the read principal and
+continuing authority from trusted independent context and uses distinct native
+request IDs. A missing observation remains unresolved because an in-flight
+insert may still commit. A successful historical read neither establishes
+application key provenance nor permits a write or dispatch. The issuer must
+independently provision and qualify the read scope before a real exchange.
