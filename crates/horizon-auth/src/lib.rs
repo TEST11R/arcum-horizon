@@ -169,6 +169,7 @@ impl RegionalDecision {
 }
 
 const INTENT_RECORD: &str = "mcp.horizon.application.intent.record";
+const INTENT_READ: &str = "mcp.horizon.application.intent.read";
 
 /// Separate from publication, preflight and historical receipt scopes.
 pub struct IntentRecordDecision(Decision);
@@ -179,12 +180,19 @@ impl IntentRecordDecision {
     }
 }
 
-fn intent_record_resource(digest: [u8; 32]) -> Result<String, Denial> {
+pub struct IntentReadDecision(Decision);
+impl IntentReadDecision {
+    pub fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+    }
+}
+
+fn intent_resource(action: &str, digest: [u8; 32]) -> Result<String, Denial> {
     use std::fmt::Write;
     if digest == [0; 32] {
         return Err(Denial::InvalidRequest);
     }
-    let mut resource = format!("{INTENT_RECORD}/");
+    let mut resource = format!("{action}/");
     for byte in digest {
         write!(resource, "{byte:02x}").map_err(|_| Denial::InvalidRequest)?;
     }
@@ -202,6 +210,7 @@ enum CatalogueAction {
     Workforce(WorkforceAction),
     Regional(RegionalAction),
     IntentRecord,
+    IntentRead,
 }
 
 impl CatalogueAction {
@@ -216,6 +225,7 @@ impl CatalogueAction {
             Self::Workforce(action) => action.as_str(),
             Self::Regional(action) => action.as_str(),
             Self::IntentRecord => INTENT_RECORD,
+            Self::IntentRead => INTENT_READ,
         }
     }
 }
@@ -581,11 +591,35 @@ impl Client {
             token,
             principal,
             tenant,
-            &intent_record_resource(intent)?,
+            &intent_resource(INTENT_RECORD, intent)?,
             proofs,
             CatalogueAction::IntentRecord,
         )
         .map(IntentRecordDecision)
+    }
+
+    /// Independently authorize a historical exact intent observation. This
+    /// scope does not grant the original write or permit replay.
+    pub fn application_intent_read(
+        &self,
+        token: &str,
+        principal: &Name,
+        tenant: &Name,
+        intent: [u8; 32],
+        proofs: Proofs<'_>,
+    ) -> Result<IntentReadDecision, Denial> {
+        if proofs.introspect.is_none() || proofs.authorize.is_none() {
+            return Err(Denial::InvalidRequest);
+        }
+        self.catalogue_authorize_resource(
+            token,
+            principal,
+            tenant,
+            &intent_resource(INTENT_READ, intent)?,
+            proofs,
+            CatalogueAction::IntentRead,
+        )
+        .map(IntentReadDecision)
     }
 
     fn catalogue_authorize(
@@ -985,8 +1019,8 @@ mod tests {
         let tenant = n("owner");
         let app = n("app-1");
         let action = CatalogueAction::IntentRecord;
-        let target = intent_record_resource([6; 32]).unwrap();
-        assert_ne!(target, intent_record_resource([7; 32]).unwrap());
+        let target = intent_resource(INTENT_RECORD, [6; 32]).unwrap();
+        assert_ne!(target, intent_resource(INTENT_RECORD, [7; 32]).unwrap());
         let mut claims = introspect();
         claims.scope = Some(RegionalAction::Preflight.as_str().into());
         assert_eq!(
@@ -1005,7 +1039,7 @@ mod tests {
         assert!(check_decision_for(wire, &tenant, &target, action).is_ok());
         let mut wire = decision();
         wire.action = INTENT_RECORD.into();
-        wire.resource = intent_record_resource([7; 32]).unwrap();
+        wire.resource = intent_resource(INTENT_RECORD, [7; 32]).unwrap();
         assert!(matches!(
             check_decision_for(wire, &tenant, &target, action),
             Err(Denial::WrongScope)
@@ -1013,6 +1047,69 @@ mod tests {
         let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
         assert!(matches!(
             client.application_intent_record("fixture", &app, &tenant, [6; 32], Proofs::default()),
+            Err(Denial::InvalidRequest)
+        ));
+    }
+
+    #[test]
+    fn intent_read_requires_separate_exact_scope_and_decision() {
+        let tenant = n("owner");
+        let subject = n("app-1");
+        let target = intent_resource(INTENT_READ, [6; 32]).unwrap();
+        assert_ne!(target, intent_resource(INTENT_RECORD, [6; 32]).unwrap());
+        let mut claims = introspect();
+        claims.scope = Some(INTENT_RECORD.into());
+        assert_eq!(
+            check_introspection_for(
+                claims,
+                &tenant,
+                &subject,
+                AUD,
+                100,
+                CatalogueAction::IntentRead
+            ),
+            Err(Denial::WrongScope)
+        );
+        let mut claims = introspect();
+        claims.scope = Some(INTENT_READ.into());
+        assert_eq!(
+            check_introspection_for(
+                claims,
+                &tenant,
+                &subject,
+                AUD,
+                100,
+                CatalogueAction::IntentRead
+            ),
+            Ok(102)
+        );
+        let mut wire = decision();
+        wire.action = INTENT_READ.into();
+        wire.resource = target.clone();
+        assert!(check_decision_for(wire, &tenant, &target, CatalogueAction::IntentRead).is_ok());
+        let mut wire = decision();
+        wire.action = INTENT_RECORD.into();
+        wire.resource = target.clone();
+        assert!(matches!(
+            check_decision_for(wire, &tenant, &target, CatalogueAction::IntentRead),
+            Err(Denial::WrongScope)
+        ));
+        let mut wire = decision();
+        wire.action = INTENT_READ.into();
+        wire.resource = intent_resource(INTENT_READ, [7; 32]).unwrap();
+        assert!(matches!(
+            check_decision_for(wire, &tenant, &target, CatalogueAction::IntentRead),
+            Err(Denial::WrongScope)
+        ));
+        let client = Client::new("https://auth.example.test", AUD, n("arcum.local")).unwrap();
+        assert!(matches!(
+            client.application_intent_read(
+                "fixture",
+                &subject,
+                &tenant,
+                [6; 32],
+                Proofs::default()
+            ),
             Err(Denial::InvalidRequest)
         ));
     }

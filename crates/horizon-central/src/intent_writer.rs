@@ -7,8 +7,13 @@ use crate::{
     zone_policy::{two_phase_guard, IntentCheckError, PlacementFence, VerifiedZonePolicy},
 };
 use horizon_auth::{Client, Denial, Proofs};
-use horizon_core::advisory::RecordedIntent;
-use horizon_store::{intent::Intents, nonce::fenced::Fence, zone::Registry, Error as StoreError};
+use horizon_core::{advisory::RecordedIntent, catalogue::Name};
+use horizon_store::{
+    intent::{intent_digest, IntentObservation, Intents},
+    nonce::fenced::Fence,
+    zone::Registry,
+    Error as StoreError,
+};
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
@@ -37,6 +42,16 @@ pub struct Authorization<'a> {
     pub still_authoritative: &'a dyn Fn() -> bool,
 }
 
+/// The subject and continuing authority check come from independently trusted
+/// Central context. The original application request does not select them.
+pub struct HistoricalRead<'a> {
+    pub principal: &'a Name,
+    pub token: &'a str,
+    pub proofs: Proofs<'a>,
+    pub clock: &'a dyn Fn() -> Option<u64>,
+    pub still_authoritative: &'a dyn Fn() -> bool,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum Error {
     Inactive,
@@ -60,6 +75,52 @@ impl<'a> IntentWriter<'a> {
             fence,
             producer,
         }
+    }
+
+    /// Read the exact original intent after an uncertain insert. Absence
+    /// remains unresolved. This does not verify a key or submit a mutation.
+    pub fn reconcile(
+        &self,
+        submission_id: NativeId,
+        read_ids: [NativeId; 2],
+        expected: &RecordedIntent,
+        authorization: HistoricalRead<'_>,
+    ) -> Result<IntentObservation, Error> {
+        if submission_id == [0; 16]
+            || read_ids.contains(&[0; 16])
+            || read_ids[0] == read_ids[1]
+            || read_ids.contains(&submission_id)
+        {
+            return Err(Error::Store(StoreError::Rejected));
+        }
+        self.intents
+            .check_record_scope(expected)
+            .map_err(Error::Store)?;
+        let target = intent_digest(expected).map_err(Error::Store)?;
+        let start = (authorization.clock)().ok_or(Error::Inactive)?;
+        let live = read_window(
+            start,
+            authorization.clock,
+            authorization.still_authoritative,
+        );
+        if !live() {
+            return Err(Error::Inactive);
+        }
+        let grant = self
+            .auth
+            .application_intent_read(
+                authorization.token,
+                authorization.principal,
+                &expected.binding.scope.service.app.zone.tenant,
+                target,
+                authorization.proofs,
+            )
+            .map_err(Error::Auth)?;
+        let unexpired = || grant.is_unexpired();
+        let allowed = read_authority_guard(&live, &unexpired);
+        self.intents
+            .reconcile_while(submission_id, read_ids, expected, &allowed)
+            .map_err(Error::Store)
     }
 
     pub fn record(
@@ -129,6 +190,21 @@ impl<'a> IntentWriter<'a> {
     }
 }
 
+fn read_authority_guard<'a>(
+    live: &'a dyn Fn() -> bool,
+    grant: &'a dyn Fn() -> bool,
+) -> impl Fn() -> bool + 'a {
+    let denied = std::cell::Cell::new(false);
+    move || {
+        if denied.get() {
+            return false;
+        }
+        let valid = live() && grant();
+        denied.set(!valid);
+        valid
+    }
+}
+
 /// Exact scope suffix the Auth caller must request; not a grant.
 pub fn authorization_digest(
     intent: &RecordedIntent,
@@ -144,6 +220,28 @@ pub fn authorization_digest(
 mod tests {
     use super::*;
     use horizon_store::nonce::fenced::PolicyStamp;
+
+    #[test]
+    fn historical_read_denial_cannot_recover_mid_operation() {
+        use std::cell::Cell;
+        let current = Cell::new(true);
+        let grant = || current.get();
+        let always = || true;
+        let allowed = read_authority_guard(&always, &grant);
+        assert!(allowed());
+        current.set(false);
+        assert!(!allowed());
+        current.set(true);
+        assert!(!allowed());
+        let live = Cell::new(true);
+        let check = || live.get();
+        let allowed = read_authority_guard(&check, &always);
+        assert!(allowed());
+        live.set(false);
+        assert!(!allowed());
+        live.set(true);
+        assert!(!allowed());
+    }
 
     #[test]
     fn write_scope_binds_policy_and_exact_intent() {
