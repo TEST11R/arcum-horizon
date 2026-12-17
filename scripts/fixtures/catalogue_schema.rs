@@ -44,6 +44,21 @@ fn horizon_catalogue_physical_schema() {
         unique: kind == Text,
     });
     inspect_table(dir, "approvals", "horizon-worker-approvals", &approval);
+    let zone = [Text, Text, Text, Integer, Boolean]
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| Column {
+            kind,
+            nullable: false,
+            unique: i < 3,
+        })
+        .collect::<Vec<_>>();
+    inspect_table(dir, "zones", "horizon-zones", &zone);
+    let mut wrong_zone = zone.clone();
+    wrong_zone[3].kind = Bytes;
+    assert_eq!(zone.len(), wrong_zone.len());
+    assert_ne!(zone, wrong_zone);
+    inspect_table(dir, "zonesbad", "horizon-zones", &wrong_zone);
     inspect(dir, "auditcatalogue", &expected);
     let before = inspect(dir, "legacycopy", &expected);
     expected.push(Column {

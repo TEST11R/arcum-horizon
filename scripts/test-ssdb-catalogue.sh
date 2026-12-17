@@ -255,6 +255,10 @@ if [ "$mode" = --schema-only ] || [ "$mode" = --offline-recovery ]; then
     if [ "$mode" = --offline-recovery ] || [ "${HZ_EXACT_SCHEMA:-0}" = 1 ]; then
         # Run an engine-side unit test in a private archive. Never link
         # storage crates into the Horizon client or edit the upstream checkout.
+        # A same-width wrong-type zone table demonstrates why count alone
+        # cannot certify this independent placement schema.
+        "$SSDB_BIN" enroll "$db" zonesbad private >/dev/null
+        "$SSDB_BIN" table "$db" zonesbad create horizon-zones "!text" "!text" "!text" bytes boolean
         pin=c79369139058319d808599322df94fa7bd1aa439
         mkdir "$dir/grid"
         git --no-replace-objects -C "$SSDB_SOURCE" archive "$pin" > "$dir/grid.tar"
