@@ -182,6 +182,11 @@ impl Fence {
         })
     }
 
+    /// Socket of the bound private session, never its signing seed.
+    pub fn socket_path(&self) -> &Path {
+        &self.session.endpoint().socket
+    }
+
     /// Bootstrap blocked: a producer must explicitly install current policy.
     pub fn provision(&self, id: [u8; 16], row: NonZeroU64, zone: &ZoneKey) -> Result<u64, Error> {
         request_id(id)?;

@@ -72,6 +72,11 @@ impl Registry {
         })
     }
 
+    /// Socket of the bound private session, never its signing seed.
+    pub fn socket_path(&self) -> &Path {
+        &self.session.endpoint().socket
+    }
+
     /// One insert reserves all three indexed identities in a single native
     /// row: exact tenant/zone, physical Zero, and zonal Mini. Not an upsert.
     pub fn register(&self, id: [u8; 16], row: NonZeroU64, zone: &Zone) -> Result<u64, Error> {

@@ -858,7 +858,7 @@ pub(crate) fn check_auth_enrollment(ssdb_state: &Path, connection: &Path) -> io:
         .map_err(|_| invalid("Auth requires a valid private SSDB enrollment"))
 }
 
-fn check_managed_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
+pub(crate) fn check_managed_enrollment(ssdb_state: &Path, connection: &Path) -> io::Result<()> {
     if connection.file_name() != Some(std::ffi::OsStr::new("connection")) {
         return Err(invalid(
             "SSDB enrollment must use the engine's exact descriptor path",

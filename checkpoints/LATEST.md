@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-227
+# Current checkpoint: HZ-228
 
-See [HZ-227](HZ-227.md) and [evidence](evidence/HZ-227/results.tsv).
+See [HZ-228](HZ-228.md) and [evidence](evidence/HZ-228/results.tsv).
 No deployment; formal acceptance 0/11.

@@ -42,6 +42,8 @@ pub mod intent_signature;
 #[cfg(target_os = "linux")]
 pub mod intent_writer;
 #[cfg(target_os = "linux")]
+pub mod managed_submission;
+#[cfg(target_os = "linux")]
 pub mod migration_checkpoint;
 #[cfg(target_os = "linux")]
 pub mod operator;

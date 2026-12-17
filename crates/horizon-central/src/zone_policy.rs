@@ -527,6 +527,14 @@ impl VerifiedZonePolicy {
         self.policy.destination()
     }
 
+    pub(crate) fn expected_zone(&self) -> Zone {
+        Zone {
+            key: self.destination().clone(),
+            zero_id: self.policy.placement.zero.clone(),
+            mini_id: self.policy.placement.mini.clone(),
+        }
+    }
+
     pub(crate) fn matches_placement(&self, placement: &ActivePlacement) -> bool {
         self.policy.matches_placement(placement)
     }

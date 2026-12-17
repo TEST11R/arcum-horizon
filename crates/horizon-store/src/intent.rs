@@ -41,6 +41,11 @@ impl Intents {
         Ok(Self { tenant, session })
     }
 
+    /// Socket of the bound private session, never its signing seed.
+    pub fn socket_path(&self) -> &Path {
+        &self.session.endpoint().socket
+    }
+
     /// Check the native enrollment's tenant before sending Auth proofs or
     /// starting native I/O. This validates encoded identity, not authority.
     pub fn check_record_scope(&self, record: &RecordedIntent) -> Result<(), Error> {

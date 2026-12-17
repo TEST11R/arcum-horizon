@@ -669,3 +669,24 @@ to the application's existing Ed25519 signer, keeping its private key
 outside this tool. The Auth resource is a request target, not a permission.
 Neither output authorizes or submits the intent, and neither implies that
 the worker or the destination app is reachable.
+
+### Wire the native submission boundary in Central
+
+Trusted Central code can open `managed_submission::ManagedSubmission` from
+operator provisioning: tenant, policy producer key, HTTPS issuer with exact
+CA SHA-256, one database deployment, four private app descriptors (services,
+intents, zones and policy fence), and a separate owner-private recovery
+directory. Each descriptor and seed must be a distinct private file in its
+own managed app directory. The constructors check the native table bindings.
+Opening the assembly does not test service availability or provision anything.
+
+Call `submit` with independently verified current policy, the signed
+prepared intent and exact payload, the separate scoped credentials, a trusted
+Central row allocation, and the continuing authorization callback supplied
+by the authenticated operator/session adapter. The assembly allocates all
+native request IDs and observes the signed zone's exact Zero/Mini placement
+itself. Its independent `reconcile` entry point allocates fresh read IDs
+and uses the existing recovery record without resubmitting. Keep this as an
+operator-owned service dependency; applications cannot supply configuration,
+policy-producer pins, callbacks or row IDs directly. This is not an app
+listener, Mini transport, execution grant, or evidence of a live job.

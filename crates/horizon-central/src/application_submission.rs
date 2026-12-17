@@ -32,6 +32,20 @@ pub struct Submission<'a> {
     pub write_authorization: Authorization<'a>,
 }
 
+impl Submission<'_> {
+    pub(crate) fn check_payload(&self) -> Result<u32, Error> {
+        self.intent.check_shape().map_err(|_| Error::Payload)?;
+        let payload_len = u32::try_from(self.payload.len()).map_err(|_| Error::Payload)?;
+        if payload_len != self.intent.payload_bytes
+            || <[u8; 32]>::from(Sha256::digest(self.payload)) != self.intent.binding.payload_sha256
+        {
+            return Err(Error::Payload);
+        }
+        distinct_proofs(&self.catalogue_proofs, &self.write_authorization.proofs)?;
+        Ok(payload_len)
+    }
+}
+
 pub struct ConfirmedIntent {
     pub native_row_version: u64,
     pub immutable_digest: [u8; 32],
@@ -117,17 +131,7 @@ impl<'a> ApplicationSubmission<'a> {
             return Err(Error::Unavailable);
         }
         let binding = &intent.binding;
-        intent.check_shape().map_err(|_| Error::Payload)?;
-        let payload_len = u32::try_from(request.payload.len()).map_err(|_| Error::Payload)?;
-        if payload_len != intent.payload_bytes
-            || <[u8; 32]>::from(Sha256::digest(request.payload)) != binding.payload_sha256
-        {
-            return Err(Error::Payload);
-        }
-        distinct_proofs(
-            &request.catalogue_proofs,
-            &request.write_authorization.proofs,
-        )?;
+        let payload_len = request.check_payload()?;
         let principal = policy
             .application_subject(&binding.scope.service.app)
             .ok_or(Error::Unavailable)?;
