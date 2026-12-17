@@ -900,3 +900,20 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: integrate trustworthy retention of original attempt IDs and independently authorized live readback, and qualify issuer key provenance and Mini handoff. Do not retry unknown writes or bypass sandbox and upstream gates. Formal acceptance remains 0/11.
+
+## Pinned Mini AMF laboratory guard
+
+Canonical parent `07894c9d80249d8d67bf60496aaf27a68e85860b`. A disposable fixture builds Mini `2366bee760597e47dd683b11d387522b5d18d7a5` and its exact AMF pin `a71d5aa57d01c752aba6074050e9cb1c13415643` from git archives. Its `LaboratoryGuard::memory` denies cross-tenant and altered-payload scopes, permits an exact scope once, denies replay, and denies a revoked scope. The test uses AMF's in-memory test store and its own vendored libssdb dependency, not the pinned GRID server or a live Mini/Auth session. It does not establish actual Central-to-Mini identity mapping, issuer key provenance, worker isolation, a dispatch grant, or live revocation. No production dependency was changed and no listener was opened.
+
+The temporary Mini manifest resolves its four unchanged pinned AMF packages to the matching local archive. The fixture copies Mini's lockfile to retain its pinned, yanked serde version, updates local package paths offline, then runs with the resulting lock. Registry artifacts must already be cached.
+
+Commands from repository root after `source /workspace/env`:
+
+- Scratch `cargo generate-lockfile --manifest-path /workspace/scratch/mini-guard/Cargo.toml --offline` against Mini git dependency — exit 101, AMF git object unavailable to Cargo offline. Retrying with `CARGO_NET_GIT_FETCH_WITH_CLI=true` — exit 101, unauthenticated GitHub fetch failed.
+- After resolving exact local source archives, the same offline lock generation — exit 101 because pinned serde 1.0.229 is yanked. Copying the pinned Mini lock and running `cargo test --manifest-path /workspace/scratch/mini-guard/Cargo.toml --offline --no-run` — exit 101 because registry artifacts were missing.
+- `cargo test --manifest-path /workspace/scratch/mini-guard/Cargo.toml --no-run` — exit 0, downloaded missing registry artifacts into the task cache and built the disposable probe.
+- `rustfmt --edition 2021 scripts/fixtures/mini_amf_guard.rs` — exit 0.
+- `MINI_SOURCE=/workspace/mini AMF_SOURCE=/workspace/amf-reference sh scripts/test-mini-amf-guard.sh` — exit 0, fixture passed twice including locked offline run, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check` — exit 0.
+
+Next builder: use this only as bounded upstream guard evidence; qualify independently authorized Central-to-Mini identity and invocation mapping, real issuer key provenance, persistent storage and revocation under the allowed lab conditions. Preserve unknown-write handling and upstream gates. Formal acceptance remains 0/11.
