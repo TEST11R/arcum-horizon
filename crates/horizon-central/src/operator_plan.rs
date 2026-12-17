@@ -26,6 +26,9 @@ pub enum TrustedPlanError {
     AuthPolicy,
     AuthProfileSyntax,
     CaPin,
+    SubmissionProfileSyntax,
+    SubmissionScope,
+    Submission(crate::managed_submission::Error),
     BackupScope,
     Backup(crate::backup_preflight::Error),
 }
@@ -235,6 +238,44 @@ impl TrustedOperatorPlan {
         })
     }
 
+    /// Assemble a native app submission dependency only from protected
+    /// configuration tied to the planned and verified release. No request
+    /// input controls endpoints, producer keys, recovery state or TLS.
+    pub fn application_submission(
+        &self,
+        auth_path: &Path,
+        submission_path: &Path,
+    ) -> Result<crate::managed_submission::ManagedSubmission, TrustedPlanError> {
+        use crate::managed_submission::{Config, ManagedSubmission};
+        let profile = read_submission_profile(
+            crate::components::open_controlled(submission_path).map_err(TrustedPlanError::Io)?,
+            &self.0,
+        )?;
+        let auth = read_auth_profile(
+            crate::components::open_controlled(auth_path).map_err(TrustedPlanError::Io)?,
+            &self.0.manifest_digest,
+        )?;
+        self.preflight()?;
+        ManagedSubmission::open(Config {
+            tenant: self.0.tenant.clone(),
+            policy_producer: profile.producer,
+            issuer: &auth.origin,
+            audience: &auth.audience,
+            trust_domain: Name::parse(&auth.trust_domain)
+                .map_err(|_| TrustedPlanError::AuthPolicy)?,
+            ca: &auth.ca_path,
+            ca_sha256: auth.ca_digest,
+            deployment: &self.0.ssdb,
+            services: &self.0.catalogue_enrollment,
+            membership_services: self.0.layout == NativeCatalogueLayout::Membership,
+            intents: &profile.intents,
+            zones: &profile.zones,
+            fence: &profile.fence,
+            recovery: &profile.recovery,
+        })
+        .map_err(TrustedPlanError::Submission)
+    }
+
     /// Compare an independently pinned backup with the exact signed base and
     /// stopped source schema. Separate custody checks are observations and
     /// do not give the caller a lock or authority for a later restore.
@@ -386,6 +427,84 @@ fn read_auth_profile(
         ca_path,
         ca_digest,
         max_probe_age_ms,
+    })
+}
+
+struct SubmissionProfile {
+    producer: [u8; 32],
+    intents: PathBuf,
+    zones: PathBuf,
+    fence: PathBuf,
+    recovery: PathBuf,
+}
+
+fn read_submission_profile(
+    reader: impl Read,
+    plan: &OperatorPlan,
+) -> Result<SubmissionProfile, TrustedPlanError> {
+    const LIMIT: usize = 4096;
+    let mut bytes = Vec::new();
+    reader
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(TrustedPlanError::Io)?;
+    let invalid = || TrustedPlanError::SubmissionProfileSyntax;
+    if bytes.len() > LIMIT {
+        return Err(invalid());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+    let mut lines = text.strip_suffix('\n').ok_or_else(invalid)?.split('\n');
+    if lines.next() != Some("HZSUBMIT1") {
+        return Err(invalid());
+    }
+    let mut field = |name| {
+        lines
+            .next()
+            .and_then(|line| line.split_once('='))
+            .filter(|(key, value)| {
+                *key == name
+                    && !value.is_empty()
+                    && value.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+            .map(|(_, value)| value)
+            .ok_or_else(invalid)
+    };
+    let manifest = hex32(field("manifest_sha256")?).map_err(|_| invalid())?;
+    let tenant = Name::parse(field("tenant")?).map_err(|_| invalid())?;
+    let producer = hex32(field("policy_producer")?).map_err(|_| invalid())?;
+    let intents = path(field("intent_connection")?).map_err(|_| invalid())?;
+    let zones = path(field("zone_connection")?).map_err(|_| invalid())?;
+    let fence = path(field("policy_fence_connection")?).map_err(|_| invalid())?;
+    let recovery = path(field("recovery")?).map_err(|_| invalid())?;
+    if lines.next().is_some() {
+        return Err(invalid());
+    }
+    let distinct: std::collections::BTreeSet<&Path> = [
+        &plan.auth_enrollment,
+        &plan.catalogue_enrollment,
+        &intents,
+        &zones,
+        &fence,
+    ]
+    .into_iter()
+    .map(PathBuf::as_path)
+    .collect();
+    if manifest != plan.manifest_digest
+        || tenant != plan.tenant
+        || producer == plan.signer
+        || distinct.len() != 5
+        || [&plan.ssdb, &plan.auth]
+            .into_iter()
+            .any(|state| recovery.starts_with(state) || state.starts_with(&recovery))
+    {
+        return Err(TrustedPlanError::SubmissionScope);
+    }
+    Ok(SubmissionProfile {
+        producer,
+        intents,
+        zones,
+        fence,
+        recovery,
     })
 }
 
@@ -663,6 +782,45 @@ mod tests {
 
     fn draft() -> String {
         format!("HZOPLAN1\nsequence=5\nrelease_key={}\nmanifest_sha256={}\nmanifest=/srv/releases/base\nsignature=/srv/releases/proof\nssdb_binary=/srv/releases/ssdb\nauth_binary=/srv/releases/auth\nssdb_state=/var/lib/central-db\nauth_state=/var/lib/central-auth\nauth_connection=/var/lib/central-db/apps/auth/connection\ncatalogue_connection=/var/lib/central-db/apps/catalogue/connection\ntenant=example\nlayout=classic\n", "12".repeat(32), "34".repeat(32))
+    }
+
+    #[test]
+    fn submission_profile_binds_release_tenant_and_separate_native_roles() {
+        let plan = OperatorPlan::parse(&draft()).unwrap();
+        let input = format!(
+            "HZSUBMIT1\nmanifest_sha256={}\ntenant=example\npolicy_producer={}\nintent_connection=/var/lib/central-db/apps/intents/connection\nzone_connection=/var/lib/central-db/apps/zones/connection\npolicy_fence_connection=/var/lib/central-db/apps/fence/connection\nrecovery=/var/lib/central-recovery\n",
+            "34".repeat(32), "56".repeat(32),
+        );
+        let confirmed = read_submission_profile(input.as_bytes(), &plan).unwrap();
+        assert_eq!(confirmed.producer, [0x56; 32]);
+        assert_eq!(confirmed.recovery, Path::new("/var/lib/central-recovery"));
+        for denied in [
+            input.replace(&"34".repeat(32), &"78".repeat(32)),
+            input.replace("tenant=example", "tenant=other"),
+            input.replace(&"56".repeat(32), &"12".repeat(32)),
+            input.replace("/apps/intents/", "/apps/auth/"),
+            input.replace("/apps/intents/", "/apps/zones/"),
+            input.replace(
+                "/var/lib/central-recovery",
+                "/var/lib/central-auth/recovery",
+            ),
+            input.replace("/var/lib/central-recovery", "/var/lib/central-db/recovery"),
+        ] {
+            assert!(matches!(
+                read_submission_profile(denied.as_bytes(), &plan),
+                Err(TrustedPlanError::SubmissionScope)
+            ));
+        }
+        for invalid in [
+            input.trim_end().to_string(),
+            format!("{input}token=unexpected\n"),
+            input.replace("/apps/intents/", "/apps/../intents/"),
+        ] {
+            assert!(matches!(
+                read_submission_profile(invalid.as_bytes(), &plan),
+                Err(TrustedPlanError::SubmissionProfileSyntax)
+            ));
+        }
     }
 
     #[test]

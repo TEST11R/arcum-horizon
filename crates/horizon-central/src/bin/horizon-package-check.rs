@@ -262,6 +262,28 @@ fn commissioning_config(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn application_submission_config(args: &[std::ffi::OsString]) -> ExitCode {
+    use horizon_central::operator_plan::TrustedOperatorPlan;
+    use std::path::Path;
+    let [plan, auth, submission] = args else {
+        eprintln!("usage: horizon-package-check --application-submission-check PLAN AUTH_PROFILE SUBMISSION_PROFILE");
+        return ExitCode::from(2);
+    };
+    match TrustedOperatorPlan::open(Path::new(plan))
+        .and_then(|plan| plan.application_submission(Path::new(auth), Path::new(submission)))
+    {
+        Ok(_) => {
+            println!("APP_SUBMISSION_CONFIG_BOUND; NO STARTUP, LIVE PROBE OR ROW TEST");
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("APP_SUBMISSION_CONFIG_REFUSED");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn catalogue_backup(args: &[std::ffi::OsString]) -> ExitCode {
     use horizon_central::operator_plan::TrustedOperatorPlan;
     use std::path::Path;
@@ -297,6 +319,12 @@ fn main() -> ExitCode {
         .is_some_and(|arg| arg == "--catalogue-backup-check")
     {
         return catalogue_backup(&args[1..]);
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--application-submission-check")
+    {
+        return application_submission_config(&args[1..]);
     }
     if args
         .first()

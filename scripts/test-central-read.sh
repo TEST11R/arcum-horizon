@@ -190,6 +190,14 @@ status=$?
 set -e
 [ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -q "^COMMISSIONING_CONFIG_REFUSED$" "$work/check.err" || exit 1
 echo "COMMISSIONING-CONFIG-REFUSALS-PASS"
+status=0
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --application-submission-check "$work/unsafe.plan" >"$work/check.out" 2>"$work/check.err" || status=$?
+[ "$status" -eq 2 ] && [ ! -s "$work/check.out" ] && grep -q "^usage:" "$work/check.err" || exit 1
+status=0
+"$CARGO_TARGET_DIR/debug/horizon-package-check" --application-submission-check "$work/unsafe.plan" "$work/unsafe.auth" "$work/unsafe.submission" >"$work/check.out" 2>"$work/check.err" || status=$?
+[ "$status" -eq 1 ] && [ ! -s "$work/check.out" ] && grep -qx "APP_SUBMISSION_CONFIG_REFUSED" "$work/check.err" || exit 1
+echo "HZ-APP-SUBMISSION-PROFILE-CLI-PASS"
+
 set +e
 "$CARGO_TARGET_DIR/debug/horizon-package-check" --catalogue-backup-check "$work/unsafe.plan" >"$work/check.out" 2>"$work/check.err"
 status=$?

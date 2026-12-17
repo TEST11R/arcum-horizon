@@ -690,3 +690,34 @@ and uses the existing recovery record without resubmitting. Keep this as an
 operator-owned service dependency; applications cannot supply configuration,
 policy-producer pins, callbacks or row IDs directly. This is not an app
 listener, Mini transport, execution grant, or evidence of a live job.
+
+
+For a protected release-bound operator configuration, use
+`TrustedOperatorPlan::application_submission` or check the same construction
+without submitting a request:
+
+```sh
+horizon-package-check --application-submission-check PLAN AUTH_PROFILE SUBMISSION_PROFILE
+```
+
+The new non-secret `HZSUBMIT1` profile has these ordered fields:
+
+```text
+HZSUBMIT1
+manifest_sha256=<exact base manifest digest>
+tenant=example
+policy_producer=<independently pinned Ed25519 public key hex>
+intent_connection=/var/lib/central-db/apps/intents/connection
+zone_connection=/var/lib/central-db/apps/zones/connection
+policy_fence_connection=/var/lib/central-db/apps/fence/connection
+recovery=/var/lib/central-intent-recovery
+```
+
+Replace the placeholders with lowercase 64-digit hex. Use canonical paths and a
+final newline. The files must meet the existing root-controlled plan custody
+rules. The tenant, release, Auth issuer, catalogue and database are inherited
+or checked against the existing Central plan. The submission enrollments must
+not reuse Auth or catalogue custody, and the recovery directory must not be
+nested in either managed state directory. A successful check means the
+construction bound the native descriptors; it does not certify a row, service
+readiness or worker execution.
