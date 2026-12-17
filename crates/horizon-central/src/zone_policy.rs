@@ -4,8 +4,11 @@ use horizon_core::{
     advisory::{OperationName, OperationScope, WorkerClass},
     catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
 };
+use horizon_store::nonce::fenced::PolicyStamp;
+use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 
 const MAX_ROWS: usize = 4096;
 const MAX_OPERATIONS: usize = 256;
@@ -17,6 +20,8 @@ pub enum Error {
     Scope,
     Duplicate,
     Reference,
+    Signature,
+    Time,
 }
 
 /// Exact source revisions, respectively for enrolled identities, the service
@@ -277,6 +282,104 @@ fn scope(h: &mut Sha256, (key, operation, class): &Selector) {
     h.update([*class]);
 }
 
+const SIGNED_TAG: &[u8; 8] = b"HZPSIG01";
+const PAYLOAD_LEN: usize = 96;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Validity {
+    pub starts_at: u64,
+    pub ends_before: u64,
+}
+
+impl Validity {
+    fn includes(self, time: u64) -> bool {
+        self.starts_at <= time && time < self.ends_before
+    }
+}
+
+/// Build only the bytes the independent policy producer must sign. This
+/// helper carries no signing key and cannot authenticate a producer.
+pub fn signing_payload(
+    policy: &ZonePolicy,
+    producer: &[u8; 32],
+    revision_number: NonZeroU64,
+    validity: Validity,
+) -> Result<[u8; PAYLOAD_LEN], Error> {
+    if *producer == [0; 32]
+        || *producer == policy.region_key
+        || policy
+            .apps
+            .values()
+            .any(|app| &app.verifying_key == producer)
+        || !revision(revision_number.get())
+        || !revision(validity.starts_at)
+        || !revision(validity.ends_before)
+        || validity.ends_before <= validity.starts_at
+    {
+        return Err(Error::Shape);
+    }
+    let mut bytes = [0; PAYLOAD_LEN];
+    bytes[..8].copy_from_slice(SIGNED_TAG);
+    bytes[8..16].copy_from_slice(&revision_number.get().to_be_bytes());
+    bytes[16..24].copy_from_slice(&validity.starts_at.to_be_bytes());
+    bytes[24..32].copy_from_slice(&validity.ends_before.to_be_bytes());
+    bytes[32..64].copy_from_slice(producer);
+    bytes[64..].copy_from_slice(&policy.fingerprint());
+    Ok(bytes)
+}
+
+/// An immutable verified declaration, not proof of a current native
+/// publication and not authority to admit or dispatch any operation.
+pub struct VerifiedZonePolicy {
+    policy: ZonePolicy,
+    stamp: PolicyStamp,
+    validity: Validity,
+}
+
+impl VerifiedZonePolicy {
+    pub fn verify(
+        policy: ZonePolicy,
+        destination: &ZoneKey,
+        pinned_producer: &[u8; 32],
+        revision: NonZeroU64,
+        validity: Validity,
+        signature: &[u8],
+        now: u64,
+    ) -> Result<Self, Error> {
+        if policy.destination() != destination {
+            return Err(Error::Scope);
+        }
+        let payload = signing_payload(&policy, pinned_producer, revision, validity)?;
+        if !validity.includes(now) {
+            return Err(Error::Time);
+        }
+        UnparsedPublicKey::new(&ED25519, pinned_producer)
+            .verify(&payload, signature)
+            .map_err(|_| Error::Signature)?;
+        let stamp = PolicyStamp {
+            revision,
+            fingerprint: Sha256::digest(payload).into(),
+        };
+        Ok(Self {
+            policy,
+            stamp,
+            validity,
+        })
+    }
+
+    pub fn stamp(&self) -> PolicyStamp {
+        self.stamp
+    }
+
+    pub fn destination(&self) -> &ZoneKey {
+        self.policy.destination()
+    }
+
+    pub fn is_current_at(&self, time: u64) -> bool {
+        self.validity.includes(time)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +480,81 @@ mod tests {
         let mut wrong_revision = fixture();
         wrong_revision.sources.grants = 0;
         assert!(matches!(ZonePolicy::new(wrong_revision), Err(Error::Shape)));
+    }
+
+    #[test]
+    fn producer_signature_commits_every_fact_scope_revision_and_expiry() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let producer = Ed25519KeyPair::from_seed_unchecked(&[31; 32]).unwrap();
+        let pin = producer.public_key().as_ref().try_into().unwrap();
+        let policy = |facts| ZonePolicy::new(facts).unwrap();
+        let destination = fixture().destination;
+        let rev = NonZeroU64::new(3).unwrap();
+        let validity = Validity {
+            starts_at: 50,
+            ends_before: 70,
+        };
+        let payload = signing_payload(&policy(fixture()), &pin, rev, validity).unwrap();
+        let signed = producer.sign(&payload);
+        let verify = |facts, zone, signer, version, expiry, at| {
+            VerifiedZonePolicy::verify(
+                policy(facts),
+                zone,
+                signer,
+                version,
+                expiry,
+                signed.as_ref(),
+                at,
+            )
+        };
+        let good = verify(fixture(), &destination, &pin, rev, validity, 50).unwrap();
+        assert!(good.is_current_at(69));
+        assert!(!good.is_current_at(70));
+        assert_eq!(good.stamp().revision, rev);
+        assert_eq!(good.destination(), &destination);
+        let mut changed = fixture();
+        changed.apps[1].active = false;
+        assert!(matches!(
+            verify(changed, &destination, &pin, rev, validity, 50),
+            Err(Error::Signature)
+        ));
+        let wrong = ZoneKey {
+            zone: name("other"),
+            ..destination.clone()
+        };
+        assert!(matches!(
+            verify(fixture(), &wrong, &pin, rev, validity, 50),
+            Err(Error::Scope)
+        ));
+        assert!(matches!(
+            verify(fixture(), &destination, &[39; 32], rev, validity, 50),
+            Err(Error::Signature)
+        ));
+        assert!(matches!(
+            verify(fixture(), &destination, &[1; 32], rev, validity, 50),
+            Err(Error::Shape)
+        ));
+        assert!(matches!(
+            verify(fixture(), &destination, &pin, NonZeroU64::MIN, validity, 50),
+            Err(Error::Signature)
+        ));
+        assert!(matches!(
+            verify(
+                fixture(),
+                &destination,
+                &pin,
+                rev,
+                Validity {
+                    ends_before: 80,
+                    ..validity
+                },
+                50
+            ),
+            Err(Error::Signature)
+        ));
+        assert!(matches!(
+            verify(fixture(), &destination, &pin, rev, validity, 70),
+            Err(Error::Time)
+        ));
     }
 }
