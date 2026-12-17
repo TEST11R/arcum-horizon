@@ -716,3 +716,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: verify actual cross-tenant Auth and native read/write denial, signed enrollment/retirement and independent reconciliation in an authorized lab. Continue authenticated Mini handoff and worker process isolation without replaying uncertain writes or bypassing upstream gates. Formal acceptance 0/11.
+
+## Application intent signature field binding after HZ-216
+
+Canonical parent `6b8287f412043590e9a7d5598c2841def509211f`, test commit `227d31d8ae46715d8d7e384b9139043089a0adcb`. Additional real Ed25519 signature tests reject changes to the intent nonce, payload digest, destination zone, worker, creation time and payload length. This establishes signature binding for these synthetic inputs. It does not establish issuer key provenance, a current grant or an authorized live write. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-central/src/intent_signature.rs` — 0.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 0. Main library 135 passed and 3 ignored, CLI 1 passed, selected native fixtures and strict Clippy passed. No listener.
+- `git diff --check` — 0.
+
+Next builder: qualify independent issuer policy and application key provenance, without treating introspection as a key assertion. Confirm pinned Mini/AMF contracts, preserve no replay and continue other independent acceptance gaps. Formal acceptance remains 0/11.
