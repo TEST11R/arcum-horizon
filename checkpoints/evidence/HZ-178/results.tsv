@@ -1,0 +1,9 @@
+check	exit	observation
+sh scripts/test-sentinel-cli-offline.sh	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	sentinel-wrong-package-pin-refused-before-execution
+evidence-2	0	sentinel-version-and-engine-pin-verified
+evidence-3	0	sentinel-native-offer-and-bounded-edge-budget-verified
+evidence-4	0	sentinel-real-local-kernel-sample-verified
+evidence-5	0	sentinel-store-unavailable-does-not-zero-local-host-signal
+evidence-6	0	sentinel-legacy-store-up-is-descriptor-only-with-no-socket
+evidence-7	0	HZ-SENTINEL-OFFLINE-CLI-PASS (no native store readiness)
