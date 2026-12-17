@@ -12,3 +12,5 @@ Codex independently authorized intent reconciliation evidence is in [the project
 Codex bidirectional intent action separation evidence is in [the project evidence](evidence/codex-project/README.md#bidirectional-intent-action-separation). Canonical checkpoint remains HZ-216.
 
 Codex pinned Mini and AMF key-provenance inspection is in [the project evidence](evidence/codex-project/README.md#pinned-mini-and-amf-application-key-provenance-inspection). Canonical checkpoint remains HZ-216.
+
+Codex pinned Auth key-binding source inspection is in [the project evidence](evidence/codex-project/README.md#pinned-auth-key-binding-source-inspection). Canonical checkpoint remains HZ-216.

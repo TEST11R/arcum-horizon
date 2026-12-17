@@ -782,3 +782,18 @@ Commands from repository root, exit 0:
 - `git -C /workspace/amf-reference show a71d5aa57d01c752aba6074050e9cb1c13415643:crates/amf-contracts/src/lib.rs` and `git -C /workspace/amf-reference show a71d5aa57d01c752aba6074050e9cb1c13415643:crates/amf-guard/src/lib.rs` — inspected exact sources.
 
 Next builder: identify or qualify the issuer-owned application key binding independently; do not substitute introspection status, metadata or a caller-provided key. Continue independent H01–H11 work under the existing sandbox and upstream gates. Formal acceptance 0/11.
+
+## Pinned Auth key-binding source inspection
+
+Canonical source `0fc355cd3fd93d19211ce3e89e6f1d1697df7971`. Inspected Arcum Auth `92272950898602ae463ea1f7c25468e409ca6694`. Its introspection implementation returns active, tenant, principal, scope, expiry and audience. The DPoP implementation validates an Ed25519 proof, token hash and token-bound thumbprint; the credential's enforcement path compares the proof thumbprint to the stored token binding. The inspected PQ statement signs a SPIFFE identifier with the authority's own ML-DSA-65 key and explicitly marks the result unqualified. These facts do not prove that a DPoP proof key, authority PQ key or introspection response is the application's independently approved Ed25519 intent verification key. Source inspection does not establish that no other mechanism exists or qualify live issuer behavior.
+
+Commands from repository root, all exit 0:
+
+- `git clone --no-checkout https://github.com/TEST11R/arcum-auth.git /workspace/auth-reference`.
+- `git -C /workspace/auth-reference rev-parse 92272950898602ae463ea1f7c25468e409ca6694^{commit}` — exact pin.
+- `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/authority/standards.rs | sha256sum` — `50da2375535ea955e946c5ada202bb8651a822ba7fdeaad922e3c0563fa59f05`.
+- `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/authority/platform.rs | sha256sum` — `32a2f6b0dec5fef14098f3919c7d3bd1b4452a2101fa7feb967d83c32de3ccbe`.
+- `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/statement.rs | sha256sum` — `a1c011f8cb1181545daf212aa40067ce64c5235b9fa26aae9341882ac03c7c14`.
+- `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/protocols.rs` and `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/authority/bulk.rs` — inspected exact sources.
+
+Next builder: identify and qualify an issuer-owned application intent key binding and live scope/revocation policy; do not substitute token possession or authority keys. Continue independent H01–H11 work under the sandbox and upstream gates. Formal acceptance 0/11.

@@ -549,3 +549,12 @@ operation, payload digest, expiry, nonce and policy revision, but does not
 supply an independently verified application signing key. These inspected
 interfaces cannot alone establish the key provenance required by the intent
 writer. A separately qualified issuer-owned binding is still required.
+
+The pinned Arcum Auth `92272950898602ae463ea1f7c25468e409ca6694`
+introspection implementation returns active status, tenant, principal, scope,
+expiry and audience. Its DPoP path validates a token-bound proof and its
+thumbprint; that proof alone does not establish the independently approved
+application intent signing key. Its PQ statement implementation binds a
+SPIFFE identifier to the authority's ML-DSA-65 key and marks the result
+unqualified. The inspected contracts do not establish the Ed25519 application
+intent key binding. Issuer-owned provenance and live policy remain open.
