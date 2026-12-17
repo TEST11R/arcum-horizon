@@ -741,7 +741,10 @@ accepted from commands or printed. Remove the file securely when done.
 
 An orderly console close requires observed exits and cleared managed
 endpoints. The initial consent includes a bounded ordered shutdown attempt
-if command input or output disappears. It does not cover abrupt process
+if command input or output disappears. An unanswered launch prompt expires after
+30 seconds, discards any partial answer, and takes that same shutdown path.
+Do not leave a launch prompt open if you intend to keep the pair running.
+This does not cover abrupt process
 death or guarantee clean drain; a lost or unresolved stop is not retried
 blindly and does not permit a restart. A signed base being ready does not
 qualify Sentinel, Mini, workers, or public ingress.
@@ -750,7 +753,9 @@ qualify Sentinel, Mini, workers, or public ingress.
 Use `restart` for a currently ready, tracked signed base pair. The console
 orders shutdown and holds the session if either exit or endpoint remains
 unconfirmed. Once the pair is observed closed, the operator independently
-confirms the scope is empty again and explicitly approves reacquisition.
+confirms the scope is empty again and explicitly approves reacquisition within
+30 seconds. If that prompt expires, the stopped pair stays stopped and the
+console exits without reacquiring it.
 The console reloads the protected configuration and reopens only the exact
 original release, canary binding and state directory identities. It does
 not start either process on reacquisition: use `next` to separately approve
