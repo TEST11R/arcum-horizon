@@ -307,28 +307,30 @@ pub enum UncertainOperation {
     Revocation,
 }
 
-/// Only positive historical evidence is confirmed. An unresolved result
-/// never authorizes resubmitting the uncertain operation.
+/// Historical receipt observations do not identify the request that caused
+/// them. An unresolved result never authorizes resubmitting the operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Resolution {
     Unresolved,
     AssignmentRecorded,
     AssignmentRecordedAndRevoked,
-    RevocationRecorded,
+    ReceiptRevoked,
 }
 
 impl Reconciliation {
     /// Interpret one independently authorized receipt observation in the
     /// context of the original operation. A revoked receipt proves that an
-    /// assignment existed, but grants no current authority.
+    /// assignment existed, but grants no current authority. A revoked receipt
+    /// does not prove that the original uncertain revocation caused it: the
+    /// receipt stores no revocation request identity.
     pub fn for_operation(self, operation: UncertainOperation) -> Resolution {
         use Reconciliation::*;
-        use Resolution::{AssignmentRecorded, AssignmentRecordedAndRevoked, RevocationRecorded};
+        use Resolution::{AssignmentRecorded, AssignmentRecordedAndRevoked, ReceiptRevoked};
         match (operation, self) {
             (_, Unresolved) | (UncertainOperation::Revocation, Recorded) => Resolution::Unresolved,
             (UncertainOperation::Assignment, Recorded) => AssignmentRecorded,
             (UncertainOperation::Assignment, Revoked) => AssignmentRecordedAndRevoked,
-            (UncertainOperation::Revocation, Revoked) => RevocationRecorded,
+            (UncertainOperation::Revocation, Revoked) => ReceiptRevoked,
         }
     }
 }
@@ -339,7 +341,7 @@ mod tests {
     #[test]
     fn reconciliation_uses_the_original_operation() {
         use Reconciliation::{Recorded, Revoked, Unresolved};
-        use Resolution::{AssignmentRecorded, AssignmentRecordedAndRevoked, RevocationRecorded};
+        use Resolution::{AssignmentRecorded, AssignmentRecordedAndRevoked, ReceiptRevoked};
         use UncertainOperation::{Assignment, Revocation};
         for operation in [Assignment, Revocation] {
             assert_eq!(Unresolved.for_operation(operation), Resolution::Unresolved);
@@ -350,7 +352,7 @@ mod tests {
             AssignmentRecordedAndRevoked
         );
         assert_eq!(Recorded.for_operation(Revocation), Resolution::Unresolved);
-        assert_eq!(Revoked.for_operation(Revocation), RevocationRecorded);
+        assert_eq!(Revoked.for_operation(Revocation), ReceiptRevoked);
     }
     #[test]
     fn missing_and_revoked_receipts_never_appear_recorded() {

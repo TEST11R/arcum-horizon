@@ -846,3 +846,17 @@ Commands from the repository root after `source /workspace/env`, exit 0:
 - `git diff --check`.
 
 Next builder: qualify the supported live schema-type and recovery paths, issuer-owned application key provenance, and independent authorization while preserving read-only audits, version checks and unknown-write handling. Continue H01–H11 without deployment or bypassing upstream gates. Formal acceptance remains 0/11.
+
+## Workforce revocation receipt observation
+
+Canonical parent `c393f6a320095ab48fb473d3ae6e044da7571f26`. The independently authorized workforce readback records whether the exact lease receipt is revoked, but the receipt has no identity for the revocation request. Rename the public `Resolution::RevocationRecorded` variant to `Resolution::ReceiptRevoked` and document that observation does not attribute the state to the original uncertain attempt. This is a source compatibility change for consumers of the old variant. It adds no mutation, retry or execution authority and does not establish live Mini or Auth behavior.
+
+Commands from the repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml -- --check`.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 27 passed.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --all-targets --locked --offline -- -D warnings`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 136 Central library tests passed, 3 ignored, CLI and selected fixture tests passed, strict Clippy passed.
+- `git diff --check`.
+
+Next builder: qualify issuer-owned key provenance and real independently authorized receipt readback; distinguish observed terminal state from proof of a particular request, and never replay uncertain writes. Continue H01–H11 under existing upstream and sandbox gates. Formal acceptance remains 0/11.
