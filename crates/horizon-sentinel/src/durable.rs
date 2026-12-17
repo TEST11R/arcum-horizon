@@ -97,19 +97,7 @@ impl Verifier {
         ids.validate()?;
         let started = Instant::now();
         let max_age = self.max_age_ms;
-        let observed = self
-            .observe(
-                &expected.zone,
-                frame.header,
-                frame.payload,
-                frame.signature,
-                now_unix_ms,
-            )
-            .map_err(AdmissionError::Verification)?;
-        let observation = metadata(&observed);
-        if &observation.signer != expected {
-            return Err(AdmissionError::BindingMismatch);
-        }
+        let observation = self.observe_bound(expected, frame, now_unix_ms)?;
         submit(ledger, &observation, ids, || {
             ensure_fresh_for_commit(
                 observation.observed_unix_ms,
@@ -118,6 +106,34 @@ impl Verifier {
                 started.elapsed(),
             )
         })
+    }
+
+    fn observe_bound(
+        &mut self,
+        expected: &Binding,
+        frame: SignedFrame<'_>,
+        now_unix_ms: u64,
+    ) -> Result<Observation, AdmissionError> {
+        let matches = expected.node == frame.header.node.0
+            && expected.sentinel_tenant == frame.header.tenant.0
+            && frame.header.tenant == self.tenant
+            && self.zones.get(&frame.header.node).is_some_and(|placement| {
+                placement.zone == expected.zone
+                    && placement.verifying_key == expected.verifying_key
+                    && placement.generation == expected.generation
+            });
+        if !matches {
+            return Err(AdmissionError::BindingMismatch);
+        }
+        self.observe(
+            &expected.zone,
+            frame.header,
+            frame.payload,
+            frame.signature,
+            now_unix_ms,
+        )
+        .map(|observed| metadata(&observed))
+        .map_err(AdmissionError::Verification)
     }
 }
 
@@ -211,6 +227,59 @@ mod tests {
                 Err(AdmissionError::InvalidRequestIds)
             );
         }
+    }
+
+    #[test]
+    fn wrong_worker_binding_does_not_consume_the_correct_signers_frame() {
+        let mut f = Fixture::new();
+        let signature = f.sign(f.header, b"cpu=1");
+        let frame = || SignedFrame {
+            header: f.header,
+            payload: b"cpu=1",
+            signature: &signature,
+        };
+        let exact = Binding {
+            zone: f.zone.clone(),
+            sentinel_tenant: f.header.tenant.0,
+            node: f.header.node.0,
+            verifying_key: f.key.enrollment.public_key,
+            generation: f.key.enrollment.generation,
+        };
+        let wrong = [
+            Binding {
+                generation: exact.generation + 1,
+                ..exact.clone()
+            },
+            Binding {
+                node: [7; 16],
+                ..exact.clone()
+            },
+            Binding {
+                verifying_key: [7; 32],
+                ..exact.clone()
+            },
+            Binding {
+                sentinel_tenant: [7; 16],
+                ..exact.clone()
+            },
+        ];
+        for binding in wrong {
+            assert_eq!(
+                f.verifier.observe_bound(&binding, frame(), 1000),
+                Err(AdmissionError::BindingMismatch)
+            );
+        }
+        assert_eq!(
+            f.verifier
+                .observe_bound(&exact, frame(), 1000)
+                .unwrap()
+                .signer,
+            exact
+        );
+        assert!(matches!(
+            f.verifier.observe_bound(&exact, frame(), 1000),
+            Err(AdmissionError::Verification(_))
+        ));
     }
 
     #[test]

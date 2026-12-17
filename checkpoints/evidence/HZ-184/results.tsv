@@ -1,0 +1,12 @@
+check	exit	observation
+SENTINEL_SOURCE=<pinned 06ade2e checkout> HZ_MANAGED_COLLECTOR=1 sh scripts/test-sentinel-verifier.sh	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+evidence-2	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-3	0	test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-4	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-5	0	    Checking horizon-central v0.1.0 (/tmp/hz-sentinel.rAk1DUKx/central)
+evidence-6	0	    Checking horizon-sentinel v0.1.0 (/tmp/hz-sentinel.rAk1DUKx)
+evidence-7	0	HZ-COLLECTOR-PIPE-PASS: independently signed kernel sample; cross-zone, stale, replay and wrong-scope requests denied
+evidence-8	0	HZ-COLLECTOR-COMPANION-SIGNATURE-PASS: actual child ELF staging; no installed launch
+evidence-9	0	HZ-COLLECTOR-COMPANION-PASS: exact signed memory observation and three silent refusals
+evidence-10	0	HZ-SENTINEL-VERIFIER-TEST-PASS (not service, persistence or routing qualification)
