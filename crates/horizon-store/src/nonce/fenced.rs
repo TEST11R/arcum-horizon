@@ -2,7 +2,10 @@
 //! Storage primitive only: a trusted policy producer must own all writes.
 //! Do not use receipts to disclose a preflight result or enable execution.
 use super::{material, PreparedAdvisory, Receipt, ReceiptState, RecordedDecision};
-use crate::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
+use crate::{
+    ensure_origin, guarded_lookup, mutation, open_private_table, read_error, read_ids, request_id,
+    Error,
+};
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
 use sha2::{Digest, Sha256};
@@ -62,6 +65,16 @@ fn authorized(allowed: &dyn Fn() -> bool) -> Result<(), Error> {
     } else {
         Err(Error::Rejected)
     }
+}
+
+fn guarded_result<T>(
+    allowed: &dyn Fn() -> bool,
+    decode: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    authorized(allowed)?;
+    let result = decode();
+    authorized(allowed)?;
+    result
 }
 
 fn submit_while(
@@ -214,7 +227,7 @@ impl Fence {
         let Some(row) = self.read_row(locate_id, read_id, &key, allowed)? else {
             return Ok(None);
         };
-        let policy = decode_policy(&key, &row.fields)?;
+        let policy = guarded_result(allowed, || decode_policy(&key, &row.fields))?;
         Ok(Some(Snapshot {
             origin: self.origin.clone(),
             zone: zone.clone(),
@@ -343,7 +356,9 @@ impl Fence {
         let Some(row) = self.read_row(locate_id, read_id, &key, allowed)? else {
             return Ok(ReceiptState::NotFound);
         };
-        compare_receipt(&key, stamp_used, &evidence, &row.fields)
+        guarded_result(allowed, || {
+            compare_receipt(&key, stamp_used, &evidence, &row.fields)
+        })
     }
 
     /// With a fresh independent read grant, match either admissible historical
@@ -364,9 +379,9 @@ impl Fence {
         let Some(row) = self.read_row(locate_id, read_id, &key, allowed)? else {
             return Ok(AdviceEvidence::NotObserved);
         };
-        let result = classify_advisory(&key, original_stamp, &eligible, &not_ready, &row.fields)?;
-        authorized(allowed)?;
-        Ok(result)
+        guarded_result(allowed, || {
+            classify_advisory(&key, original_stamp, &eligible, &not_ready, &row.fields)
+        })
     }
 
     fn read_row(
@@ -377,32 +392,31 @@ impl Fence {
         allowed: &dyn Fn() -> bool,
     ) -> Result<Option<NativeRow>, Error> {
         read_ids(locate_id, read_id)?;
-        authorized(allowed)?;
-        let Some(row) = self
-            .session
-            .locate(locate_id, 0, ScalarRef::Text(key))
-            .map_err(read_error)?
-        else {
-            authorized(allowed)?;
-            return Ok(None);
-        };
-        authorized(allowed)?;
-        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
-        let Outcome::Data { version, bytes } = self
-            .session
-            .read(read_id, row.get(), &COLUMNS)
-            .map_err(read_error)?
-        else {
-            return Err(Error::UnexpectedReply);
-        };
-        let version = NonZeroU64::new(version).ok_or(Error::UnexpectedReply)?;
-        let fields = decode_scalars(&bytes).map_err(|_| Error::Schema)?;
-        authorized(allowed)?;
-        Ok(Some(NativeRow {
-            row,
-            version,
-            fields,
-        }))
+        guarded_lookup(
+            allowed,
+            || {
+                self.session
+                    .locate(locate_id, 0, ScalarRef::Text(key))
+                    .map_err(read_error)
+            },
+            |row| {
+                let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+                let Outcome::Data { version, bytes } = self
+                    .session
+                    .read(read_id, row.get(), &COLUMNS)
+                    .map_err(read_error)?
+                else {
+                    return Err(Error::UnexpectedReply);
+                };
+                let version = NonZeroU64::new(version).ok_or(Error::UnexpectedReply)?;
+                let fields = decode_scalars(&bytes).map_err(|_| Error::Schema)?;
+                Ok(NativeRow {
+                    row,
+                    version,
+                    fields,
+                })
+            },
+        )
     }
 }
 
@@ -586,6 +600,31 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_and_receipt_decoders_cannot_disclose_a_result_after_authority_loss() {
+        let active = std::cell::Cell::new(false);
+        let allowed = || active.get();
+        assert_eq!(
+            guarded_result::<()>(&allowed, || panic!("decode without authority")),
+            Err(Error::Rejected)
+        );
+        for result in [Ok(AdviceEvidence::NotObserved), Err(Error::Schema)] {
+            active.set(true);
+            assert_eq!(
+                guarded_result(&allowed, || {
+                    active.set(false);
+                    result
+                }),
+                Err(Error::Rejected)
+            );
+        }
+        active.set(true);
+        assert_eq!(
+            guarded_result(&allowed, || Ok(AdviceEvidence::Conflicting)),
+            Ok(AdviceEvidence::Conflicting)
+        );
+    }
 
     #[test]
     fn equal_stamps_do_not_equate_a_different_session_or_zone() {
