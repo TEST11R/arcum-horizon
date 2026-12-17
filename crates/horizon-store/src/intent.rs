@@ -2,7 +2,8 @@
 //! This store does not authenticate authors, consume a regional nonce, or
 //! attest that current catalogue/grant/worker state still matches an intent.
 use super::{
-    guarded_lookup, mutation, open_private_table, read_error, read_ids, request_id, Error,
+    guarded_lookup, mutation, open_private_table, read_error, read_ids, request_id, submit_while,
+    Error,
 };
 use horizon_core::{
     advisory::{IntentBinding, OperationName, OperationScope, RecordedIntent, WorkerClass},
@@ -38,6 +39,19 @@ impl Intents {
         row: NonZeroU64,
         record: &RecordedIntent,
     ) -> Result<u64, Error> {
+        self.record_while(id, row, record, &|| true)
+    }
+
+    /// Capture only an already authorized, authenticated application intent.
+    /// Lost authority after an acknowledged insert requires read-only
+    /// reconciliation using fresh IDs, never another insert.
+    pub fn record_while(
+        &self,
+        id: [u8; 16],
+        row: NonZeroU64,
+        record: &RecordedIntent,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<u64, Error> {
         request_id(id)?;
         let b = &record.binding;
         let index = key(&self.tenant, &b.scope.service.app, b.intent_nonce)?;
@@ -45,13 +59,15 @@ impl Intents {
             return Err(Error::Scope);
         }
         let fields = encode(&index, record)?;
-        mutation(self.session.submit(
-            id,
-            &Operation::Insert {
-                row: row.get(),
-                values: &fields,
-            },
-        ))
+        submit_while(allowed, || {
+            mutation(self.session.submit(
+                id,
+                &Operation::Insert {
+                    row: row.get(),
+                    values: &fields,
+                },
+            ))
+        })
     }
 
     /// Reads the original immutable record, not a fresh authorization. A

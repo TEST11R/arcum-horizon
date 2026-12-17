@@ -4,7 +4,7 @@
 use super::{material, PreparedAdvisory, Receipt, ReceiptState, RecordedDecision};
 use crate::{
     ensure_origin, guarded_lookup, mutation, open_private_table, read_error, read_ids, request_id,
-    Error,
+    submit_while, Error,
 };
 use horizon_core::catalogue::{Name, ZoneKey};
 use libssdb::client::{decode_scalars, Change, Operation, Outcome, Scalar, ScalarRef, Session};
@@ -75,18 +75,6 @@ fn guarded_result<T>(
     let result = decode();
     authorized(allowed)?;
     result
-}
-
-fn submit_while(
-    allowed: &dyn Fn() -> bool,
-    write: impl FnOnce() -> Result<u64, Error>,
-) -> Result<u64, Error> {
-    authorized(allowed)?;
-    let result = write()?;
-    if !allowed() {
-        return Err(Error::MutationUnknown);
-    }
-    Ok(result)
 }
 
 /// Original request identity retained independently of the disposition.

@@ -559,6 +559,22 @@ fn decode_row(
     })
 }
 
+/// Deny before submission. Do not disclose or replay an acknowledged
+/// mutation whose authority was lost while the native write ran.
+fn submit_while(
+    allowed: &dyn Fn() -> bool,
+    write: impl FnOnce() -> Result<u64, Error>,
+) -> Result<u64, Error> {
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    let result = write()?;
+    if !allowed() {
+        return Err(Error::MutationUnknown);
+    }
+    Ok(result)
+}
+
 // Each call observes authorization immediately before and after native I/O.
 // The closure boundary also permits testing expiry without a network listener.
 fn guarded_lookup<T>(
