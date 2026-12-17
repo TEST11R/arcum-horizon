@@ -44,6 +44,7 @@ if [ -n "${SSDB_SOURCE:-}" ]; then
     mkdir -p "$dir/store/src"
     cp "$root/crates/horizon-store/src/"*.rs "$dir/store/src/"
     cp -R "$root/crates/horizon-store/src/nonce" "$dir/store/src/"
+    cp -R "$root/crates/horizon-store/src/worker_approval" "$dir/store/src/"
     cat > "$dir/store/Cargo.toml" <<STORE
 [workspace]
 [package]
