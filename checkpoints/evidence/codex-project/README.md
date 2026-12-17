@@ -821,3 +821,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: retain Central's additional checks when integrating the real AMF contract. Qualify issuer-owned application key provenance and live authorization independently. Continue H01–H11 without replaying unknown mutations or bypassing upstream release gates. Formal acceptance 0/11.
+
+## Offline native zone schema type inspection
+
+Canonical parent `4deecbd03279f23e46413c861e0e82a4ff9fcce3`, fixture commit `f27f1366a7ba303d6472d9a28cebd4ac148d1725`. The pinned SSDB-GRID engine `c79369139058319d808599322df94fa7bd1aa439` inspects the physical schema of a disposable zone table: three unique, non-null text columns followed by non-null integer and boolean columns. A second disposable table has the same five-column width but a bytes fourth column; the inspection distinguishes its type. This verifies the offline fixtures' native schema, not live schema types, Central rejection of the wrong type, or authorization for migration or cutover. The client descriptor exposes only the count, which cannot establish types.
+
+Commands from the repository root after `source /workspace/env`, exit 0:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs`.
+- `HZ_EXACT_SCHEMA=1 sh scripts/test-ssdb-catalogue.sh --schema-only` — 91 store tests and the physical schema fixture passed.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 91 store tests and four isolated native engine fixtures passed.
+- `git diff --check` and `git diff --cached --check`.
+
+No listener, deployment or cutover was enabled. Next builder: establish a supported way to verify live column types and qualify actual legacy-to-candidate recovery and read-only auditing without retrying uncertain writes. Formal acceptance remains 0/11.

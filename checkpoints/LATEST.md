@@ -18,3 +18,5 @@ Codex pinned Auth key-binding source inspection is in [the project evidence](evi
 Codex pinned AMF parser compatibility evidence is in [the project evidence](evidence/codex-project/README.md#pinned-amf-parser-compatibility). Canonical checkpoint remains HZ-216.
 
 Codex AMF invocation-shape evidence is in [the project evidence](evidence/codex-project/README.md#pinned-amf-invocation-and-central-intent-shape). Canonical checkpoint remains HZ-216.
+
+Codex offline native zone schema inspection is in [the project evidence](evidence/codex-project/README.md#offline-native-zone-schema-type-inspection). Canonical checkpoint remains HZ-216.
