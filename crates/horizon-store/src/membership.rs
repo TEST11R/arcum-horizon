@@ -1,11 +1,16 @@
 //! A single exact native Match, projecting names only. No app prefix scans,
 //! in-memory side index, or parallel table competing for authority.
-use super::{membership_key, read_error, Error, Store};
-use horizon_core::catalogue::{AppKey, Name};
+use super::{decode_row, membership_key, read_error, request_id, Error, Store, Stored};
+use horizon_core::catalogue::{AppKey, Name, ServiceKey};
 use libssdb::client::{Compare, Filter, MatchRow, Scalar, ScalarRef};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
+    sync::Arc,
+};
 
 const PROJECTION: [u8; 3] = [0, 5, 6];
+const MANIFEST_PROJECTION: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
 const DISCRIMINATOR: u8 = 6;
 pub const MAX_MEMBERS: u16 = 32;
 
@@ -37,6 +42,95 @@ impl Store {
             .map_err(read_error)?;
         decode_members(&scope, &rows)
     }
+    /// One exact Match for full active manifests. The result is scoped to
+    /// one app and the operator's enrolled visibility, never a zone scan.
+    pub fn read_membership_manifests_while(
+        &self,
+        id: [u8; 16],
+        app: &AppKey,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Vec<Stored>, Error> {
+        let scope = membership_key(&self.tenant, app)?;
+        if !self.membership_layout {
+            return Err(Error::Schema);
+        }
+        request_id(id)?;
+        observe_manifests(self.origin.clone(), app, &scope, allowed, || {
+            self.session
+                .select(
+                    id,
+                    &MANIFEST_PROJECTION,
+                    Filter {
+                        column: DISCRIMINATOR,
+                        compare: Compare::Equal,
+                        value: ScalarRef::Text(&scope),
+                    },
+                    MAX_MEMBERS + 1,
+                )
+                .map_err(read_error)
+        })
+    }
+}
+
+fn observe_manifests(
+    origin: Arc<()>,
+    app: &AppKey,
+    scope: &str,
+    allowed: &dyn Fn() -> bool,
+    select: impl FnOnce() -> Result<Vec<MatchRow>, Error>,
+) -> Result<Vec<Stored>, Error> {
+    let check = || {
+        if allowed() {
+            Ok(())
+        } else {
+            Err(Error::Rejected)
+        }
+    };
+    check()?;
+    let rows = select();
+    check()?;
+    let decoded = rows.and_then(|rows| decode_manifests(origin, app, scope, &rows));
+    check()?;
+    decoded
+}
+
+fn decode_manifests(
+    origin: Arc<()>,
+    app: &AppKey,
+    scope: &str,
+    rows: &[MatchRow],
+) -> Result<Vec<Stored>, Error> {
+    if rows.len() > usize::from(MAX_MEMBERS) {
+        return Err(Error::Rejected);
+    }
+    let mut manifests = BTreeMap::new();
+    let mut row_ids = BTreeSet::new();
+    for entry in rows {
+        let row = NonZeroU64::new(entry.row).ok_or(Error::UnexpectedReply)?;
+        if !row_ids.insert(row) {
+            return Err(Error::UnexpectedReply);
+        }
+        let Some((Scalar::Text(discriminator), fields)) = entry.values.split_last() else {
+            return Err(Error::Schema);
+        };
+        if discriminator != scope {
+            return Err(Error::Scope);
+        }
+        let Some(Scalar::Text(exact)) = fields.first() else {
+            return Err(Error::Schema);
+        };
+        let name = Name::parse(exact.strip_prefix(scope).ok_or(Error::Scope)?)
+            .map_err(|_| Error::UnexpectedReply)?;
+        let key = ServiceKey {
+            app: app.clone(),
+            service: name.clone(),
+        };
+        let record = decode_row(origin.clone(), &key, exact, row, entry.version, fields)?;
+        if !record.active() || manifests.insert(name, record).is_some() {
+            return Err(Error::UnexpectedReply);
+        }
+    }
+    Ok(manifests.into_values().collect())
 }
 
 fn decode_members(scope: &str, rows: &[MatchRow]) -> Result<Vec<Name>, Error> {
@@ -83,6 +177,91 @@ mod tests {
                 Scalar::Boolean(active),
                 Scalar::Text(discriminator.into()),
             ],
+        }
+    }
+
+    fn app() -> AppKey {
+        use horizon_core::catalogue::ZoneKey;
+        let name = |v| Name::parse(v).unwrap();
+        AppKey {
+            zone: ZoneKey {
+                tenant: name("a"),
+                zone: name("eu"),
+            },
+            app: name("shop"),
+            deployment: name("live"),
+        }
+    }
+
+    fn manifest_row(id: u64, key: &str) -> MatchRow {
+        use super::super::{encode_operations, Manifest};
+        use horizon_core::{advisory::OperationName, catalogue::Protocol};
+        let manifest = Manifest {
+            protocol: Protocol::Http,
+            max_payload_bytes: 512,
+            operations: [OperationName::parse("GET /items").unwrap()]
+                .into_iter()
+                .collect(),
+        };
+        MatchRow {
+            row: id,
+            version: 3,
+            values: vec![
+                Scalar::Text(key.into()),
+                Scalar::Integer(4),
+                Scalar::Integer(2),
+                Scalar::Bytes(encode_operations(&manifest).unwrap()),
+                Scalar::Integer(512),
+                Scalar::Boolean(true),
+                Scalar::Text(SCOPE.into()),
+            ],
+        }
+    }
+
+    #[test]
+    fn one_match_keeps_full_manifests_and_refuses_partial_or_foreign_rows() {
+        let app = app();
+        let alpha = manifest_row(1, "a|eu|shop|live|alpha");
+        let beta = manifest_row(2, "a|eu|shop|live|beta");
+        let decode = |rows: &[MatchRow]| decode_manifests(Arc::new(()), &app, SCOPE, rows);
+        let found = decode(&[beta, alpha.clone()]).unwrap();
+        let service = found[0].current_service().unwrap();
+        assert_eq!(service.key.service.as_str(), "alpha");
+        assert_eq!(service.revision, 4);
+        assert_eq!(service.max_payload_bytes, 512);
+        assert_eq!(
+            service.operations.iter().next().unwrap().as_str(),
+            "GET /items"
+        );
+        assert!(decode(&[alpha.clone(), alpha.clone()]).is_err());
+        let mut invalid = alpha.clone();
+        invalid.version = 0;
+        assert!(decode(&[invalid]).is_err());
+        let mut inactive = alpha;
+        inactive.values[5] = Scalar::Boolean(false);
+        assert!(decode(&[inactive]).is_err());
+        assert_eq!(
+            decode(&[manifest_row(1, "a|eu|shop|other|alpha")]),
+            Err(Error::Scope)
+        );
+        let overflow = (1..=u64::from(MAX_MEMBERS) + 1)
+            .map(|id| manifest_row(id, &format!("{SCOPE}s{id}")))
+            .collect::<Vec<_>>();
+        assert_eq!(decode(&overflow), Err(Error::Rejected));
+    }
+
+    #[test]
+    fn a_revoked_match_reveals_neither_catalogue_nor_error() {
+        let allowed = std::cell::Cell::new(true);
+        for reply in [Ok(Vec::new()), Err(Error::Unavailable)] {
+            allowed.set(true);
+            assert_eq!(
+                observe_manifests(Arc::new(()), &app(), SCOPE, &|| allowed.get(), || {
+                    allowed.set(false);
+                    reply
+                }),
+                Err(Error::Rejected)
+            );
         }
     }
 
