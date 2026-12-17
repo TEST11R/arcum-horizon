@@ -860,3 +860,17 @@ Commands from the repository root after `source /workspace/env`, exit 0:
 - `git diff --check`.
 
 Next builder: qualify issuer-owned key provenance and real independently authorized receipt readback; distinguish observed terminal state from proof of a particular request, and never replay uncertain writes. Continue H01–H11 under existing upstream and sandbox gates. Formal acceptance remains 0/11.
+
+## Workforce reconciliation request ID separation
+
+Canonical parent `0775606077d775b0a78a0f7ea2352498474e39d6`. The workforce receipt reconciliation API now requires the retained original attempt IDs: nine operation IDs for revocation, and those plus four placement IDs for assignment. It rejects zero or duplicated IDs across the original and two new read IDs before authorization or native I/O. Tests cover a distinct pair, aliasing every original assignment ID, duplicate read IDs and a zero read ID. This changes the Rust API; callers must retain and supply the actual original IDs, which the value itself cannot authenticate. The ordinary authorized historical receipt read remains independent of a particular uncertain attempt. This does not prove live readback or attribute an observed revocation to a particular request, and introduces no retry.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` and `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml -- --check`.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 28 passed.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --all-targets --locked --offline -- -D warnings`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 136 Central library tests passed, 3 ignored, CLI and selected fixtures passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: integrate reliable retention of original IDs with real separately authorized readback and qualify issuer key provenance, Mini handoff, and live native behavior. Keep uncertain outcomes unresolved without replay, and preserve sandbox and upstream release gates. Formal acceptance remains 0/11.

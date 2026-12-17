@@ -288,14 +288,47 @@ fn classify_receipt(receipt: Option<Receipt>) -> Reconciliation {
     }
 }
 
+/// IDs retained by the caller from the original uncertain attempt.
+/// This value cannot authenticate its own history.
+pub enum OriginalAttempt<'a> {
+    Assignment {
+        operation: &'a [[u8; 16]; 9],
+        placement: &'a [[u8; 16]; 4],
+    },
+    Revocation {
+        operation: &'a [[u8; 16]; 9],
+    },
+}
+
+fn validate_reconciliation_ids(
+    ids: &[[u8; 16]; 2],
+    original: OriginalAttempt<'_>,
+) -> Result<(), Error> {
+    let (operation, placement): (&[_], &[_]) = match original {
+        OriginalAttempt::Assignment {
+            operation,
+            placement,
+        } => (operation, placement),
+        OriginalAttempt::Revocation { operation } => (operation, &[]),
+    };
+    let all: std::collections::BTreeSet<_> = ids.iter().chain(operation).chain(placement).collect();
+    if all.contains(&[0; 16]) || all.len() != ids.len() + operation.len() + placement.len() {
+        return Err(Error::InvalidRecord);
+    }
+    Ok(())
+}
+
 /// Uses the same independently authorized read as `receipt`. The result is
 /// historical accounting evidence and grants no permission to dispatch work.
+/// Readback IDs must be distinct from all retained original attempt IDs.
 pub fn reconcile(
     registry: &Registry,
     ids: [[u8; 16]; 2],
+    original: OriginalAttempt<'_>,
     reference: &Reference<'_>,
     credentials: Credentials<'_>,
 ) -> Result<Reconciliation, Error> {
+    validate_reconciliation_ids(&ids, original)?;
     receipt(registry, ids, reference, credentials).map(classify_receipt)
 }
 
@@ -338,6 +371,40 @@ impl Reconciliation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reconciliation_ids_are_distinct_from_the_entire_original_attempt() {
+        let operation = std::array::from_fn(|i| [i as u8 + 1; 16]);
+        let placement = [[10; 16], [11; 16], [12; 16], [13; 16]];
+        let assignment = || OriginalAttempt::Assignment {
+            operation: &operation,
+            placement: &placement,
+        };
+        let revoke = || OriginalAttempt::Revocation {
+            operation: &operation,
+        };
+        assert_eq!(
+            validate_reconciliation_ids(&[[14; 16], [15; 16]], assignment()),
+            Ok(())
+        );
+        assert_eq!(
+            validate_reconciliation_ids(&[[14; 16], [15; 16]], revoke()),
+            Ok(())
+        );
+        for id in operation.iter().chain(&placement) {
+            assert_eq!(
+                validate_reconciliation_ids(&[[14; 16], *id], assignment()),
+                Err(Error::InvalidRecord)
+            );
+        }
+        assert_eq!(
+            validate_reconciliation_ids(&[[14; 16]; 2], revoke()),
+            Err(Error::InvalidRecord)
+        );
+        assert_eq!(
+            validate_reconciliation_ids(&[[0; 16], [14; 16]], revoke()),
+            Err(Error::InvalidRecord)
+        );
+    }
     #[test]
     fn reconciliation_uses_the_original_operation() {
         use Reconciliation::{Recorded, Revoked, Unresolved};
