@@ -109,5 +109,23 @@ pub(crate) mod tests {
         record = fixture(key);
         record.eligible = false;
         assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
+        record = fixture(key);
+        record.binding.intent_nonce = [3; 16];
+        assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
+        record = fixture(key);
+        record.binding.payload_sha256 = [4; 32];
+        assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
+        record = fixture(key);
+        record.binding.scope.destination.zone = Name::parse("other-zone").unwrap();
+        assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
+        record = fixture(key);
+        record.binding.worker = Name::parse("other-worker").unwrap();
+        assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
+        record = fixture(key);
+        record.created_at_seconds += 1;
+        assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
+        record = fixture(key);
+        record.payload_bytes += 1;
+        assert!(verify(&record, stamp, &key, signed.as_ref()).is_err());
     }
 }
