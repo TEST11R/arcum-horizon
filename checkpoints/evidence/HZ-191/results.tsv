@@ -1,0 +1,6 @@
+check	exit	observation
+sh scripts/test-ssdb-catalogue.sh --schema-only	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	test result: ok. 84 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+evidence-2	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-3	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-4	0	HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving or application-row operations)

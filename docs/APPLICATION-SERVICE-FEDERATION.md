@@ -443,3 +443,22 @@ fixture environment. This runs the Central tests, package checks and
 Clippy, then exits before the loopback TLS contract. With the verified
 SSDB executable it also exercises disposable Auth descriptor isolation.
 The default invocation still includes the TLS contract.
+
+
+## Regional advisory uses the original native intent
+
+Before contacting Arcum Auth, Central checks that the supplied active policy
+stamp belongs to the exact destination and enrolled libssdb fence session.
+The Auth resource remains bound to the original app, principal, request,
+nonce and policy stamp. Under that grant, Central reads the immutable
+`horizon-intents` record using distinct native IDs, verifies the full scope
+and application key again, and evaluates the v3.7 advisory. A caller cannot
+supply a replacement intent through the policy projection.
+
+The same-table policy and nonce CAS is still required. Publishing a policy
+stamp may be guarded by independent producer authority at submit time and
+after the reply; losing that authority after a successful native mutation
+reports an unknown outcome. Read back with fresh IDs; do not retry a write
+or convert a historical receipt into a grant. The producer must provide the
+complete authoritative zone policy; neither a request projection nor an
+offline descriptor closes that integration or enables routing.

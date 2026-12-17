@@ -258,18 +258,35 @@ impl Fence {
         current: &Snapshot,
         authoritative_digest: Option<[u8; 32]>,
     ) -> Result<u64, Error> {
+        self.publish_while(id, current, &current.zone, authoritative_digest, &|| true)
+    }
+
+    /// Publish only if the independent producer still controls this exact
+    /// destination. A loss of authority after an acknowledged CAS makes the
+    /// outcome unknown to the caller; reconcile by a fresh guarded read.
+    pub fn publish_while(
+        &self,
+        id: [u8; 16],
+        current: &Snapshot,
+        destination: &ZoneKey,
+        authoritative_digest: Option<[u8; 32]>,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<u64, Error> {
         request_id(id)?;
-        ensure_origin(&self.origin, &current.origin)?;
-        let key = policy_key(&self.tenant, &current.zone)?;
-        let next = successor(current.policy, authoritative_digest)?;
-        mutation(self.session.submit(
-            id,
-            &Operation::Update {
-                row: current.row.get(),
-                version: current.row_version.get(),
-                values: &policy_fields(&key, &next)?,
-            },
-        ))
+        let previous = update_base(&self.origin, current, destination)?;
+        let key = policy_key(&self.tenant, destination)?;
+        let next = successor(previous, authoritative_digest)?;
+        let values = policy_fields(&key, &next)?;
+        submit_while(allowed, || {
+            mutation(self.session.submit(
+                id,
+                &Operation::Update {
+                    row: current.row.get(),
+                    version: current.row_version.get(),
+                    values: &values,
+                },
+            ))
+        })
     }
 
     /// Record the result of a trusted policy evaluation *if* the exact active
@@ -456,13 +473,25 @@ fn successor(current: PolicyValue, digest: Option<[u8; 32]>) -> Result<PolicyVal
     Ok(PolicyValue { stamp, active })
 }
 
+fn update_base(
+    origin: &Arc<()>,
+    snapshot: &Snapshot,
+    destination: &ZoneKey,
+) -> Result<PolicyValue, Error> {
+    ensure_origin(origin, &snapshot.origin)?;
+    if &snapshot.zone != destination {
+        return Err(Error::Scope);
+    }
+    Ok(snapshot.policy)
+}
+
 fn check_binding(
     origin: &Arc<()>,
     current: &Snapshot,
     used: PolicyStamp,
     zone: &ZoneKey,
 ) -> Result<(), Error> {
-    ensure_origin(origin, &current.origin)?;
+    update_base(origin, current, zone)?;
     check(current, used, zone)
 }
 
@@ -600,6 +629,57 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_publication_cannot_cross_destination_or_release_after_revocation() {
+        let zone = ZoneKey {
+            tenant: Name::parse("tenant").unwrap(),
+            zone: Name::parse("east").unwrap(),
+        };
+        let origin = Arc::new(());
+        let policy = PolicyValue {
+            stamp: PolicyStamp {
+                revision: NonZeroU64::MIN,
+                fingerprint: [0; 32],
+            },
+            active: false,
+        };
+        let snapshot = Snapshot {
+            origin: origin.clone(),
+            zone: zone.clone(),
+            row: NonZeroU64::MIN,
+            row_version: NonZeroU64::MIN,
+            policy,
+        };
+        let other = ZoneKey {
+            zone: Name::parse("west").unwrap(),
+            ..zone.clone()
+        };
+        assert_eq!(update_base(&origin, &snapshot, &other), Err(Error::Scope));
+        assert!(update_base(&Arc::new(()), &snapshot, &zone).is_err());
+        let active = successor(
+            update_base(&origin, &snapshot, &zone).unwrap(),
+            Some([7; 32]),
+        )
+        .unwrap();
+        assert!(active.active);
+        assert_eq!(active.stamp.revision.get(), 2);
+
+        let live = std::cell::Cell::new(false);
+        let allowed = || live.get();
+        assert_eq!(
+            submit_while(&allowed, || panic!("publish with revoked authority")),
+            Err(Error::Rejected)
+        );
+        live.set(true);
+        assert_eq!(
+            submit_while(&allowed, || {
+                live.set(false);
+                Ok(8)
+            }),
+            Err(Error::MutationUnknown)
+        );
+    }
 
     #[test]
     fn policy_and_receipt_decoders_cannot_disclose_a_result_after_authority_loss() {
