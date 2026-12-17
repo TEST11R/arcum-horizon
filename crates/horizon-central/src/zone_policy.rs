@@ -1,6 +1,6 @@
 //! Content commitment for a producer's full zone policy, not request input.
 //! A digest is not producer identity, freshness, or an execution grant.
-use crate::regional_advisory::PolicyProjection;
+use crate::{regional_advisory::PolicyProjection, zone_catalogue::CatalogueEvidence};
 use horizon_core::{
     advisory::{
         CurrentGrant, CurrentService, CurrentWorker, IntentBinding, OperationName, OperationScope,
@@ -206,6 +206,39 @@ impl ZonePolicy {
 
     pub fn destination(&self) -> &ZoneKey {
         &self.destination
+    }
+
+    /// Compare the policy's exact application coverage and service contents
+    /// with real, session-bound native observations. This does not authenticate
+    /// app enumeration or assert an atomic whole-zone revision.
+    pub fn matches_catalogue(&self, evidence: &CatalogueEvidence<'_>) -> bool {
+        self.matches_coverage(evidence.tenant(), evidence.apps().map(|(app, _)| app))
+            && self.matches_services(evidence.apps().flat_map(|(_, records)| records.services()))
+    }
+
+    fn matches_coverage<'a>(&self, tenant: &Name, apps: impl Iterator<Item = &'a AppKey>) -> bool {
+        &self.destination.tenant == tenant && self.apps.keys().eq(apps)
+    }
+
+    fn matches_services<'a>(&self, observed: impl Iterator<Item = CurrentService<'a>>) -> bool {
+        let expected = self.services.values().map(|row| {
+            (
+                &row.key,
+                row.protocol,
+                &row.operations,
+                row.revision,
+                row.max_payload_bytes,
+            )
+        });
+        expected.eq(observed.map(|row| {
+            (
+                row.key,
+                row.protocol,
+                row.operations,
+                row.revision,
+                row.max_payload_bytes,
+            )
+        }))
     }
 
     /// Every fact, including inactive entries and unrelated applications, is
@@ -540,6 +573,43 @@ mod tests {
                 ready: true,
             }],
         }
+    }
+
+    #[test]
+    fn signed_catalogue_comparison_rejects_missing_apps_or_changed_services() {
+        let source = fixture();
+        let service = &source.services[0];
+        let (key, operations, protocol, revision, max_payload_bytes) = (
+            &service.key,
+            &service.operations,
+            service.protocol,
+            service.revision,
+            service.max_payload_bytes,
+        );
+        let policy = ZonePolicy::new(fixture()).unwrap();
+        let mut apps = source.apps.iter().map(|fact| &fact.app).collect::<Vec<_>>();
+        apps.sort();
+        assert!(policy.matches_coverage(&source.destination.tenant, apps.iter().copied()));
+        assert!(!policy.matches_coverage(&source.destination.tenant, apps.iter().take(1).copied()));
+        assert!(!policy.matches_coverage(&name("foreign"), apps.iter().copied()));
+        let current = || CurrentService {
+            key,
+            operations,
+            protocol,
+            revision,
+            max_payload_bytes,
+        };
+        assert!(policy.matches_services(std::iter::once(current())));
+        assert!(!policy.matches_services(std::iter::empty()));
+        assert!(!policy.matches_services([current(), current()].into_iter()));
+        assert!(!policy.matches_services(std::iter::once(CurrentService {
+            revision: revision + 1,
+            ..current()
+        })));
+        assert!(!policy.matches_services(std::iter::once(CurrentService {
+            max_payload_bytes: max_payload_bytes + 1,
+            ..current()
+        })));
     }
 
     #[test]

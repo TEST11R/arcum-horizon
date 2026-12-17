@@ -1,0 +1,20 @@
+check	exit	observation
+{ sh scripts/test-ssdb-catalogue.sh --schema-only && AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only; }	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	test result: ok. 88 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+evidence-2	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-3	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-4	0	HZ-CATALOGUE-SCHEMA-ONLY-PASS (no serving or application-row operations)
+evidence-5	0	test result: ok. 126 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 5.54s
+evidence-6	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-7	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-8	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-9	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 128 filtered out; finished in 0.01s
+evidence-10	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+evidence-11	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-12	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-13	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 128 filtered out; finished in 0.21s
+evidence-14	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+evidence-15	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-16	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-17	0	    Checking horizon-central v0.1.0 (/tmp/hz-central.NyuhRHuH)
+evidence-18	0	HZ-CENTRAL-OFFLINE-PASS (no TLS listener or live data path)
