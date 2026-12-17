@@ -767,3 +767,18 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: qualify issuer policy and independent application key provenance and exercise live exact/conflicting/missing readback in an authorized lab. Continue H01–H11 without replaying uncertain writes or bypassing upstream gates. Formal acceptance 0/11.
+
+## Pinned Mini and AMF application key provenance inspection
+
+Canonical source `8dcdd2491f16284eca46cbed708852218b947cc1`. Inspected Mini `2366bee760597e47dd683b11d387522b5d18d7a5` contracts and AMF adapter, and AMF `a71d5aa57d01c752aba6074050e9cb1c13415643` contracts, guard and Auth MCP adapter. The AMF adapter explicitly delegates token verification to Arcum Auth and does not define signing-key discovery. The inspected normalized claim and invocation structures do not provide an application intent verification key. Mini's inspected guard wrapper is a laboratory adapter and its membership metadata does not confer a grant. This is source inspection, not proof that no other upstream mechanism exists, a real Auth decision, an issuer key binding or acceptance. No upstream source was modified or executed.
+
+Commands from repository root, exit 0:
+
+- `git clone --no-checkout https://github.com/TEST11R/arcum-amf.git /workspace/amf-reference`.
+- `git -C /workspace/amf-reference rev-parse a71d5aa57d01c752aba6074050e9cb1c13415643^{commit}` — exact pin.
+- `git -C /workspace/mini rev-parse HEAD` — `2366bee760597e47dd683b11d387522b5d18d7a5`.
+- `git -C /workspace/amf-reference show a71d5aa57d01c752aba6074050e9cb1c13415643:crates/amf-core/src/arcum_auth_mcp.rs | sha256sum` — `6d87ce445e01a05070fe82edec66b683282b7a19c663e24e63c3e3ebd538bb4f`.
+- `sha256sum /workspace/mini/crates/mh-amf/src/lib.rs /workspace/mini/crates/mh-contracts/src/lib.rs` — respectively `c8daac3b14bfcef29063cb31f654d6473d5d487c17a64e96438df1e14084c102` and `d732e825fb62b6d6835ce59680717f0e7aefa033b4cd186826240e750a7628bc`.
+- `git -C /workspace/amf-reference show a71d5aa57d01c752aba6074050e9cb1c13415643:crates/amf-contracts/src/lib.rs` and `git -C /workspace/amf-reference show a71d5aa57d01c752aba6074050e9cb1c13415643:crates/amf-guard/src/lib.rs` — inspected exact sources.
+
+Next builder: identify or qualify the issuer-owned application key binding independently; do not substitute introspection status, metadata or a caller-provided key. Continue independent H01–H11 work under the existing sandbox and upstream gates. Formal acceptance 0/11.

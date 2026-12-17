@@ -533,3 +533,19 @@ request IDs. A missing observation remains unresolved because an in-flight
 insert may still commit. A successful historical read neither establishes
 application key provenance nor permits a write or dispatch. The issuer must
 independently provision and qualify the read scope before a real exchange.
+
+### Pinned Mini and AMF identity boundary
+
+Mini `2366bee760597e47dd683b11d387522b5d18d7a5` exposes descriptive
+identity kinds and a laboratory wrapper around AMF's durable guard. Its
+membership and catalogue records do not establish application signing-key
+ownership. The pinned AMF `a71d5aa57d01c752aba6074050e9cb1c13415643`
+`arcum_auth_mcp` contract delegates token verification and normalized claims
+to the independent Arcum Auth authority. It expressly does not define a
+signing-key discovery mechanism. Its `VerifiedArcumAuthClaims` structure
+contains principal, tenant, audience and scope data but no application intent
+verification key. Its `InvocationScope` binds tenant, caller, service,
+operation, payload digest, expiry, nonce and policy revision, but does not
+supply an independently verified application signing key. These inspected
+interfaces cannot alone establish the key provenance required by the intent
+writer. A separately qualified issuer-owned binding is still required.
