@@ -148,6 +148,17 @@ pub struct AssignmentAttempt<'a> {
     pub placement: &'a placement::PlacementChecks<'a>,
 }
 
+impl AssignmentAttempt<'_> {
+    /// Capture before submission. This does not persist the snapshot or prove
+    /// that submission occurred.
+    pub fn original_ids(&self) -> OriginalAttemptSnapshot {
+        OriginalAttemptSnapshot::Assignment {
+            operation: self.operation.ids,
+            placement: self.placement.ids,
+        }
+    }
+}
+
 pub fn assign(
     registry: &Registry,
     checked: AssignmentAttempt<'_>,
@@ -298,6 +309,39 @@ pub enum OriginalAttempt<'a> {
     Revocation {
         operation: &'a [[u8; 16]; 9],
     },
+}
+
+/// Caller-retained request IDs for readback, without credentials or authority.
+pub enum OriginalAttemptSnapshot {
+    Assignment {
+        operation: [[u8; 16]; 9],
+        placement: [[u8; 16]; 4],
+    },
+    Revocation {
+        operation: [[u8; 16]; 9],
+    },
+}
+
+impl OriginalAttemptSnapshot {
+    /// Capture the IDs before moving a revocation attempt into `revoke`.
+    pub fn revocation(attempt: &Attempt) -> Self {
+        Self::Revocation {
+            operation: attempt.ids,
+        }
+    }
+
+    pub fn as_original(&self) -> OriginalAttempt<'_> {
+        match self {
+            Self::Assignment {
+                operation,
+                placement,
+            } => OriginalAttempt::Assignment {
+                operation,
+                placement,
+            },
+            Self::Revocation { operation } => OriginalAttempt::Revocation { operation },
+        }
+    }
 }
 
 fn validate_reconciliation_ids(

@@ -185,6 +185,17 @@ pub struct EnrollmentAttempt<'a> {
     pub placement: &'a placement::PlacementChecks<'a>,
 }
 
+impl EnrollmentAttempt<'_> {
+    /// Capture before submission; persistence and provenance remain the
+    /// caller's responsibility.
+    pub fn original_ids(&self) -> OriginalPlacedAttempt<1> {
+        OriginalPlacedAttempt {
+            operation: [self.id],
+            placement: self.placement.ids,
+        }
+    }
+}
+
 /// Enroll one exact worker identity under an independent Auth decision.
 /// The row is operator-reserved, enrollment is an insert, and an uncertain
 /// result must be reconciled through a fresh read rather than replayed. Package
@@ -246,6 +257,16 @@ fn classify_enrollment(
 pub struct OriginalPlacedAttempt<const N: usize> {
     pub operation: [[u8; 16]; N],
     pub placement: [[u8; 16]; 4],
+}
+
+impl OriginalPlacedAttempt<3> {
+    /// Capture the IDs passed to one heartbeat record call before submission.
+    pub fn heartbeat(operation: [[u8; 16]; 3], placement: &placement::PlacementChecks<'_>) -> Self {
+        Self {
+            operation,
+            placement: placement.ids,
+        }
+    }
 }
 
 fn fresh_read_ids(

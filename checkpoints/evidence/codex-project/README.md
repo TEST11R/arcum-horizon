@@ -945,3 +945,17 @@ Commands from repository root after `source /workspace/env`:
 - `sha256sum scripts/fixtures/mini_amf_guard.lock`, `git diff --check` and `git diff --cached --check` — exit 0.
 
 Next builder: qualify the independently authenticated Central-to-Mini field binding, issuer key provenance, live revocation and persistent SSDB under permitted lab conditions. Preserve unknown-write and upstream release gates. Formal acceptance remains 0/11.
+
+## Workforce attempt ID capture
+
+Canonical parent `ba3d3e088f8f71e48cbd5f933cf6c05048d792ae`. Assignment and enrollment attempts now expose a snapshot of their operation and placement IDs before they are moved into a write; revocation and heartbeat have capture helpers for the IDs passed to their operations. Assignment and revocation snapshots can be borrowed by the existing independently authorized receipt reconciliation API. These values carry no authority, do not prove submission and are not durable; callers must retain the correct snapshot across an uncertain result. Retirement IDs are already a copyable fixed array. No mutation, retry or execution permission is introduced.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml`.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 29 passed.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --all-targets --locked --offline -- -D warnings`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 137 Central library tests passed, 3 ignored, CLI and selected fixtures passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: wire reliable, protected retention of the actual snapshots to real separately authorized readback, and qualify issuer key provenance, Mini handoff and persistent native behavior. Do not replay uncertain writes or bypass sandbox and upstream release gates. Formal acceptance remains 0/11.
