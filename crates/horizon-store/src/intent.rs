@@ -25,11 +25,61 @@ pub struct Intents {
     session: Session,
 }
 
+/// Read-only convergence evidence. Absence does not prove an in-flight
+/// insert could not commit, and no state authorizes resubmission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IntentObservation {
+    NotObserved,
+    Exact,
+    Conflicting,
+}
+
 impl Intents {
     /// Open an operator-provisioned private enrollment for this tenant.
     pub fn open(tenant: Name, endpoint: impl AsRef<Path>) -> Result<Self, Error> {
         let session = open_private_table(endpoint, TABLE, SCHEMA.len())?;
         Ok(Self { tenant, session })
+    }
+
+    /// Check the native enrollment's tenant before sending Auth proofs or
+    /// starting native I/O. This validates encoded identity, not authority.
+    pub fn check_record_scope(&self, record: &RecordedIntent) -> Result<(), Error> {
+        let b = &record.binding;
+        let index = key(&self.tenant, &b.scope.service.app, b.intent_nonce)?;
+        if self.tenant != b.scope.destination.tenant {
+            return Err(Error::Scope);
+        }
+        encode(&index, record)?;
+        Ok(())
+    }
+
+    /// Reconcile an uncertain insert with fresh, disjoint read IDs and an
+    /// independent trusted read authority. No native mutation takes place.
+    pub fn reconcile_while(
+        &self,
+        submission_id: [u8; 16],
+        read_ids_pair: [[u8; 16]; 2],
+        expected: &RecordedIntent,
+        can_read: &dyn Fn() -> bool,
+    ) -> Result<IntentObservation, Error> {
+        request_id(submission_id)?;
+        read_ids(read_ids_pair[0], read_ids_pair[1])?;
+        if read_ids_pair.contains(&submission_id) {
+            return Err(Error::Rejected);
+        }
+        self.check_record_scope(expected)?;
+        let observed = self.load_while(
+            read_ids_pair[0],
+            read_ids_pair[1],
+            &expected.binding.scope.service.app,
+            expected.binding.intent_nonce,
+            can_read,
+        )?;
+        let result = compare_original_intent(expected, observed.as_ref());
+        if !can_read() {
+            return Err(Error::Rejected);
+        }
+        result
     }
 
     /// Write a previously authenticated app intent. The exact application
@@ -123,6 +173,20 @@ impl Intents {
             },
         )
     }
+}
+
+fn compare_original_intent(
+    expected: &RecordedIntent,
+    actual: Option<&RecordedIntent>,
+) -> Result<IntentObservation, Error> {
+    let Some(actual) = actual else {
+        return Ok(IntentObservation::NotObserved);
+    };
+    Ok(if intent_digest(expected)? == intent_digest(actual)? {
+        IntentObservation::Exact
+    } else {
+        IntentObservation::Conflicting
+    })
 }
 
 fn key(tenant: &Name, app: &AppKey, nonce: [u8; 16]) -> Result<String, Error> {
@@ -337,6 +401,31 @@ mod tests {
                 ScalarRef::Null => Scalar::Null,
             })
             .collect()
+    }
+
+    #[test]
+    fn uncertain_intent_observation_never_confuses_absence_or_conflict_with_exact() {
+        let expected = recorded();
+        let mut after = recorded();
+        assert_eq!(
+            compare_original_intent(&expected, None),
+            Ok(IntentObservation::NotObserved)
+        );
+        assert_eq!(
+            compare_original_intent(&expected, Some(&after)),
+            Ok(IntentObservation::Exact)
+        );
+        after.binding.workflow_revision += 1;
+        assert_eq!(
+            compare_original_intent(&expected, Some(&after)),
+            Ok(IntentObservation::Conflicting)
+        );
+        after = recorded();
+        after.eligible = !expected.eligible;
+        assert_eq!(
+            compare_original_intent(&expected, Some(&after)),
+            Ok(IntentObservation::Conflicting)
+        );
     }
 
     #[test]

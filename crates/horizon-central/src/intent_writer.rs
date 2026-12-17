@@ -82,6 +82,9 @@ impl<'a> IntentWriter<'a> {
                     .chain(attempt.policy_read_ids.into_iter().flatten()),
             )
             .map_err(Error::Store)?;
+        self.intents
+            .check_record_scope(intent)
+            .map_err(Error::Store)?;
         let start = (authorization.clock)().ok_or(Error::Inactive)?;
         let expires = intent.expires_before().map_err(|_| Error::Inactive)?;
         let clock =

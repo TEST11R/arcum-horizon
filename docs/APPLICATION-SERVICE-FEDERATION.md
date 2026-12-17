@@ -514,3 +514,13 @@ signature that commits to the exact pair of Arcum Auth proofs. Neither
 signature creates an Auth permission, native write authorization, transport
 credential or dispatch path. Live application key provenance and Mini
 connectivity must be qualified separately.
+
+
+The standalone intent writer requires a dedicated Arcum Auth action and an
+exact signed application subject before it can attempt an insert. The
+operator supplies the independent native registry and policy fence. Their
+placement and business stamp are observed immediately before and after the
+insert; this is not atomic across tables. Loss of either observation after a
+native acknowledgement leaves an unknown result. Reconciliation is an
+independently authorized read with fresh request IDs and reports exact,
+conflicting, or not observed. No result permits automatic resubmission.
