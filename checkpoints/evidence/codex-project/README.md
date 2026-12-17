@@ -797,3 +797,15 @@ Commands from repository root, all exit 0:
 - `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/protocols.rs` and `git -C /workspace/auth-reference show 92272950898602ae463ea1f7c25468e409ca6694:crates/arcum-core/src/authority/bulk.rs` — inspected exact sources.
 
 Next builder: identify and qualify an issuer-owned application intent key binding and live scope/revocation policy; do not substitute token possession or authority keys. Continue independent H01–H11 work under the sandbox and upstream gates. Formal acceptance 0/11.
+
+## Pinned AMF parser compatibility
+
+Canonical parent `b6c12d8e202d34914ac93d49c09f4a862beeb72f`, implementation `0d0bbdeb9cb9e592f2a98ce5c5d6b5721f344f31`. A disposable offline fixture tests Central's `Name` and `OperationName` against `amf-contracts::Identifier` at AMF `a71d5aa57d01c752aba6074050e9cb1c13415643`, the exact Mini pin. It covers all ASCII characters in selected positions, empty and maximum-length boundaries, and selected Unicode and HTTP values. Both tests passed. This is bounded parser compatibility, not exhaustive language equivalence, live AMF execution, issuer key provenance or authorization. A temporary Cargo lockfile is generated offline from the local registry cache; no production dependency pins were changed.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 scripts/fixtures/amf_contract_parity.rs` — 0.
+- `AMF_SOURCE=/workspace/amf-reference sh scripts/test-amf-contract-parity.sh` — initial 101 because test-only imports were visible to strict Clippy. The imports were scoped to tests. Final run 0, two tests and strict Clippy passed, no listener.
+- `git diff --check` — 0.
+
+Next builder: qualify issuer-owned application key provenance and live Auth/native reconciliation, and continue independent H01–H11 gaps. Do not infer an execution grant from parser compatibility or bypass upstream transport gates. Formal acceptance 0/11.

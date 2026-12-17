@@ -558,3 +558,10 @@ application intent signing key. Its PQ statement implementation binds a
 SPIFFE identifier to the authority's ML-DSA-65 key and marks the result
 unqualified. The inspected contracts do not establish the Ed25519 application
 intent key binding. Issuer-owned provenance and live policy remain open.
+
+The offline `scripts/test-amf-contract-parity.sh` fixture compares Central's
+name and operation parsers with AMF's exact pinned `Identifier` contract.
+It covers ASCII character positions, empty and boundary lengths, and selected
+UTF-8 and HTTP examples. It is a bounded compatibility check and does not
+establish transport, issuer identity, authorization or complete language
+parity. The fixture runs the AMF crate in an isolated temporary workspace.
