@@ -87,7 +87,7 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
-cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --locked --offline
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --locked --offline
 # Exercise the real executable. Invalid credentials must fail before any connection.
 status=0
 printf 'placeholder\nidentical\nidentical\n' |
@@ -103,6 +103,12 @@ status=0
 test "$status" -eq 2
 test ! -s "$work/commission.out"
 grep -Fxq 'COMMISSIONING_REQUIRES_LOCAL_TERMINAL' "$work/commission.err"
+status=0
+"$CARGO_TARGET_DIR/debug/horizon-release-sandbox" initialize "$work" invalid 1 invalid \
+    >"$work/release.out" 2>"$work/release.err" || status=$?
+test "$status" -eq 2
+test ! -s "$work/release.out"
+test ! -e "$work/sandbox-selection.record"
 if [ -n "$standalone_sentinel" ]; then
     HZ_STANDALONE_SENTINEL_FIXTURE="$standalone_sentinel" \
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored standalone_sentinel_is_not_a_collector_companion

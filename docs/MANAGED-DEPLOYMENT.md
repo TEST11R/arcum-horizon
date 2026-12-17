@@ -757,3 +757,32 @@ not start either process on reacquisition: use `next` to separately approve
 each start and run fresh probes. `status` only reports reopened-pair evidence
 after both new instances are currently ready. This is an orderly same-release
 restart, not a crash-recovery, database upgrade or rollback guarantee.
+
+### Offline release command
+
+Build `horizon-release-sandbox` for an owner-private disposable directory.
+Supply the pre-verified public signer key, sequence, and manifest SHA-256
+from a separate release record. Keep both input and sandbox directories
+private. The two input ELFs must have owner execute permission; the inert
+staging copies do not. This command copies and verifies files and writes only the sandbox
+selector; it never starts or installs services, changes production, or
+creates release signing keys.
+
+```text
+horizon-release-sandbox stage ROOT SIGNER SEQ DIGEST MANIFEST SIG SSDB AUTH
+horizon-release-sandbox place ROOT SIGNER SEQ DIGEST INERT_DIRECTORY
+horizon-release-sandbox verify-slot ROOT SIGNER SEQ DIGEST
+horizon-release-sandbox initialize ROOT SIGNER SEQ DIGEST
+horizon-release-sandbox inspect ROOT SIGNER
+horizon-release-sandbox select ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION
+horizon-release-sandbox rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE
+```
+
+`stage` returns the inert directory. `place` creates an exact digest slot
+without replacing an existing slot. `initialize` selects a first verified
+slot; later changes need the generation read from `inspect`. Rollback also
+requires an independently approved exact source digest and minimum sequence;
+the target digest is mandatory. An unconfirmed write exits with 4. Run
+`verify-slot` or `inspect` before any further action; do not retry from a
+failed or ambiguous write. Observe the selected signed bytes and compare
+to the expected manifest, not just a filesystem path or exit code.

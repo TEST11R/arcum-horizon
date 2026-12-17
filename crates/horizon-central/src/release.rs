@@ -100,6 +100,11 @@ impl VerifiedRelease {
         self.binding
     }
 
+    /// Compare the verified release with an independently pinned authority.
+    pub fn is_from(&self, pinned_key: &[u8; 32]) -> bool {
+        &self.authority == pinned_key
+    }
+
     pub(crate) fn authority(&self) -> [u8; 32] {
         self.authority
     }
