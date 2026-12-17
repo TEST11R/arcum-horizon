@@ -569,7 +569,7 @@ independently provision and qualify the read scope before a real exchange.
 
 A local application adapter can construct
 `application_submission::ApplicationSubmission` from its operator-wired
-`Catalogue` and `IntentWriter`. Call `submit` with the signed
+`Catalogue`, `IntentWriter` and a dedicated `IntentRecovery` directory. Call `submit` with the signed
 `RecordedIntent`, the exact application payload bytes, the two scoped Auth
 requests (catalogue lookup and intent record, four distinct DPoP proofs),
 the current independently verified signed policy, and the preallocated native
@@ -578,13 +578,22 @@ not from the app's assertion. It checks the exact operation, revision,
 protocol, payload length and digest before asking the existing native
 writer to recheck the signature, grant, policy and placement and insert.
 
-A confirmed result carries the immutable intent digest and the returned native
-version. An uncertain result carries the original attempt IDs and immutable
-digest: keep them with the actual original request in trusted caller custody
-and use the separate authorized readback, not another submit. The adapter
-does not provide durable caller storage, mint credentials, transmit the
-payload, create a worker grant or stand in for Mini's independent admission.
-No separate database or network listener is added.
+Before asking the signed native writer to insert, the adapter creates an
+owner-private recovery file for the exact nonce and syncs the file and
+directory. The file records only the immutable intent digest and original
+native request IDs, not payload bytes, keys, proof headers or tokens.
+An existing or interrupted reservation refuses a new submission. On
+restart, reopen the same directory and pass the exact original request,
+fresh distinct read IDs and independently authorized read credentials to
+`reconcile`. The file is not an authority or proof of a write; an absent
+native row may mean the original operation is still pending. Do not
+resubmit from a missing or uncertain result. Keep the original request
+under trusted caller custody; this API does not retain the payload.
+
+The adapter returns the exact digest and native row version on a
+confirmed insert. It does not mint credentials, create a worker grant,
+transmit the payload, or substitute for Mini's independent admission.
+SSDB-GRID remains authoritative and no listener is added.
 
 ### Pinned Mini and AMF identity boundary
 

@@ -1,7 +1,11 @@
 //! Application-side composition of a scoped catalogue lookup and the native
 //! signed intent writer. Admission here is not a worker or execution grant.
 use crate::{
-    intent_writer::{self, Attempt, Authorization, IntentWriter, OriginalAttemptIds},
+    intent_recovery::IntentRecovery,
+    intent_writer::{
+        self, Attempt, Authorization, HistoricalRead, IntentWriter, OriginalAttemptIds,
+    },
+    zone_catalogue::NativeId,
     zone_policy::VerifiedZonePolicy,
     Catalogue, ReadError,
 };
@@ -10,7 +14,10 @@ use horizon_core::{
     advisory::{OperationSelection, RecordedIntent},
     catalogue::Protocol,
 };
-use horizon_store::{intent::intent_digest, Error as StoreError};
+use horizon_store::{
+    intent::{intent_digest, IntentObservation},
+    Error as StoreError,
+};
 use sha2::{Digest, Sha256};
 
 /// Application bytes are consumed only as evidence of the signed payload
@@ -48,6 +55,7 @@ pub enum Error {
     Unavailable,
     Catalogue(ReadError),
     NotListed,
+    RecoveryUnavailable,
     Writer(intent_writer::Error),
 }
 
@@ -56,11 +64,39 @@ pub enum Error {
 pub struct ApplicationSubmission<'a> {
     catalogue: &'a Catalogue,
     writer: &'a IntentWriter<'a>,
+    recovery: &'a IntentRecovery,
 }
 
 impl<'a> ApplicationSubmission<'a> {
-    pub fn new(catalogue: &'a Catalogue, writer: &'a IntentWriter<'a>) -> Self {
-        Self { catalogue, writer }
+    /// Observe the exact original request after reopening. The local file
+    /// only preserves IDs; it cannot grant access or prove a native write.
+    pub fn reconcile(
+        &self,
+        expected: &RecordedIntent,
+        read_ids: [NativeId; 2],
+        authorization: HistoricalRead<'_>,
+    ) -> Result<IntentObservation, Error> {
+        let digest =
+            intent_digest(expected).map_err(|e| Error::Writer(intent_writer::Error::Store(e)))?;
+        let original = self
+            .recovery
+            .load(expected.binding.intent_nonce, digest)
+            .map_err(|_| Error::RecoveryUnavailable)?;
+        self.writer
+            .reconcile(&original, read_ids, expected, authorization)
+            .map_err(Error::Writer)
+    }
+
+    pub fn new(
+        catalogue: &'a Catalogue,
+        writer: &'a IntentWriter<'a>,
+        recovery: &'a IntentRecovery,
+    ) -> Self {
+        Self {
+            catalogue,
+            writer,
+            recovery,
+        }
     }
 
     /// Admit one exact signed request. The bound issuer subject comes from
@@ -124,6 +160,9 @@ impl<'a> ApplicationSubmission<'a> {
             return Err(Error::NotListed);
         }
         let original_ids = attempt.original_ids();
+        self.recovery
+            .reserve(binding.intent_nonce, immutable_digest, &original_ids)
+            .map_err(|_| Error::RecoveryUnavailable)?;
         let continuing = request.write_authorization.still_authoritative;
         let clock = || clock().filter(|&t| t >= now);
         match self.writer.record(

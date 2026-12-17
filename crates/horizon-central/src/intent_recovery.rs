@@ -1,0 +1,178 @@
+//! A private, append-only local recovery record. Not the authoritative
+//! intent store, a dispatch receipt, an Auth decision or a retry queue.
+use crate::{intent_writer::OriginalAttemptIds, zone_catalogue::NativeId};
+use rustix::fs::{open, openat, Mode, OFlags};
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::{self, Read, Write},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+
+const TAG: &[u8; 8] = b"HZIRCV01";
+const SIZE: usize = 8 + 32 + 11 * 16;
+
+pub struct IntentRecovery {
+    directory: File,
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid private intent recovery record",
+    )
+}
+
+fn private_owner(metadata: &std::fs::Metadata) -> bool {
+    metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o077 == 0
+}
+
+fn name(nonce: NativeId) -> io::Result<String> {
+    if nonce == [0; 16] {
+        return Err(invalid());
+    }
+    let mut name = String::from("intent-");
+    for byte in nonce {
+        use std::fmt::Write as _;
+        write!(name, "{byte:02x}").expect("infallible String write");
+    }
+    Ok(name)
+}
+
+fn record_ids(ids: &OriginalAttemptIds) -> [NativeId; 11] {
+    let [[p1, p2], [p3, p4]] = ids.policy_reads;
+    let [o1, o2] = ids.placement_observation;
+    let [b1, b2] = ids.placement_before;
+    let [a1, a2] = ids.placement_after;
+    [ids.submission, o1, o2, b1, b2, a1, a2, p1, p2, p3, p4]
+}
+
+fn validate(ids: &[NativeId; 11]) -> io::Result<()> {
+    let unique: BTreeSet<_> = ids.iter().copied().collect();
+    if unique.len() != 11 || unique.contains(&[0; 16]) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+impl IntentRecovery {
+    /// Open a dedicated, already-provisioned private directory. Do not share
+    /// it among independently administered applications or treat it as SSDB.
+    pub fn open(directory: &Path) -> io::Result<Self> {
+        if !directory.is_absolute() || directory.canonicalize()? != directory {
+            return Err(invalid());
+        }
+        let directory = File::from(open(
+            directory,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        if !private_owner(&directory.metadata()?) {
+            return Err(invalid());
+        }
+        Ok(Self { directory })
+    }
+
+    /// Write only the immutable digest and original native IDs. Success
+    /// requires file and held-directory synchronization before dispatch.
+    /// An existing, interrupted or uncertain attempt is never overwritten.
+    pub(crate) fn reserve(
+        &self,
+        nonce: NativeId,
+        digest: [u8; 32],
+        ids: &OriginalAttemptIds,
+    ) -> io::Result<()> {
+        let ids = record_ids(ids);
+        validate(&ids)?;
+        let file = openat(
+            &self.directory,
+            name(nonce)?.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?;
+        let mut file = File::from(file);
+        let mut bytes = Vec::with_capacity(SIZE);
+        bytes.extend_from_slice(TAG);
+        bytes.extend_from_slice(&digest);
+        for id in ids {
+            bytes.extend_from_slice(&id);
+        }
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        self.directory.sync_all()
+    }
+
+    pub(crate) fn load(
+        &self,
+        nonce: NativeId,
+        expected_digest: [u8; 32],
+    ) -> io::Result<OriginalAttemptIds> {
+        let file = File::from(openat(
+            &self.directory,
+            name(nonce)?.as_str(),
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || !private_owner(&metadata) || metadata.nlink() != 1 {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::with_capacity(SIZE + 1);
+        file.take((SIZE + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() != SIZE || &bytes[..8] != TAG || bytes[8..40] != expected_digest {
+            return Err(invalid());
+        }
+        let mut ids = [[0; 16]; 11];
+        for (id, chunk) in ids.iter_mut().zip(bytes[40..].chunks_exact(16)) {
+            id.copy_from_slice(chunk);
+        }
+        validate(&ids)?;
+        let [submission, o1, o2, b1, b2, a1, a2, p1, p2, p3, p4] = ids;
+        Ok(OriginalAttemptIds {
+            submission,
+            placement_observation: [o1, o2],
+            placement_before: [b1, b2],
+            placement_after: [a1, a2],
+            policy_reads: [[p1, p2], [p3, p4]],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn reopen_preserves_exact_ids_and_never_replaces_reserved_attempt() {
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(name(random).unwrap());
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        let ids = OriginalAttemptIds {
+            submission: [1; 16],
+            placement_observation: [[2; 16], [3; 16]],
+            placement_before: [[4; 16], [5; 16]],
+            placement_after: [[6; 16], [7; 16]],
+            policy_reads: [[[8; 16], [9; 16]], [[10; 16], [11; 16]]],
+        };
+        let nonce = [13; 16];
+        let digest = [14; 32];
+        IntentRecovery::open(&directory)
+            .unwrap()
+            .reserve(nonce, digest, &ids)
+            .unwrap();
+        let reopened = IntentRecovery::open(&directory).unwrap();
+        assert!(reopened.reserve(nonce, [15; 32], &ids).is_err());
+        assert!(reopened.load(nonce, [15; 32]).is_err());
+        assert_eq!(
+            record_ids(&reopened.load(nonce, digest).unwrap()),
+            record_ids(&ids)
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}

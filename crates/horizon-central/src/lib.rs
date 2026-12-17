@@ -36,6 +36,8 @@ pub mod gateway_manifest;
 #[cfg(target_os = "linux")]
 pub mod gateway_scope;
 #[cfg(target_os = "linux")]
+pub mod intent_recovery;
+#[cfg(target_os = "linux")]
 pub mod intent_signature;
 #[cfg(target_os = "linux")]
 pub mod intent_writer;
