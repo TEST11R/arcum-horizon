@@ -8,6 +8,7 @@ rust-version = "1.88"
 publish = false
 
 [features]
+collector-companion = ["dep:ed25519-dalek", "dep:rustix", "dep:zeroize"]
 native-ledger = ["dep:horizon-store"]
 managed-collector = ["native-ledger", "dep:horizon-central"]
 
@@ -20,6 +21,9 @@ sentinel-verify = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06
 sentinel-collect = { git = "https://github.com/TEST11R/arcum-sentinel", rev = "06ade2e5d9b0849c5ca97ff6c8591ce2f6c27db4" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["zeroize"], optional = true }
+rustix = { version = "=1.1.6", features = ["fs", "process"], optional = true }
+zeroize = { version = "=1.8.2", optional = true }
 horizon-central = { path = "../horizon-central", optional = true }
 
 [[example]]

@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 pub mod collector;
 pub mod collector_io;
+#[cfg(all(target_os = "linux", feature = "collector-companion"))]
+pub mod companion;
 #[cfg(feature = "native-ledger")]
 pub mod durable;
 pub mod gateway_health;

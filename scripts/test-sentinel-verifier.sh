@@ -96,6 +96,16 @@ required-features = ["managed-collector"]
 test = true
 EXAMPLE
 fi
+if [ "$(uname -s)" = Linux ]; then
+    # Test the bounded companion with the same pinned dependencies as its
+    # checked-in manifest. No service, listener or owner key is needed.
+    sed -i '/^\[features\]/a collector-companion = ["dep:ed25519-dalek", "dep:rustix", "dep:zeroize"]' "$dir/Cargo.toml"
+    sed -n '/^ed25519-dalek = /p; /^rustix = /p; /^zeroize = /p' "$root/crates/horizon-sentinel/Cargo.toml" > "$dir/companion-deps"
+    test "$(wc -l < "$dir/companion-deps")" -eq 3
+    sed -i '/^\[dependencies\]/r '"$dir/companion-deps" "$dir/Cargo.toml"
+    features="${features:+$features,}collector-companion"
+    case "$features" in --features=*) ;; *) features="--features=$features";; esac
+fi
 cargo generate-lockfile --manifest-path "$dir/Cargo.toml" --offline
 cargo test --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"}
 cargo clippy --manifest-path "$dir/Cargo.toml" --locked --offline ${features:+"$features"} --all-targets -- -D warnings
