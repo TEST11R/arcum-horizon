@@ -754,3 +754,16 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: qualify the independent read scope and application key provenance with the actual issuer owner, and verify signed Auth and exact/conflicting/missing native reads in an authorized lab. Continue independent H01–H11 gaps without replaying uncertain writes or bypassing upstream gates. Formal acceptance 0/11.
+
+## Bidirectional intent action separation
+
+Canonical parent `3e8ba3e520d76263f508fb30dd80d94922a98f17`, test/documentation commit `e6f74f84e2d1bbef2d1d7a47d172ac17eae333c4`. The Auth unit test now confirms that an intent-read token scope and an intent-read decision cannot authorize an intent-record operation. Existing tests cover the reverse, exact resource and missing proofs. The federation guide explains the independently scoped read, trusted subject, unknown outcome and issuer provisioning boundary. No actual issuer policy or grant was changed. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 crates/horizon-auth/src/lib.rs` — 0.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 0, 11 tests.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 0, 136 main library tests passed, 3 ignored, 1 CLI test and selected native fixtures passed, strict Clippy. No listener.
+- `git diff --check` — 0.
+
+Next builder: qualify issuer policy and independent application key provenance and exercise live exact/conflicting/missing readback in an authorized lab. Continue H01–H11 without replaying uncertain writes or bypassing upstream gates. Formal acceptance 0/11.
