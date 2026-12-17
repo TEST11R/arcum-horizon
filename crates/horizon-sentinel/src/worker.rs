@@ -322,8 +322,15 @@ fn run_and_confirm(
 
 fn requires_reconciliation(error: &Error) -> bool {
     match error {
-        // The canonical verifier rejects this before the store is called.
-        Error::Record(AdmissionError::Verification(_)) => false,
+        // A pre-submit failure cannot have created a receipt. Keep cadence
+        // and consume the attempt sequence, but do not wait for that receipt.
+        Error::Record(
+            AdmissionError::Verification(_)
+            | AdmissionError::Unprovisioned
+            | AdmissionError::InvalidRequestIds
+            | AdmissionError::CheckpointRead(_)
+            | AdmissionError::BindingMismatch,
+        ) => false,
         Error::Record(_) | Error::ReceiptReadFailed(_) | Error::ReceiptNotConfirmed(_) => true,
         _ => false,
     }
@@ -412,6 +419,32 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_checkpoint_error_does_not_wait_for_a_never_submitted_receipt() {
+        let now = Instant::now();
+        let mut schedule = Schedule::new(Duration::from_secs(1), 8).unwrap();
+        let failed = Error::Record(AdmissionError::CheckpointRead(
+            horizon_store::Error::Unavailable,
+        ));
+        assert_eq!(
+            schedule.tick(now, |_| Err(Error::Record(AdmissionError::CheckpointRead(
+                horizon_store::Error::Unavailable
+            )))),
+            Err(failed)
+        );
+        assert_eq!(
+            schedule.tick(now, |_| panic!("cadence remains enforced")),
+            Ok(Outcome::NotDue)
+        );
+        assert_eq!(
+            schedule.tick(now + Duration::from_secs(1), |next| {
+                assert_eq!(next.get(), 10);
+                Ok(11)
+            }),
+            Ok(Outcome::Confirmed(11))
+        );
+    }
 
     #[test]
     fn pre_write_signature_denial_does_not_latch_reconciliation() {

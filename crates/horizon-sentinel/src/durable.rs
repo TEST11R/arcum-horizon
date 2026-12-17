@@ -13,6 +13,8 @@ pub enum AdmissionError {
     Verification(Denial),
     Unprovisioned,
     InvalidRequestIds,
+    CheckpointRead(horizon_store::Error),
+    BindingMismatch,
     Store(horizon_store::Error),
 }
 
@@ -106,7 +108,7 @@ impl Verifier {
             .map_err(AdmissionError::Verification)?;
         let observation = metadata(&observed);
         if &observation.signer != expected {
-            return Err(AdmissionError::Store(horizon_store::Error::Scope));
+            return Err(AdmissionError::BindingMismatch);
         }
         submit(ledger, &observation, ids, || {
             ensure_fresh_for_commit(
@@ -127,7 +129,7 @@ fn submit(
 ) -> Result<u64, AdmissionError> {
     let current = ledger
         .checkpoint(ids.locate, ids.read, &observation.signer)
-        .map_err(AdmissionError::Store)?
+        .map_err(AdmissionError::CheckpointRead)?
         .ok_or(AdmissionError::Unprovisioned)?;
     before_commit()?;
     ledger
