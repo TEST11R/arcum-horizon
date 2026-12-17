@@ -1,6 +1,9 @@
 //! Central-owned registry metadata; not an authentication or routing layer.
 //! One operator-managed private table arbitrates global Zero and Mini IDs.
-use super::{ensure_origin, mutation, open_private_table, read_error, read_ids, request_id, Error};
+use super::{
+    ensure_origin, guarded_lookup, mutation, open_private_table, read_error, read_ids, request_id,
+    Error,
+};
 use horizon_core::catalogue::{Name, Zone, ZoneKey};
 use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
 use std::{num::NonZeroU64, path::Path, sync::Arc};
@@ -132,28 +135,6 @@ impl Registry {
             },
         ))
     }
-}
-
-// Each call observes authorization immediately before and after native I/O.
-// The closure boundary also permits testing expiry without a network listener.
-fn guarded_lookup<T>(
-    allowed: &dyn Fn() -> bool,
-    locate: impl FnOnce() -> Result<Option<u64>, Error>,
-    read: impl FnOnce(u64) -> Result<T, Error>,
-) -> Result<Option<T>, Error> {
-    if !allowed() {
-        return Err(Error::Rejected);
-    }
-    let row = locate()?;
-    if !allowed() {
-        return Err(Error::Rejected);
-    }
-    let Some(row) = row else { return Ok(None) };
-    let value = read(row)?;
-    if !allowed() {
-        return Err(Error::Rejected);
-    }
-    Ok(Some(value))
 }
 
 fn scoped(tenant: &Name, key: &ZoneKey) -> Result<String, Error> {

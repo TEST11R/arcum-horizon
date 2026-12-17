@@ -559,6 +559,28 @@ fn decode_row(
     })
 }
 
+// Each call observes authorization immediately before and after native I/O.
+// The closure boundary also permits testing expiry without a network listener.
+fn guarded_lookup<T>(
+    allowed: &dyn Fn() -> bool,
+    locate: impl FnOnce() -> Result<Option<u64>, Error>,
+    read: impl FnOnce(u64) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    let row = locate();
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    let Some(row) = row? else { return Ok(None) };
+    let value = read(row);
+    if !allowed() {
+        return Err(Error::Rejected);
+    }
+    value.map(Some)
+}
+
 fn request_id(id: [u8; 16]) -> Result<(), Error> {
     if id == [0; 16] {
         return Err(Error::Rejected);

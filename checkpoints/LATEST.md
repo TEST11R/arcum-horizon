@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-187
+# Current checkpoint: HZ-188
 
-See [HZ-187](HZ-187.md) and [evidence](evidence/HZ-187/results.tsv).
+See [HZ-188](HZ-188.md) and [evidence](evidence/HZ-188/results.tsv).
 No deployment; formal acceptance 0/11.

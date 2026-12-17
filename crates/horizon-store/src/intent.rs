@@ -1,7 +1,9 @@
 //! Insert-only original service intents for the regional advisory kernel.
 //! This store does not authenticate authors, consume a regional nonce, or
 //! attest that current catalogue/grant/worker state still matches an intent.
-use super::{mutation, open_private_table, read_error, read_ids, request_id, Error};
+use super::{
+    guarded_lookup, mutation, open_private_table, read_error, read_ids, request_id, Error,
+};
 use horizon_core::{
     advisory::{IntentBinding, OperationName, OperationScope, RecordedIntent, WorkerClass},
     catalogue::{AppKey, Name, ServiceKey, ZoneKey},
@@ -61,33 +63,48 @@ impl Intents {
         app: &AppKey,
         nonce: [u8; 16],
     ) -> Result<Option<RecordedIntent>, Error> {
+        self.load_while(locate_id, read_id, app, nonce, &|| true)
+    }
+
+    /// Preserve original native intent identity and recheck the same grant
+    /// around both read-only I/O steps. Denial never reveals row existence.
+    pub fn load_while(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        app: &AppKey,
+        nonce: [u8; 16],
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<RecordedIntent>, Error> {
         read_ids(locate_id, read_id)?;
         let index = key(&self.tenant, app, nonce)?;
-        let Some(row) = self
-            .session
-            .locate(locate_id, 0, ScalarRef::Text(&index))
-            .map_err(read_error)?
-        else {
-            return Ok(None);
-        };
-        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
-        let Outcome::Data { version, bytes } = self
-            .session
-            .read(read_id, row.get(), &COLUMNS)
-            .map_err(read_error)?
-        else {
-            return Err(Error::UnexpectedReply);
-        };
-        if version == 0 {
-            return Err(Error::UnexpectedReply);
-        }
-        decode(
-            app,
-            nonce,
-            &index,
-            &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
+        guarded_lookup(
+            allowed,
+            || {
+                self.session
+                    .locate(locate_id, 0, ScalarRef::Text(&index))
+                    .map_err(read_error)
+            },
+            |row| {
+                let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+                let Outcome::Data { version, bytes } = self
+                    .session
+                    .read(read_id, row.get(), &COLUMNS)
+                    .map_err(read_error)?
+                else {
+                    return Err(Error::UnexpectedReply);
+                };
+                if version == 0 {
+                    return Err(Error::UnexpectedReply);
+                }
+                decode(
+                    app,
+                    nonce,
+                    &index,
+                    &decode_scalars(&bytes).map_err(|_| Error::Schema)?,
+                )
+            },
         )
-        .map(Some)
     }
 }
 
@@ -270,6 +287,37 @@ mod tests {
                 ScalarRef::Null => Scalar::Null,
             })
             .collect()
+    }
+
+    #[test]
+    fn intent_lookup_loses_authority_without_disclosing_presence_or_errors() {
+        let live = std::cell::Cell::new(true);
+        for result in [Ok(None), Ok(Some(3)), Err(Error::Unavailable)] {
+            live.set(true);
+            assert_eq!(
+                guarded_lookup::<()>(
+                    &|| live.get(),
+                    || {
+                        live.set(false);
+                        result
+                    },
+                    |_| panic!("read after denial")
+                ),
+                Err(Error::Rejected),
+            );
+        }
+        live.set(true);
+        assert_eq!(
+            guarded_lookup::<()>(
+                &|| live.get(),
+                || Ok(Some(3)),
+                |_| {
+                    live.set(false);
+                    Err(Error::Unavailable)
+                }
+            ),
+            Err(Error::Rejected),
+        );
     }
 
     #[test]
