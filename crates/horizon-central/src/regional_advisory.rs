@@ -2,10 +2,11 @@
 //! automatic recovery, carrier, bearer ticket, or execution permission.
 use horizon_auth::{Client, Denial as AuthDenial, Proofs, RegionalAction};
 use horizon_core::{
-    advisory::RegionalSnapshot,
+    advisory::{CurrentGrant, CurrentService, CurrentWorker, RecordedIntent, RegionalSnapshot},
     catalogue::{Name, ZoneKey},
 };
 use horizon_store::{
+    intent::Intents,
     nonce::{
         fenced::{AdviceEvidence, AdviceLookup, AdviceObservation, Fence, PolicyStamp, Snapshot},
         prepare_advisory, AdvisoryPreparationError,
@@ -31,8 +32,33 @@ pub struct Credentials<'a> {
 /// calculated from the one-request projection. The native fence must agree.
 pub struct PolicyObservation<'a> {
     pub stamp: PolicyStamp,
-    pub projection: RegionalSnapshot<'a>,
+    pub projection: PolicyProjection<'a>,
     pub still_authoritative: &'a dyn Fn() -> bool,
+}
+
+/// Policy facts supplied by the independent producer. The retained intent is
+/// loaded separately from its immutable native row, never supplied here.
+pub struct PolicyProjection<'a> {
+    pub current_app_key: Option<[u8; 32]>,
+    pub destination: &'a ZoneKey,
+    pub current_region_key: Option<[u8; 32]>,
+    pub service: Option<CurrentService<'a>>,
+    pub grant: Option<CurrentGrant<'a>>,
+    pub worker: Option<CurrentWorker<'a>>,
+}
+
+impl<'a> PolicyProjection<'a> {
+    fn with_intent(self, intent: &'a RecordedIntent) -> RegionalSnapshot<'a> {
+        RegionalSnapshot {
+            current_app_key: self.current_app_key,
+            destination: self.destination,
+            current_region_key: self.current_region_key,
+            intent: Some(intent),
+            service: self.service,
+            grant: self.grant,
+            worker: self.worker,
+        }
+    }
 }
 
 /// An independent authorization check for historical disclosure, not a
@@ -45,6 +71,8 @@ pub struct ReceiptObservation<'a> {
 
 pub struct NativeAttempt<'a> {
     pub fence: &'a Fence,
+    pub intents: &'a Intents,
+    pub intent_ids: [[u8; 16]; 2],
     pub current: &'a Snapshot,
     pub id: [u8; 16],
     pub row: NonZeroU64,
@@ -53,6 +81,7 @@ pub struct NativeAttempt<'a> {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Error {
     Identity,
+    Intent,
     Policy,
     Clock,
     Auth(AuthDenial),
@@ -86,7 +115,7 @@ impl RegionalAdvisory {
             .fence
             .check_snapshot(attempt.current, policy.stamp, peer.destination)
             .map_err(|_| Error::Policy)?;
-        if attempt.id == [0; 16]
+        if !separate_attempt_ids(attempt.id, attempt.intent_ids)
             || policy.projection.destination != peer.destination
             || policy.projection.current_region_key != Some(peer.key)
             || policy.projection.current_app_key != Some(original.application_key)
@@ -114,16 +143,30 @@ impl RegionalAdvisory {
         if !grant.is_unexpired() || !(policy.still_authoritative)() {
             return Err(Error::Policy);
         }
+        let allow = || grant.is_unexpired() && (policy.still_authoritative)();
+        let allowed = read_window(start, &now, &allow);
+        let intent = attempt
+            .intents
+            .load_while(
+                attempt.intent_ids[0],
+                attempt.intent_ids[1],
+                &original.intent.scope.service.app,
+                original.intent.intent_nonce,
+                &allowed,
+            )
+            .map_err(Error::Store)?
+            .ok_or(Error::Intent)?;
+        check_native_intent(&intent, original)?;
+        let observed = now().filter(|_| allowed()).ok_or(Error::Policy)?;
         let prepared = prepare_advisory(
             original.intent,
             original.nonce,
             peer.key,
-            policy.projection,
+            policy.projection.with_intent(&intent),
             original.admitted_at_seconds,
         )
         .map_err(Error::Preparation)?;
-        let allowed = || grant.is_unexpired() && (policy.still_authoritative)();
-        let clock = || now().filter(|current| *current >= start);
+        let clock = || now().filter(|current| *current >= observed);
         attempt
             .fence
             .record_advisory_while(
@@ -195,6 +238,24 @@ impl RegionalAdvisory {
             return Err(Error::Policy);
         }
         Ok(evidence)
+    }
+}
+
+fn separate_attempt_ids(commit: [u8; 16], reads: [[u8; 16]; 2]) -> bool {
+    commit != [0; 16]
+        && !reads.contains(&[0; 16])
+        && !reads.contains(&commit)
+        && reads[0] != reads[1]
+}
+
+fn check_native_intent(stored: &RecordedIntent, original: &AdviceLookup<'_>) -> Result<(), Error> {
+    if stored.eligible
+        && stored.app_key == original.application_key
+        && &stored.binding == original.intent
+    {
+        Ok(())
+    } else {
+        Err(Error::Intent)
     }
 }
 
@@ -298,6 +359,26 @@ mod tests {
             key: [5; 32],
         };
         assert_eq!(match_peer(&peer, &original), Ok(()));
+        let mut stored = RecordedIntent {
+            binding: intent.clone(),
+            app_key: original.application_key,
+            created_at_seconds: 100,
+            payload_bytes: 1,
+            eligible: true,
+        };
+        assert_eq!(check_native_intent(&stored, &original), Ok(()));
+        stored.binding.workflow_revision += 1;
+        assert_eq!(check_native_intent(&stored, &original), Err(Error::Intent));
+        stored.binding.workflow_revision -= 1;
+        stored.app_key = [7; 32];
+        assert_eq!(check_native_intent(&stored, &original), Err(Error::Intent));
+        stored.app_key = original.application_key;
+        stored.eligible = false;
+        assert_eq!(check_native_intent(&stored, &original), Err(Error::Intent));
+        assert!(separate_attempt_ids([1; 16], [[2; 16], [3; 16]]));
+        assert!(!separate_attempt_ids([1; 16], [[2; 16], [1; 16]]));
+        assert!(!separate_attempt_ids([1; 16], [[2; 16], [2; 16]]));
+
         let wrong = ZoneKey {
             tenant: name("foreign"),
             zone: name("region"),
