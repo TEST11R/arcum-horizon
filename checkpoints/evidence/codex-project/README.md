@@ -888,3 +888,15 @@ Commands from the repository root after `source /workspace/env`:
 - `git diff --check` and `git diff --cached --check` — 0.
 
 Next builder: integrate reliable retention of the true original IDs with live independently authorized readback, and qualify Mini handoff and issuer key provenance. Preserve unknown-write handling, sandbox constraints and upstream release gates. Formal acceptance remains 0/11.
+
+## Application intent reconciliation original IDs
+
+Canonical parent `7487ff6fd7d44dc20890923d9868e54e1b99cf96`. Intent reconciliation previously rejected overlap with the submission ID but did not check the original policy and placement observation IDs. It now checks both fresh read IDs against all eleven original IDs and rejects zeros and duplicates before Auth or native I/O. `Attempt::original_ids` captures these values before submission, but provides no durable retention or authentication of their history. This changes the Rust readback API. It issues no mutation and does not prove live readback, issuer policy, or a particular uncertain write's outcome.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-central/Cargo.toml`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — final run: 137 Central library tests passed, 3 ignored, CLI and selected fixture tests passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: integrate trustworthy retention of original attempt IDs and independently authorized live readback, and qualify issuer key provenance and Mini handoff. Do not retry unknown writes or bypass sandbox and upstream gates. Formal acceptance remains 0/11.

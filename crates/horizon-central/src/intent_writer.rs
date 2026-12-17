@@ -32,6 +32,48 @@ pub struct Attempt<'a> {
     pub placement: PlacementFence<'a>,
 }
 
+/// IDs retained from the original attempt, including the observation that
+/// produced its placement evidence. The caller must preserve their history.
+pub struct OriginalAttemptIds {
+    pub submission: NativeId,
+    pub placement_observation: [NativeId; 2],
+    pub placement_before: [NativeId; 2],
+    pub placement_after: [NativeId; 2],
+    pub policy_reads: [[NativeId; 2]; 2],
+}
+
+impl Attempt<'_> {
+    /// Capture before submission so a lost reply does not lose the IDs needed
+    /// for independently authorized readback. This is not durable storage.
+    pub fn original_ids(&self) -> OriginalAttemptIds {
+        OriginalAttemptIds {
+            submission: self.request,
+            placement_observation: self.placement.evidence.observation_ids(),
+            placement_before: self.placement.before,
+            placement_after: self.placement.after,
+            policy_reads: self.policy_read_ids,
+        }
+    }
+}
+
+impl OriginalAttemptIds {
+    fn validate_read(&self, read: [NativeId; 2]) -> Result<(), StoreError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for id in std::iter::once(self.submission)
+            .chain(self.placement_observation)
+            .chain(self.placement_before)
+            .chain(self.placement_after)
+            .chain(self.policy_reads.into_iter().flatten())
+            .chain(read)
+        {
+            if id == [0; 16] || !seen.insert(id) {
+                return Err(StoreError::Rejected);
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Authorization<'a> {
     pub token: &'a str,
     pub proofs: Proofs<'a>,
@@ -81,18 +123,12 @@ impl<'a> IntentWriter<'a> {
     /// remains unresolved. This does not verify a key or submit a mutation.
     pub fn reconcile(
         &self,
-        submission_id: NativeId,
+        original: &OriginalAttemptIds,
         read_ids: [NativeId; 2],
         expected: &RecordedIntent,
         authorization: HistoricalRead<'_>,
     ) -> Result<IntentObservation, Error> {
-        if submission_id == [0; 16]
-            || read_ids.contains(&[0; 16])
-            || read_ids[0] == read_ids[1]
-            || read_ids.contains(&submission_id)
-        {
-            return Err(Error::Store(StoreError::Rejected));
-        }
+        original.validate_read(read_ids).map_err(Error::Store)?;
         self.intents
             .check_record_scope(expected)
             .map_err(Error::Store)?;
@@ -119,7 +155,7 @@ impl<'a> IntentWriter<'a> {
         let unexpired = || grant.is_unexpired();
         let allowed = read_authority_guard(&live, &unexpired);
         self.intents
-            .reconcile_while(submission_id, read_ids, expected, &allowed)
+            .reconcile_while(original.submission, read_ids, expected, &allowed)
             .map_err(Error::Store)
     }
 
@@ -220,6 +256,32 @@ pub fn authorization_digest(
 mod tests {
     use super::*;
     use horizon_store::nonce::fenced::PolicyStamp;
+
+    #[test]
+    fn intent_readback_ids_are_disjoint_from_original_observations() {
+        let original = OriginalAttemptIds {
+            submission: [1; 16],
+            placement_observation: [[2; 16], [3; 16]],
+            placement_before: [[4; 16], [5; 16]],
+            placement_after: [[6; 16], [7; 16]],
+            policy_reads: [[[8; 16], [9; 16]], [[10; 16], [11; 16]]],
+        };
+        assert_eq!(original.validate_read([[12; 16], [13; 16]]), Ok(()));
+        for n in 1..=11 {
+            assert_eq!(
+                original.validate_read([[12; 16], [n; 16]]),
+                Err(StoreError::Rejected)
+            );
+        }
+        assert_eq!(
+            original.validate_read([[12; 16]; 2]),
+            Err(StoreError::Rejected)
+        );
+        assert_eq!(
+            original.validate_read([[0; 16], [12; 16]]),
+            Err(StoreError::Rejected)
+        );
+    }
 
     #[test]
     fn historical_read_denial_cannot_recover_mid_operation() {
