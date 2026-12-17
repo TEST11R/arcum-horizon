@@ -83,6 +83,24 @@ preparation could not be verified; exit 2 means the arguments were invalid.
 The checker does not adopt, clean up, select or launch the preparation.
 Do not retry a write solely because inspection failed.
 
+### Sentinel one-shot companion
+
+The Linux Rust binary `horizon-sentinel-collector` uses the existing
+bounded managed collector pipe and upstream Sentinel's canonical signed
+memory evidence. It does not serve HTTP, accept command arguments, open
+GRID or issue routing authority. It runs unprivileged with a dedicated
+private working directory. The operator independently provisions the fixed
+`collector.identity` record (magic `HZSCID01`, 16-byte node, 16-byte tenant,
+32-byte signing seed). The file must be a regular single-link file owned
+by that service account at mode 0400 or 0600, and the directory must be
+mode 0700. No key is generated, returned or accepted via request arguments.
+Independent enrollment/key matching remains the verifier's responsibility.
+
+The sandbox tests use a synthetic seed to verify an actual child memory
+sample. They also stage and independently test-sign the exact ELF. This
+does not qualify root-controlled installation, service-account isolation
+from Central, or a durable native ledger write.
+
 ## Ordered owned shutdown
 
 The local signed deployment can latch shutdown before sending any request.

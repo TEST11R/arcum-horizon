@@ -128,8 +128,10 @@ if [ "$(uname -s)" = Linux ]; then
     cargo build --manifest-path "$dir/Cargo.toml" --example collector_probe --locked --offline
     timeout 10s "$CARGO_TARGET_DIR/debug/examples/collector_probe"
     # Both are components under test, not started Sentinel or SSDB services.
-    cargo build --manifest-path "$dir/Cargo.toml" --locked --offline --features=collector-companion --bin horizon-sentinel-collector --example companion_probe
-    timeout 10s "$CARGO_TARGET_DIR/debug/examples/companion_probe" "$CARGO_TARGET_DIR/debug/horizon-sentinel-collector"
+    cargo build --manifest-path "$dir/Cargo.toml" --locked --offline "$features" --bin horizon-sentinel-collector --example companion_probe
+    companion="$CARGO_TARGET_DIR/debug/horizon-sentinel-collector"
+    companion_sha=$(sha256sum < "$companion" | cut -d ' ' -f1)
+    timeout 10s "$CARGO_TARGET_DIR/debug/examples/companion_probe" "$companion" "$companion_sha"
 
 fi
 echo "HZ-SENTINEL-VERIFIER-TEST-PASS (not service, persistence or routing qualification)"

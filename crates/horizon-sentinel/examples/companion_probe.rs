@@ -118,8 +118,64 @@ fn main() {
     fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
     let bad = run(valid, false);
     assert!(!bad.status.success() && bad.stdout.is_empty());
+    #[cfg(feature = "managed-collector")]
+    check_signed_staging(&binary, &root.0);
     println!(
         "HZ-COLLECTOR-COMPANION-PASS: exact signed memory observation and three silent refusals"
+    );
+}
+
+#[cfg(all(target_os = "linux", feature = "managed-collector"))]
+fn check_signed_staging(binary: &std::ffi::OsStr, root: &std::path::Path) {
+    use ed25519_dalek::{Signer, SigningKey};
+    use horizon_central::{
+        collector_package::staged_companion_payload,
+        collector_release::VerifiedCollectorRelease,
+        release::{unsigned_manifest, VerifiedRelease},
+    };
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let pin = std::env::args()
+        .nth(2)
+        .expect("independent digest for built companion");
+    assert_eq!(pin.len(), 64);
+    let approved: [u8; 32] =
+        std::array::from_fn(|i| u8::from_str_radix(&pin[i * 2..i * 2 + 2], 16).unwrap());
+    let base_key = SigningKey::from_bytes(&[9; 32]);
+    let companion_key = SigningKey::from_bytes(&[10; 32]);
+    let base = unsigned_manifest(41, [1; 32], [2; 32]).unwrap();
+    let base = VerifiedRelease::verify(
+        &base,
+        &base_key.sign(&base).to_bytes(),
+        &base_key.verifying_key().to_bytes(),
+        41,
+    )
+    .unwrap();
+    let companion_public = companion_key.verifying_key().to_bytes();
+
+    let binary_copy = root.join("companion.elf");
+    fs::copy(binary, &binary_copy).unwrap();
+    fs::set_permissions(&binary_copy, fs::Permissions::from_mode(0o500)).unwrap();
+    let bytes = staged_companion_payload(&base, &binary_copy, &companion_public, approved).unwrap();
+    let sig = companion_key.sign(&bytes).to_bytes();
+    let verified =
+        VerifiedCollectorRelease::verify(&base, &bytes, &sig, &companion_public).unwrap();
+    assert_eq!(verified.digest(), approved);
+    assert!(VerifiedCollectorRelease::verify(
+        &base,
+        &bytes,
+        &sig,
+        &base_key.verifying_key().to_bytes()
+    )
+    .is_err());
+    assert!(staged_companion_payload(&base, &binary_copy, &companion_public, [23; 32]).is_err());
+
+    fs::set_permissions(&binary_copy, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&binary_copy, b"\x7fELFchanged").unwrap();
+    fs::set_permissions(&binary_copy, fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(staged_companion_payload(&base, &binary_copy, &companion_public, approved).is_err());
+    println!(
+        "HZ-COLLECTOR-COMPANION-SIGNATURE-PASS: actual child ELF staging; no installed launch"
     );
 }
 
