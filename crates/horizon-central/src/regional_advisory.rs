@@ -16,6 +16,7 @@ use horizon_store::{
     Error as StorageError,
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
+use sha2::{Digest, Sha256};
 use std::{num::NonZeroU64, time::SystemTime};
 
 /// Independently authenticated peer and its current enrolled destination.
@@ -169,6 +170,7 @@ impl<'a> RegionalAdvisory<'a> {
             peer.key,
             RegionalAction::Preflight,
             digest,
+            &credentials,
             credentials.peer_signature,
         )?;
         let grant = self
@@ -261,6 +263,7 @@ impl<'a> RegionalAdvisory<'a> {
             peer.key,
             RegionalAction::ReceiptRead,
             digest,
+            &credentials,
             credentials.peer_signature,
         )?;
         let grant = self
@@ -329,28 +332,55 @@ fn starts_current(now: Option<u64>, submitted: u64) -> bool {
 /// Domain-separated proof of possession for the exact regional Auth target.
 /// Fresh Auth proofs, native nonce uniqueness and placement checks remain
 /// independently mandatory. This signature is not a transport credential.
-pub fn peer_signing_payload(action: RegionalAction, digest: [u8; 32]) -> [u8; 41] {
-    let mut payload = [0; 41];
-    payload[..8].copy_from_slice(b"HZRPPR01");
+pub fn peer_signing_payload(
+    action: RegionalAction,
+    digest: [u8; 32],
+    token: &str,
+    proofs: &Proofs<'_>,
+) -> Result<[u8; 73], Error> {
+    let (Some(introspect), Some(authorize)) = (proofs.introspect, proofs.authorize) else {
+        return Err(Error::Identity);
+    };
+    if digest == [0; 32]
+        || introspect == authorize
+        || !(1..=512).contains(&token.len())
+        || !(1..=8192).contains(&introspect.len())
+        || !(1..=8192).contains(&authorize.len())
+    {
+        return Err(Error::Identity);
+    }
+    // Bind one particular pair of independently issued Auth proofs without
+    // embedding bearer material in signed payloads or receipts.
+    let mut binding = Sha256::new();
+    binding.update(b"HZRPAB01");
+    for component in [token, introspect, authorize] {
+        binding.update((component.len() as u32).to_be_bytes());
+        binding.update(component.as_bytes());
+    }
+    let mut payload = [0; 73];
+    payload[..8].copy_from_slice(b"HZRPPR02");
     payload[8] = match action {
         RegionalAction::Preflight => 1,
         RegionalAction::ReceiptRead => 2,
     };
-    payload[9..].copy_from_slice(&digest);
-    payload
+    payload[9..41].copy_from_slice(&digest);
+    payload[41..].copy_from_slice(&binding.finalize());
+    Ok(payload)
 }
 
 fn verify_peer_proof(
     key: [u8; 32],
     action: RegionalAction,
     digest: [u8; 32],
+    credentials: &Credentials<'_>,
     signature: &[u8],
 ) -> Result<(), Error> {
-    if key == [0; 32] || digest == [0; 32] {
+    if key == [0; 32] {
         return Err(Error::Identity);
     }
+    let payload = peer_signing_payload(action, digest, credentials.token, &credentials.proofs)?;
     UnparsedPublicKey::new(&ED25519, &key)
-        .verify(&peer_signing_payload(action, digest), signature)
+        .verify(&payload, signature)
         .map_err(|_| Error::Identity)
 }
 
@@ -406,8 +436,64 @@ mod tests {
         let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
         let key = signer.public_key().as_ref().try_into().unwrap();
         let digest = [5; 32];
-        let signature = signer.sign(&peer_signing_payload(RegionalAction::Preflight, digest));
-        let attempt = |key, action, hash, proof: &[u8]| verify_peer_proof(key, action, hash, proof);
+        let binding = || Proofs {
+            introspect: Some("introspect"),
+            authorize: Some("authorize"),
+        };
+        let signature = signer.sign(
+            &peer_signing_payload(RegionalAction::Preflight, digest, "token", &binding()).unwrap(),
+        );
+        let credentials = Credentials {
+            token: "token",
+            proofs: binding(),
+            peer_signature: signature.as_ref(),
+        };
+        let attempt = |key, action, hash, proof: &[u8]| {
+            verify_peer_proof(key, action, hash, &credentials, proof)
+        };
+        for substituted in [
+            Credentials {
+                token: "different",
+                proofs: binding(),
+                ..credentials
+            },
+            Credentials {
+                proofs: Proofs {
+                    introspect: Some("another"),
+                    ..binding()
+                },
+                ..credentials
+            },
+            Credentials {
+                proofs: Proofs {
+                    authorize: Some("another"),
+                    ..binding()
+                },
+                ..credentials
+            },
+            Credentials {
+                proofs: Proofs {
+                    introspect: Some("authorize"),
+                    authorize: Some("introspect"),
+                },
+                ..credentials
+            },
+            Credentials {
+                proofs: Proofs::default(),
+                ..credentials
+            },
+        ] {
+            assert_eq!(
+                verify_peer_proof(
+                    key,
+                    RegionalAction::Preflight,
+                    digest,
+                    &substituted,
+                    signature.as_ref()
+                ),
+                Err(Error::Identity)
+            );
+        }
         assert_eq!(
             attempt(key, RegionalAction::Preflight, digest, signature.as_ref()),
             Ok(())
