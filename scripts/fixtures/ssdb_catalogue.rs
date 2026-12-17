@@ -1387,7 +1387,28 @@ fn intent_run(action: &str, endpoint: &str, service: ServiceKey) -> Result<(), E
                     Err(Error::Rejected)
                 ));
             }
-            println!("intent-invalid-native-ids-denied-before-io");
+            for (submission, reads) in [
+                ([0; 16], [[1; 16], [2; 16]]),
+                ([1; 16], [[1; 16], [2; 16]]),
+                ([1; 16], [[2; 16], [1; 16]]),
+                ([1; 16], [[2; 16], [2; 16]]),
+            ] {
+                assert_eq!(
+                    store.reconcile_while(submission, reads, &r, &|| true),
+                    Err(Error::Rejected)
+                );
+            }
+            assert_eq!(
+                store.reconcile_while([3; 16], [[4; 16], [5; 16]], &r, &|| false),
+                Err(Error::Rejected)
+            );
+            let mut foreign = r;
+            foreign.binding.scope.destination.tenant = n("tenant-b");
+            assert_eq!(
+                store.reconcile_while([6; 16], [[7; 16], [8; 16]], &foreign, &|| true),
+                Err(Error::Scope)
+            );
+            println!("intent-invalid-native-ids-and-reconciliation-denials-before-io");
         }
         "intent-insert" => {
             let bound = r.binding.scope.destination.tenant.clone();
