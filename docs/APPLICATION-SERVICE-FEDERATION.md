@@ -809,3 +809,16 @@ The method reuses the native revision comparison, same-source confirmations
 on both sides, and continuing producer authorization. The caller
 still has to establish authority provenance and inventory completeness outside
 the catalogue.
+
+After a Central restart, the recovery-directory custodian can locate work that
+needs review without knowing each nonce in advance:
+
+    horizon-intent-reconcile --local-inventory /absolute/private/recovery - 32
+
+The optional cursor is the last printed `NEXT_AFTER` nonce, not an offset or
+timestamp. Results are local locators, not a native outcome: even a valid
+locator does not say whether a write happened. A partial, linked, or otherwise
+unsafe record is shown as unreadable, without a digest. Run under the recovery
+directory's owning account and keep the output private. The inventory performs
+no Auth or SSDB calls, no cleanup, and no replay. Use the separately authorized
+historical reconcile command to determine what SSDB actually recorded.

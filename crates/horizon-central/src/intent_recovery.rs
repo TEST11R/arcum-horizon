@@ -1,7 +1,7 @@
 //! A private, append-only local recovery record. Not the authoritative
 //! intent store, a dispatch receipt, an Auth decision or a retry queue.
 use crate::{intent_writer::OriginalAttemptIds, zone_catalogue::NativeId};
-use rustix::fs::{open, openat, Mode, OFlags};
+use rustix::fs::{open, openat, Dir, Mode, OFlags};
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -12,6 +12,27 @@ use std::{
 
 const TAG: &[u8; 8] = b"HZIRCV01";
 const SIZE: usize = 8 + 32 + 11 * 16;
+
+pub const MAX_INVENTORY_PAGE: usize = 128;
+const MAX_DIRECTORY_SCAN: usize = 65_536;
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct RecoveryLocator {
+    pub nonce: NativeId,
+    /// Only an exact, locally valid file digest; never a native outcome.
+    pub state: LocatorState,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum LocatorState {
+    Reserved { digest: [u8; 32] },
+    Unreadable,
+}
+
+pub struct RecoveryPage {
+    pub entries: Vec<RecoveryLocator>,
+    pub next_after: Option<NativeId>,
+}
 
 pub struct IntentRecovery {
     directory: File,
@@ -38,6 +59,12 @@ fn name(nonce: NativeId) -> io::Result<String> {
         write!(name, "{byte:02x}").expect("infallible String write");
     }
     Ok(name)
+}
+
+fn name_nonce(value: &[u8]) -> Option<NativeId> {
+    let raw = value.strip_prefix(b"intent-")?;
+    let nonce = crate::intent_input::hex::<16>(std::str::from_utf8(raw).ok()?)?;
+    (name(nonce).ok()?.as_bytes() == value).then_some(nonce)
 }
 
 fn record_ids(ids: &OriginalAttemptIds) -> [NativeId; 11] {
@@ -108,6 +135,62 @@ impl IntentRecovery {
         nonce: NativeId,
         expected_digest: [u8; 32],
     ) -> io::Result<OriginalAttemptIds> {
+        let (digest, ids) = self.read_locator(nonce)?;
+        if digest != expected_digest {
+            return Err(invalid());
+        }
+        Ok(ids)
+    }
+
+    /// Enumerate local recovery locators only. Pagination is lexicographic
+    /// over nonce bytes, not chronological, and not a snapshot across pages.
+    /// The held private directory descriptor is used for listing and opens.
+    pub fn inventory(&self, after: Option<NativeId>, limit: usize) -> io::Result<RecoveryPage> {
+        if !(1..=MAX_INVENTORY_PAGE).contains(&limit)
+            || after == Some([0; 16])
+            || !private_owner(&self.directory.metadata()?)
+        {
+            return Err(invalid());
+        }
+        let mut selected = BTreeSet::new();
+        for (index, entry) in Dir::read_from(&self.directory)?.enumerate() {
+            if index >= MAX_DIRECTORY_SCAN {
+                return Err(io::Error::other(
+                    "private recovery inventory exceeds scan limit",
+                ));
+            }
+            let entry = entry?;
+            let Some(nonce) = name_nonce(entry.file_name().to_bytes()) else {
+                continue;
+            };
+            if after.is_none_or(|after| nonce > after) {
+                selected.insert(nonce);
+                if selected.len() > limit + 1 {
+                    selected.pop_last();
+                }
+            }
+        }
+        let next_after = (selected.len() > limit).then(|| {
+            selected.pop_last();
+            *selected.last().expect("non-empty bounded page")
+        });
+        let entries = selected
+            .into_iter()
+            .map(|nonce| RecoveryLocator {
+                nonce,
+                state: match self.read_locator(nonce) {
+                    Ok((digest, _)) => LocatorState::Reserved { digest },
+                    Err(_) => LocatorState::Unreadable,
+                },
+            })
+            .collect();
+        Ok(RecoveryPage {
+            entries,
+            next_after,
+        })
+    }
+
+    fn read_locator(&self, nonce: NativeId) -> io::Result<([u8; 32], OriginalAttemptIds)> {
         let file = File::from(openat(
             &self.directory,
             name(nonce)?.as_str(),
@@ -120,7 +203,7 @@ impl IntentRecovery {
         }
         let mut bytes = Vec::with_capacity(SIZE + 1);
         file.take((SIZE + 1) as u64).read_to_end(&mut bytes)?;
-        if bytes.len() != SIZE || &bytes[..8] != TAG || bytes[8..40] != expected_digest {
+        if bytes.len() != SIZE || &bytes[..8] != TAG {
             return Err(invalid());
         }
         let mut ids = [[0; 16]; 11];
@@ -129,13 +212,17 @@ impl IntentRecovery {
         }
         validate(&ids)?;
         let [submission, o1, o2, b1, b2, a1, a2, p1, p2, p3, p4] = ids;
-        Ok(OriginalAttemptIds {
-            submission,
-            placement_observation: [o1, o2],
-            placement_before: [b1, b2],
-            placement_after: [a1, a2],
-            policy_reads: [[p1, p2], [p3, p4]],
-        })
+        let digest = bytes[8..40].try_into().map_err(|_| invalid())?;
+        Ok((
+            digest,
+            OriginalAttemptIds {
+                submission,
+                placement_observation: [o1, o2],
+                placement_before: [b1, b2],
+                placement_after: [a1, a2],
+                policy_reads: [[p1, p2], [p3, p4]],
+            },
+        ))
     }
 }
 

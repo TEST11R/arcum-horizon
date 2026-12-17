@@ -210,6 +210,32 @@ proof-two
     "$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" "$work/unsafe.plan" "$work/unsafe.auth" "$work/unsafe.submission" "$work/unsafe.approval" "$work/private-payload" tenant zone-one shop primary orders zone-two 'GET /orders' passenger worker 01010101010101010101010101010101 0202020202020202020202020202020202020202020202020202020202020202 1 2 3 100 >"$work/intent-read.out" 2>"$work/intent-read.err" || status=$?
 [ "$status" -eq 4 ] && [ ! -s "$work/intent-read.out" ] && grep -qx "HISTORICAL_INTENT_REFUSED" "$work/intent-read.err" || exit 1
 echo "HZ-HISTORICAL-INTENT-CLI-REFUSAL-PASS"
+mkdir -m 700 "$work/locator-inventory"
+python3 - "$work/locator-inventory" <<'PY_LOCATORS'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+def locator(n):
+    return root / ("intent-" + bytes([n] * 16).hex())
+locator(16).write_bytes(b'HZIRCV01' + b'\x44' * 32 + b''.join(bytes([i] * 16) for i in range(1, 12)))
+locator(17).write_bytes(b'HZIRCV01')
+locator(18).symlink_to(locator(16))
+PY_LOCATORS
+first=10101010101010101010101010101010
+second=11111111111111111111111111111111
+third=12121212121212121212121212121212
+digest=4444444444444444444444444444444444444444444444444444444444444444
+"$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" --local-inventory "$work/locator-inventory" - 1 >"$work/locator.out"
+printf 'LOCAL_RECOVERY_ONLY\tNONCE\tDIGEST\nLOCAL_LOCATOR\t%s\t%s\nNEXT_AFTER\t%s\n' "$first" "$digest" "$first" >"$work/locator.expect"
+cmp "$work/locator.out" "$work/locator.expect"
+"$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" --local-inventory "$work/locator-inventory" "$first" 2 >"$work/locator.out"
+printf 'LOCAL_RECOVERY_ONLY\tNONCE\tDIGEST\nUNREADABLE_LOCATOR\t%s\t-\nUNREADABLE_LOCATOR\t%s\t-\n' "$second" "$third" >"$work/locator.expect"
+cmp "$work/locator.out" "$work/locator.expect"
+chmod 755 "$work/locator-inventory"
+status=0
+"$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" --local-inventory "$work/locator-inventory" >"$work/locator.out" 2>"$work/locator.err" || status=$?
+[ "$status" -eq 4 ] && [ ! -s "$work/locator.out" ] && grep -qx 'LOCAL_RECOVERY_INVENTORY_REFUSED' "$work/locator.err" || exit 1
+echo "HZ-LOCAL-RECOVERY-INVENTORY-CLI-PASS"
+
 
 
 set +e
