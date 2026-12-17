@@ -20,3 +20,5 @@ Codex pinned AMF parser compatibility evidence is in [the project evidence](evid
 Codex AMF invocation-shape evidence is in [the project evidence](evidence/codex-project/README.md#pinned-amf-invocation-and-central-intent-shape). Canonical checkpoint remains HZ-216.
 
 Codex offline native zone schema inspection is in [the project evidence](evidence/codex-project/README.md#offline-native-zone-schema-type-inspection). Canonical checkpoint remains HZ-216.
+
+Codex offline post-commit stale version evidence is in [the project evidence](evidence/codex-project/README.md#offline-post-commit-stale-version-denial). Canonical checkpoint remains HZ-216.

@@ -164,6 +164,16 @@ fn horizon_catalogue_interrupted_backfill() {
     let partial = tx.commit().unwrap();
     assert!(partial > schema);
 
+    // An old pre-backfill version cannot authorize a second write after the
+    // first batch committed. This is a deliberate negative storage test, not
+    // a recovery retry policy for an uncertain client write.
+    let mut stale_after_commit = open();
+    assert!(matches!(
+        stale_after_commit.put(table, id(0), Some(versions[0]), &filled(0)),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale_after_commit);
+
     // A sealed partial restore must remain partial under a different
     // epoch. Inspect it without using the old plan to mutate the copy.
     let archive = temp.path().join("partial.backup");

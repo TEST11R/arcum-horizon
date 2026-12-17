@@ -834,3 +834,15 @@ Commands from the repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 No listener, deployment or cutover was enabled. Next builder: establish a supported way to verify live column types and qualify actual legacy-to-candidate recovery and read-only auditing without retrying uncertain writes. Formal acceptance remains 0/11.
+
+## Offline post-commit stale version denial
+
+Canonical parent `9b9a71956c5694d4013fec2199e07c9d411db632`. The disposable interrupted-backfill fixture now attempts a negative storage operation using a row version captured before the first 16-row batch committed. The pinned SSDB-GRID engine `c79369139058319d808599322df94fa7bd1aa439` reports a conflict. Subsequent existing checks compare every restored row and version, then verify the original rows before completing only the remaining row. The attempted stale write is an isolated negative test, not a policy to replay uncertain client writes. This does not qualify live Central recovery or cutover.
+
+Commands from the repository root after `source /workspace/env`, exit 0:
+
+- `rustfmt --edition 2024 scripts/fixtures/catalogue_schema.rs`.
+- `sh scripts/test-ssdb-catalogue.sh --offline-recovery` — 91 store tests and four isolated native engine fixtures passed.
+- `git diff --check`.
+
+Next builder: qualify the supported live schema-type and recovery paths, issuer-owned application key provenance, and independent authorization while preserving read-only audits, version checks and unknown-write handling. Continue H01–H11 without deployment or bypassing upstream gates. Formal acceptance remains 0/11.
