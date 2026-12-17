@@ -33,7 +33,7 @@ for name in ('contracts', 'guard', 'storage', 'core'):
 path.write_text(text)
 PY
 cp "$root/scripts/fixtures/mini_amf_guard.rs" "$work/test/src/lib.rs"
-cp "$work/mini/Cargo.lock" "$work/test/Cargo.lock"
+cp "$root/scripts/fixtures/mini_amf_guard.lock" "$work/test/Cargo.lock"
 cat > "$work/test/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-mini-amf-guard"
@@ -45,7 +45,6 @@ publish = false
 mh-amf = { path = "../mini/crates/mh-amf" }
 horizon-core = { path = "$root/crates/horizon-core" }
 MANIFEST
-# The copied upstream lock retains its yanked but pinned serde version.
-cargo test --manifest-path "$work/test/Cargo.toml" --offline
+# The fixture lock retains upstream's yanked but pinned serde version.
 cargo test --manifest-path "$work/test/Cargo.toml" --locked --offline
 cargo clippy --manifest-path "$work/test/Cargo.toml" --locked --offline --all-targets -- -D warnings

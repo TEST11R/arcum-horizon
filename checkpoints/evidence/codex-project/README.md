@@ -932,3 +932,16 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: establish an independently authenticated, exact binding for every Central field required by destination policy, with issuer-owned key provenance and revocation. Do not infer it from the illustrative projection, enable dispatch, replay unknown writes, or bypass sandbox and upstream gates. Formal acceptance remains 0/11.
+
+## Locked Mini laboratory fixture dependencies
+
+Canonical parent `88458c874e888074220b9b41fd6f2ddec4b6e0f3`. The disposable Mini/AMF fixture now uses the checked-in `scripts/fixtures/mini_amf_guard.lock` (SHA-256 `1605261e2d835c6747d2de052953a7fa40c2c80f5a511fe2540f52a18fd7181f`) and only locked offline Cargo commands. The lock was derived from the pinned Mini lock with local paths to the exact archived Mini and AMF sources and the Central core test dependency. It retains upstream's yanked serde 1.0.229; the checksum is pinned and artifacts must be available in the local Cargo cache. This is a test-only graph including AMF's vendored libssdb, not a production dependency change or proof of live behavior.
+
+Commands from repository root after `source /workspace/env`:
+
+- `cargo generate-lockfile --manifest-path /workspace/scratch/mini-guard/Cargo.toml --offline` — exit 101: fresh resolution rejects yanked serde 1.0.229 even though the copied upstream lock contains it.
+- `cargo test --manifest-path /workspace/scratch/mini-guard/Cargo.toml --offline --no-run` — exit 0, updated local path packages while retaining the copied lock; scratch binary emitted unused-dependency warnings.
+- `MINI_SOURCE=/workspace/mini AMF_SOURCE=/workspace/amf-reference sh scripts/test-mini-amf-guard.sh` — exit 0, two tests and strict Clippy passed with `--locked --offline`.
+- `sha256sum scripts/fixtures/mini_amf_guard.lock`, `git diff --check` and `git diff --cached --check` — exit 0.
+
+Next builder: qualify the independently authenticated Central-to-Mini field binding, issuer key provenance, live revocation and persistent SSDB under permitted lab conditions. Preserve unknown-write and upstream release gates. Formal acceptance remains 0/11.
