@@ -986,3 +986,17 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: bind issuer decision expiry to a conservative monotonic deadline, validate real issuer revocation and local ingress, and continue H01–H11 without enabling dispatch, publication or deployment before their gates. Formal acceptance remains 0/11.
+
+## Gateway Auth monotonic expiry bound
+
+Canonical parent `c4a74f56946e4bd4822af64d0e85d3923d703135`. `GatewayDecision` now exposes its issuer expiry as a checked system time. Request access records an `Instant` before reading wall time and before contacting Auth, rounds the millisecond wall observation up, and derives a conservative monotonic deadline from that initial observation and the issuer expiry. At or after the deadline the existing latch closes even if wall time appears to have moved back between checks; overflow or unrepresentable times fail closed. A deterministic test checks the rounding, exact boundary and permanent denial. The existing wall-clock expiry and request checks remain in force. This is local logic, not a fresh revocation check or evidence of live ingress; suspend/clock behavior beyond the platform's `Instant` contract and live issuer behavior remain unqualified.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-auth/Cargo.toml` and `cargo fmt --manifest-path crates/horizon-central/Cargo.toml`.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 11 passed.
+- `cargo clippy --manifest-path crates/horizon-auth/Cargo.toml --all-targets --locked --offline -- -D warnings`.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 139 Central library tests passed, 3 ignored, CLI and selected fixtures passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: qualify actual issuer revocation and gateway ingress under authorized lab conditions, and continue Mini identity, isolation and persistent native work without bypassing upstream release gates. Formal acceptance remains 0/11.

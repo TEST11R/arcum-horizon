@@ -42,3 +42,5 @@ Codex workforce attempt ID capture evidence is in [the project evidence](evidenc
 Codex Central intent commitment laboratory evidence is in [the project evidence](evidence/codex-project/README.md#central-intent-commitment-in-mini-laboratory-guard). Canonical checkpoint remains HZ-216.
 
 Codex gateway access denial latch evidence is in [the project evidence](evidence/codex-project/README.md#gateway-access-denial-latch). Canonical checkpoint remains HZ-216.
+
+Codex gateway Auth monotonic expiry evidence is in [the project evidence](evidence/codex-project/README.md#gateway-auth-monotonic-expiry-bound). Canonical checkpoint remains HZ-216.

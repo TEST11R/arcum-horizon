@@ -59,7 +59,7 @@ pub fn access_rule(
 use crate::gateway_ingress::PublishedRequest;
 use horizon_auth::{Client, Denial, GatewayDecision, Proofs};
 use std::cell::Cell;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Facts from the established local application session, never raw headers
 /// interpreted by the gateway. The configured Auth issuer verifies both proofs.
@@ -90,19 +90,24 @@ pub struct RequestAccess<'a> {
 struct AccessWindow {
     last_ms: Cell<u64>,
     closed: Cell<bool>,
+    deadline: Option<Instant>,
 }
 
 impl AccessWindow {
     fn check(
         &self,
         now: Result<u64, Error>,
+        monotonic: Instant,
         validate: impl FnOnce(u64) -> Result<(), Error>,
     ) -> Result<u64, Error> {
         if self.closed.get() {
             return Err(Error::StaleRequest);
         }
         let result = now.and_then(|now| {
-            if now == 0 || now < self.last_ms.get() {
+            if now == 0
+                || now < self.last_ms.get()
+                || self.deadline.is_some_and(|deadline| monotonic >= deadline)
+            {
                 return Err(Error::StaleRequest);
             }
             self.last_ms.set(now);
@@ -116,6 +121,19 @@ impl AccessWindow {
     }
 }
 
+// Start is sampled before the wall clock. Round the wall observation up by
+// one millisecond so truncation cannot lengthen the issuer's lifetime.
+fn expiry_deadline(start: Instant, observed_ms: u64, expiry: SystemTime) -> Result<Instant, Error> {
+    let upper_ms = observed_ms.checked_add(1).ok_or(Error::Unavailable)?;
+    let upper_wall = UNIX_EPOCH
+        .checked_add(Duration::from_millis(upper_ms))
+        .ok_or(Error::Unavailable)?;
+    let remaining = expiry
+        .duration_since(upper_wall)
+        .map_err(|_| Error::Denied)?;
+    start.checked_add(remaining).ok_or(Error::Unavailable)
+}
+
 impl ApplicationGate {
     pub fn new(auth: Client) -> Self {
         Self { auth }
@@ -126,6 +144,7 @@ impl ApplicationGate {
         request: &'a PublishedRequest<'a>,
         caller: Caller<'_>,
     ) -> Result<RequestAccess<'a>, Error> {
+        let start = Instant::now();
         let observed = wall_ms()?;
         let (published, _, _) = request
             .selection(observed)
@@ -161,6 +180,16 @@ impl ApplicationGate {
             }
             _ => return Err(Error::Denied),
         };
+        let deadline = decision
+            .as_ref()
+            .map(|decision| {
+                expiry_deadline(
+                    start,
+                    observed,
+                    decision.valid_until().ok_or(Error::Unavailable)?,
+                )
+            })
+            .transpose()?;
         let result = RequestAccess {
             request,
             class,
@@ -168,6 +197,7 @@ impl ApplicationGate {
             window: AccessWindow {
                 last_ms: Cell::new(observed),
                 closed: Cell::new(false),
+                deadline,
             },
         };
         result.current()?;
@@ -181,7 +211,7 @@ impl RequestAccess<'_> {
     }
 
     pub fn current(&self) -> Result<u64, Error> {
-        self.window.check(wall_ms(), |now| {
+        self.window.check(wall_ms(), Instant::now(), |now| {
             self.request
                 .selection(now)
                 .map_err(|_| Error::StaleRequest)?;
@@ -225,24 +255,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn issuer_expiry_has_conservative_monotonic_deadline() {
+        let start = Instant::now();
+        let expiry = UNIX_EPOCH + Duration::from_secs(12);
+        let deadline = expiry_deadline(start, 10_500, expiry).unwrap();
+        assert_eq!(deadline.duration_since(start), Duration::from_millis(1499));
+        let window = AccessWindow {
+            last_ms: Cell::new(10_500),
+            closed: Cell::new(false),
+            deadline: Some(deadline),
+        };
+        assert_eq!(
+            window.check(Ok(10_500), deadline - Duration::from_millis(1), |_| Ok(())),
+            Ok(10_500)
+        );
+        assert_eq!(
+            window.check(Ok(10_500), deadline, |_| Ok(())),
+            Err(Error::StaleRequest)
+        );
+        assert_eq!(
+            window.check(Ok(10_500), start, |_| Ok(())),
+            Err(Error::StaleRequest)
+        );
+        assert_eq!(expiry_deadline(start, 12_000, expiry), Err(Error::Denied));
+    }
+
+    #[test]
     fn access_window_never_recovers_after_denial_or_clock_rollback() {
         let window = AccessWindow::default();
-        assert_eq!(window.check(Ok(100), |_| Ok(())), Ok(100));
+        assert_eq!(window.check(Ok(100), Instant::now(), |_| Ok(())), Ok(100));
         assert_eq!(
-            window.check(Ok(101), |_| Err(Error::Denied)),
+            window.check(Ok(101), Instant::now(), |_| Err(Error::Denied)),
             Err(Error::Denied)
         );
-        assert_eq!(window.check(Ok(102), |_| Ok(())), Err(Error::StaleRequest));
+        assert_eq!(
+            window.check(Ok(102), Instant::now(), |_| Ok(())),
+            Err(Error::StaleRequest)
+        );
         let window = AccessWindow::default();
-        assert_eq!(window.check(Ok(100), |_| Ok(())), Ok(100));
-        assert_eq!(window.check(Ok(99), |_| Ok(())), Err(Error::StaleRequest));
-        assert_eq!(window.check(Ok(101), |_| Ok(())), Err(Error::StaleRequest));
+        assert_eq!(window.check(Ok(100), Instant::now(), |_| Ok(())), Ok(100));
+        assert_eq!(
+            window.check(Ok(99), Instant::now(), |_| Ok(())),
+            Err(Error::StaleRequest)
+        );
+        assert_eq!(
+            window.check(Ok(101), Instant::now(), |_| Ok(())),
+            Err(Error::StaleRequest)
+        );
         let window = AccessWindow::default();
         assert_eq!(
-            window.check(Err(Error::Unavailable), |_| Ok(())),
+            window.check(Err(Error::Unavailable), Instant::now(), |_| Ok(())),
             Err(Error::Unavailable)
         );
-        assert_eq!(window.check(Ok(100), |_| Ok(())), Err(Error::StaleRequest));
+        assert_eq!(
+            window.check(Ok(100), Instant::now(), |_| Ok(())),
+            Err(Error::StaleRequest)
+        );
     }
 
     fn name(value: &str) -> Name {

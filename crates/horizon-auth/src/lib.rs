@@ -287,6 +287,11 @@ impl MembershipReadDecision {
 pub struct GatewayDecision(Decision);
 
 impl GatewayDecision {
+    /// The issuer's absolute expiry, not a revocation check.
+    pub fn valid_until(&self) -> Option<SystemTime> {
+        UNIX_EPOCH.checked_add(Duration::from_secs(self.0.expires_at))
+    }
+
     pub fn is_unexpired(&self) -> bool {
         now_seconds().is_ok_and(|now| now < self.0.expires_at)
     }
