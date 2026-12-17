@@ -336,6 +336,7 @@ pub fn signing_payload(
 /// publication and not authority to admit or dispatch any operation.
 pub struct VerifiedZonePolicy {
     policy: ZonePolicy,
+    producer: [u8; 32],
     stamp: PolicyStamp,
     validity: Validity,
 }
@@ -366,9 +367,14 @@ impl VerifiedZonePolicy {
         };
         Ok(Self {
             policy,
+            producer: *pinned_producer,
             stamp,
             validity,
         })
+    }
+
+    pub fn is_from(&self, operator_pin: &[u8; 32]) -> bool {
+        &self.producer == operator_pin
     }
 
     pub fn stamp(&self) -> PolicyStamp {
@@ -381,7 +387,7 @@ impl VerifiedZonePolicy {
 
     /// Derive one advisory projection from the verified whole-zone policy.
     /// No mutable caller facts or retained intent are accepted here.
-    pub fn project(&self, intent: &IntentBinding) -> Result<PolicyProjection<'_>, Error> {
+    pub(crate) fn project(&self, intent: &IntentBinding) -> Result<PolicyProjection<'_>, Error> {
         let requested = &intent.scope;
         if requested.destination != *self.destination()
             || requested.service.app.zone.tenant != requested.destination.tenant
@@ -554,6 +560,8 @@ mod tests {
             )
         };
         let good = verify(fixture(), &destination, &pin, rev, validity, 50).unwrap();
+        assert!(good.is_from(&pin));
+        assert!(!good.is_from(&[39; 32]));
         assert!(good.is_current_at(69));
         assert!(!good.is_current_at(70));
         assert_eq!(good.stamp().revision, rev);

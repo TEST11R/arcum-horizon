@@ -1,5 +1,6 @@
 //! Central library boundary for advisory-only regional requests. No listener,
 //! automatic recovery, carrier, bearer ticket, or execution permission.
+use crate::zone_policy::VerifiedZonePolicy;
 use horizon_auth::{Client, Denial as AuthDenial, Proofs, RegionalAction};
 use horizon_core::{
     advisory::{CurrentGrant, CurrentService, CurrentWorker, RecordedIntent, RegionalSnapshot},
@@ -31,20 +32,19 @@ pub struct Credentials<'a> {
 /// The full zone stamp is supplied by the trusted policy producer, not
 /// calculated from the one-request projection. The native fence must agree.
 pub struct PolicyObservation<'a> {
-    pub stamp: PolicyStamp,
-    pub projection: PolicyProjection<'a>,
+    pub snapshot: &'a VerifiedZonePolicy,
     pub still_authoritative: &'a dyn Fn() -> bool,
 }
 
 /// Policy facts supplied by the independent producer. The retained intent is
 /// loaded separately from its immutable native row, never supplied here.
-pub struct PolicyProjection<'a> {
-    pub current_app_key: Option<[u8; 32]>,
-    pub destination: &'a ZoneKey,
-    pub current_region_key: Option<[u8; 32]>,
-    pub service: Option<CurrentService<'a>>,
-    pub grant: Option<CurrentGrant<'a>>,
-    pub worker: Option<CurrentWorker<'a>>,
+pub(crate) struct PolicyProjection<'a> {
+    pub(crate) current_app_key: Option<[u8; 32]>,
+    pub(crate) destination: &'a ZoneKey,
+    pub(crate) current_region_key: Option<[u8; 32]>,
+    pub(crate) service: Option<CurrentService<'a>>,
+    pub(crate) grant: Option<CurrentGrant<'a>>,
+    pub(crate) worker: Option<CurrentWorker<'a>>,
 }
 
 impl<'a> PolicyProjection<'a> {
@@ -92,11 +92,17 @@ pub enum Error {
 
 pub struct RegionalAdvisory {
     auth: Client,
+    policy_producer: [u8; 32],
 }
 
 impl RegionalAdvisory {
-    pub fn new(auth: Client) -> Self {
-        Self { auth }
+    /// This producer key is pinned by Central's operator, independently of
+    /// the regional request, its peer and the candidate declaration.
+    pub fn new(auth: Client, policy_producer: [u8; 32]) -> Self {
+        Self {
+            auth,
+            policy_producer,
+        }
     }
 
     /// Write the evaluated native nonce result under the fresh two-step
@@ -111,24 +117,38 @@ impl RegionalAdvisory {
         attempt: NativeAttempt<'_>,
     ) -> Result<u64, Error> {
         match_peer(peer, original)?;
+        if !policy.snapshot.is_from(&self.policy_producer) {
+            return Err(Error::Policy);
+        }
+        let stamp = policy.snapshot.stamp();
         attempt
             .fence
-            .check_snapshot(attempt.current, policy.stamp, peer.destination)
+            .check_snapshot(attempt.current, stamp, peer.destination)
             .map_err(|_| Error::Policy)?;
-        if !separate_attempt_ids(attempt.id, attempt.intent_ids)
-            || policy.projection.destination != peer.destination
-            || policy.projection.current_region_key != Some(peer.key)
-            || policy.projection.current_app_key != Some(original.application_key)
-            || !(policy.still_authoritative)()
-        {
+        if !separate_attempt_ids(attempt.id, attempt.intent_ids) {
             return Err(Error::Policy);
         }
         let start = now().ok_or(Error::Clock)?;
         if !starts_current(Some(start), original.admitted_at_seconds) {
             return Err(Error::Clock);
         }
+        let policy_clock = || now().filter(|time| policy.snapshot.is_current_at(*time));
+        let authoritative = read_window(start, &policy_clock, policy.still_authoritative);
+        if !authoritative() {
+            return Err(Error::Policy);
+        }
+        let projection = policy
+            .snapshot
+            .project(original.intent)
+            .map_err(|_| Error::Policy)?;
+        if projection.destination != peer.destination
+            || projection.current_region_key != Some(peer.key)
+            || projection.current_app_key != Some(original.application_key)
+        {
+            return Err(Error::Policy);
+        }
         let digest = original
-            .authorization_digest(&peer.destination.tenant, peer.principal, policy.stamp)
+            .authorization_digest(&peer.destination.tenant, peer.principal, stamp)
             .map_err(Error::Store)?;
         let grant = self
             .auth
@@ -140,11 +160,10 @@ impl RegionalAdvisory {
                 credentials.proofs,
             )
             .map_err(Error::Auth)?;
-        if !grant.is_unexpired() || !(policy.still_authoritative)() {
+        let allowed = || grant.is_unexpired() && authoritative();
+        if !allowed() {
             return Err(Error::Policy);
         }
-        let allow = || grant.is_unexpired() && (policy.still_authoritative)();
-        let allowed = read_window(start, &now, &allow);
         let intent = attempt
             .intents
             .load_while(
@@ -162,7 +181,7 @@ impl RegionalAdvisory {
             original.intent,
             original.nonce,
             peer.key,
-            policy.projection.with_intent(&intent),
+            projection.with_intent(&intent),
             original.admitted_at_seconds,
         )
         .map_err(Error::Preparation)?;
@@ -173,7 +192,7 @@ impl RegionalAdvisory {
                 attempt.id,
                 attempt.row,
                 attempt.current,
-                policy.stamp,
+                stamp,
                 &prepared,
                 AdviceObservation {
                     clock: &clock,
