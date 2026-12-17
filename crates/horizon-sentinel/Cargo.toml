@@ -30,3 +30,11 @@ horizon-central = { path = "../horizon-central", optional = true }
 name = "qualify_collector"
 required-features = ["managed-collector"]
 test = true
+
+[[bin]]
+name = "horizon-sentinel-collector"
+required-features = ["collector-companion"]
+
+[[example]]
+name = "companion_probe"
+required-features = ["collector-companion"]

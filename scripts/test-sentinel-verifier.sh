@@ -103,6 +103,19 @@ if [ "$(uname -s)" = Linux ]; then
     sed -n '/^ed25519-dalek = /p; /^rustix = /p; /^zeroize = /p' "$root/crates/horizon-sentinel/Cargo.toml" > "$dir/companion-deps"
     test "$(wc -l < "$dir/companion-deps")" -eq 3
     sed -i '/^\[dependencies\]/r '"$dir/companion-deps" "$dir/Cargo.toml"
+    mkdir -p "$dir/src/bin"
+    cp "$root/crates/horizon-sentinel/src/bin/horizon-sentinel-collector.rs" "$dir/src/bin/"
+    cp "$root/crates/horizon-sentinel/examples/companion_probe.rs" "$dir/examples/"
+    cat >> "$dir/Cargo.toml" <<'COMPANION'
+
+[[bin]]
+name = "horizon-sentinel-collector"
+required-features = ["collector-companion"]
+
+[[example]]
+name = "companion_probe"
+required-features = ["collector-companion"]
+COMPANION
     features="${features:+$features,}collector-companion"
     case "$features" in --features=*) ;; *) features="--features=$features";; esac
 fi
@@ -114,5 +127,9 @@ if [ "$(uname -s)" = Linux ]; then
     export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$dir/target"}
     cargo build --manifest-path "$dir/Cargo.toml" --example collector_probe --locked --offline
     timeout 10s "$CARGO_TARGET_DIR/debug/examples/collector_probe"
+    # Both are components under test, not started Sentinel or SSDB services.
+    cargo build --manifest-path "$dir/Cargo.toml" --locked --offline --features=collector-companion --bin horizon-sentinel-collector --example companion_probe
+    timeout 10s "$CARGO_TARGET_DIR/debug/examples/companion_probe" "$CARGO_TARGET_DIR/debug/horizon-sentinel-collector"
+
 fi
 echo "HZ-SENTINEL-VERIFIER-TEST-PASS (not service, persistence or routing qualification)"
