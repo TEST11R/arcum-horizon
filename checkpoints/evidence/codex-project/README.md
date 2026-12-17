@@ -917,3 +917,18 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` and `git diff --cached --check` — exit 0.
 
 Next builder: use this only as bounded upstream guard evidence; qualify independently authorized Central-to-Mini identity and invocation mapping, real issuer key provenance, persistent storage and revocation under the allowed lab conditions. Preserve unknown-write handling and upstream gates. Formal acceptance remains 0/11.
+
+## Central intent and Mini scope projection gap
+
+Canonical parent `3e34e972a5499990e13ac4950ec8e759951c9a41`. A disposable fixture builds the actual Central `IntentBinding` and pinned Mini `mh_amf::invocation`. Two distinct, well-shaped Central bindings differ in application deployment, destination zone, worker, catalogue revision and workflow revision, yet yield the same Mini invocation under the fixture's illustrative projection of tenant, app, service, operation, payload, nonce, expiry and grant revision. This demonstrates that this particular projection loses information; it is not an approved mapping, not an exhaustive proof that no safe binding exists, and does not identify a production dispatch path. The application key and issuer identity are not qualified by this test. No grant or handoff is enabled.
+
+The fixture uses Mini `2366bee760597e47dd683b11d387522b5d18d7a5`, AMF `a71d5aa57d01c752aba6074050e9cb1c13415643`, a disposable local dependency graph and the same in-memory guard limitations as the preceding evidence. The local Central package is added only to this test graph.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `rustfmt --edition 2021 scripts/fixtures/mini_amf_guard.rs`.
+- `MINI_SOURCE=/workspace/mini AMF_SOURCE=/workspace/amf-reference sh scripts/test-mini-amf-guard.sh` — two tests passed in both offline runs; strict Clippy passed.
+- `printf payload | sha256sum` — `239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5`.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: establish an independently authenticated, exact binding for every Central field required by destination policy, with issuer-owned key provenance and revocation. Do not infer it from the illustrative projection, enable dispatch, replay unknown writes, or bypass sandbox and upstream gates. Formal acceptance remains 0/11.

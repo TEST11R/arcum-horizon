@@ -37,3 +37,67 @@ fn exact_scope_replay_revocation_and_tenant_denial() {
     assert!(guard.revoke(&revoked).unwrap());
     assert!(guard.authorize(&revoked, 10).is_err());
 }
+
+#[test]
+fn naive_mini_scope_omits_central_binding_fields() {
+    use horizon_core::{
+        advisory::{IntentBinding, OperationName, OperationScope, WorkerClass},
+        catalogue::{AppKey, Name, ServiceKey, ZoneKey},
+    };
+    use mh_amf::invocation;
+    let name = |s| Name::parse(s).unwrap();
+    let zone = ZoneKey {
+        tenant: name("tenant-a"),
+        zone: name("eu-1"),
+    };
+    let original = IntentBinding {
+        scope: OperationScope {
+            service: ServiceKey {
+                app: AppKey {
+                    zone: zone.clone(),
+                    app: name("shop"),
+                    deployment: name("one"),
+                },
+                service: name("items"),
+            },
+            destination: zone,
+            operation: OperationName::parse("read").unwrap(),
+            worker_class: WorkerClass::Transport,
+        },
+        intent_nonce: [1; 16],
+        // SHA-256("payload")
+        payload_sha256: [
+            0x23, 0x9f, 0x59, 0xed, 0x55, 0xe7, 0x37, 0xc7, 0x71, 0x47, 0xcf, 0x55, 0xad, 0x0c,
+            0x1b, 0x03, 0x0b, 0x6d, 0x7e, 0xe7, 0x48, 0xa7, 0x42, 0x69, 0x52, 0xf9, 0xb8, 0x52,
+            0xd5, 0xa9, 0x35, 0xe5,
+        ],
+        catalogue_revision: 1,
+        grant_revision: 1,
+        workflow_revision: 1,
+        worker: name("worker-one"),
+    };
+    // This illustrative projection is deliberately not an integration API.
+    let projection = |b: &IntentBinding| {
+        invocation(
+            b.scope.service.app.zone.tenant.as_str(),
+            b.scope.service.app.app.as_str(),
+            b.scope.service.service.as_str(),
+            b.scope.operation.as_str(),
+            b"payload",
+            100,
+            b.intent_nonce,
+            b.grant_revision,
+        )
+        .unwrap()
+    };
+    let mut changed = original.clone();
+    changed.scope.service.app.deployment = name("two");
+    changed.scope.destination.zone = name("eu-2");
+    changed.worker = name("worker-two");
+    changed.catalogue_revision = 2;
+    changed.workflow_revision = 2;
+    assert!(original.check_shape().is_ok());
+    assert!(changed.check_shape().is_ok());
+    assert_ne!(original, changed);
+    assert_eq!(projection(&original), projection(&changed));
+}

@@ -32,3 +32,5 @@ Codex worker readback ID separation evidence is in [the project evidence](eviden
 Codex application intent reconciliation ID evidence is in [the project evidence](evidence/codex-project/README.md#application-intent-reconciliation-original-ids). Canonical checkpoint remains HZ-216.
 
 Codex pinned Mini AMF laboratory guard evidence is in [the project evidence](evidence/codex-project/README.md#pinned-mini-amf-laboratory-guard). Canonical checkpoint remains HZ-216.
+
+Codex Central and Mini scope projection evidence is in [the project evidence](evidence/codex-project/README.md#central-intent-and-mini-scope-projection-gap). Canonical checkpoint remains HZ-216.

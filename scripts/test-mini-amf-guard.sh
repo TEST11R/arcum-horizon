@@ -2,6 +2,7 @@
 # Pinned upstream laboratory guard only; no listener or live authorization.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+case "$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
 mini=$(realpath "${MINI_SOURCE:?set MINI_SOURCE to the Mini git repository}")
 amf=$(realpath "${AMF_SOURCE:?set AMF_SOURCE to the AMF git repository}")
 mini_pin=2366bee760597e47dd683b11d387522b5d18d7a5
@@ -33,7 +34,7 @@ path.write_text(text)
 PY
 cp "$root/scripts/fixtures/mini_amf_guard.rs" "$work/test/src/lib.rs"
 cp "$work/mini/Cargo.lock" "$work/test/Cargo.lock"
-cat > "$work/test/Cargo.toml" <<'MANIFEST'
+cat > "$work/test/Cargo.toml" <<MANIFEST
 [package]
 name = "hz-mini-amf-guard"
 version = "0.0.0"
@@ -42,6 +43,7 @@ publish = false
 [workspace]
 [dependencies]
 mh-amf = { path = "../mini/crates/mh-amf" }
+horizon-core = { path = "$root/crates/horizon-core" }
 MANIFEST
 # The copied upstream lock retains its yanked but pinned serde version.
 cargo test --manifest-path "$work/test/Cargo.toml" --offline
