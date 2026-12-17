@@ -1,7 +1,12 @@
-//! A single exact native Match, projecting names only. No app prefix scans,
+//! A single exact native Match, projecting names or full manifests. No app prefix scans,
 //! in-memory side index, or parallel table competing for authority.
-use super::{decode_row, membership_key, read_error, request_id, Error, Store, Stored};
-use horizon_core::catalogue::{AppKey, Name, ServiceKey};
+use super::{
+    decode_row, ensure_origin, membership_key, read_error, request_id, Error, Store, Stored,
+};
+use horizon_core::{
+    advisory::CurrentService,
+    catalogue::{AppKey, Name, ServiceKey},
+};
 use libssdb::client::{Compare, Filter, MatchRow, Scalar, ScalarRef};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,6 +18,25 @@ const PROJECTION: [u8; 3] = [0, 5, 6];
 const MANIFEST_PROJECTION: [u8; 7] = [0, 1, 2, 3, 4, 5, 6];
 const DISCRIMINATOR: u8 = 6;
 pub const MAX_MEMBERS: u16 = 32;
+
+/// One fresh app observation, including the exact native session even for
+/// an empty result. This is not an app inventory or cross-app transaction.
+pub struct AppCatalogue {
+    origin: Arc<()>,
+    request_id: [u8; 16],
+    app: AppKey,
+    records: Vec<Stored>,
+}
+
+impl AppCatalogue {
+    pub fn app(&self) -> &AppKey {
+        &self.app
+    }
+
+    pub fn services(&self) -> impl Iterator<Item = CurrentService<'_>> {
+        self.records.iter().filter_map(Stored::current_service)
+    }
+}
 
 impl Store {
     /// Return names visible to the bound private SSDB enrollment at one
@@ -69,6 +93,58 @@ impl Store {
                 )
                 .map_err(read_error)
         })
+    }
+    pub fn membership_scope_matches(&self, tenant: &Name) -> bool {
+        self.membership_layout && &self.tenant == tenant
+    }
+
+    pub fn observe_app_catalogue_while(
+        &self,
+        id: [u8; 16],
+        app: &AppKey,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<AppCatalogue, Error> {
+        let records = self.read_membership_manifests_while(id, app, allowed)?;
+        Ok(AppCatalogue {
+            origin: self.origin.clone(),
+            request_id: id,
+            app: app.clone(),
+            records,
+        })
+    }
+
+    /// Read the exact same app afresh, without replaying the old request.
+    /// Row identity, version and all manifest fields must still agree.
+    pub fn confirm_app_catalogue_while(
+        &self,
+        id: [u8; 16],
+        expected: &AppCatalogue,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<(), Error> {
+        validate_confirmation(&self.origin, id, expected)?;
+        let current = self.read_membership_manifests_while(id, expected.app(), allowed)?;
+        confirm_records(expected, &current)
+    }
+}
+
+fn validate_confirmation(
+    origin: &Arc<()>,
+    id: [u8; 16],
+    expected: &AppCatalogue,
+) -> Result<(), Error> {
+    ensure_origin(origin, &expected.origin)?;
+    request_id(id)?;
+    if id == expected.request_id {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn confirm_records(expected: &AppCatalogue, current: &[Stored]) -> Result<(), Error> {
+    if expected.records == current {
+        Ok(())
+    } else {
+        Err(Error::Rejected)
     }
 }
 
@@ -216,6 +292,51 @@ mod tests {
                 Scalar::Text(SCOPE.into()),
             ],
         }
+    }
+
+    #[test]
+    fn both_empty_and_populated_catalogues_require_the_same_session_and_fresh_id() {
+        let origin = Arc::new(());
+        let row = manifest_row(1, "a|eu|shop|live|alpha");
+        let to_records =
+            |rows: &[MatchRow]| decode_manifests(origin.clone(), &app(), SCOPE, rows).unwrap();
+        let expected = AppCatalogue {
+            origin: origin.clone(),
+            request_id: [1; 16],
+            app: app(),
+            records: to_records(std::slice::from_ref(&row)),
+        };
+        assert_eq!(validate_confirmation(&origin, [2; 16], &expected), Ok(()));
+        assert_eq!(
+            validate_confirmation(&origin, [1; 16], &expected),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            confirm_records(&expected, &to_records(std::slice::from_ref(&row))),
+            Ok(())
+        );
+        assert_eq!(confirm_records(&expected, &[]), Err(Error::Rejected));
+        let mut rotated_row = row.clone();
+        rotated_row.version += 1;
+        assert_eq!(
+            confirm_records(&expected, &to_records(&[rotated_row])),
+            Err(Error::Rejected)
+        );
+        let mut changed_quota = row;
+        changed_quota.values[4] = Scalar::Integer(1024);
+        assert_eq!(
+            confirm_records(&expected, &to_records(&[changed_quota])),
+            Err(Error::Rejected)
+        );
+        let empty = AppCatalogue {
+            records: vec![],
+            ..expected
+        };
+        assert_eq!(confirm_records(&empty, &[]), Ok(()));
+        assert_eq!(
+            validate_confirmation(&Arc::new(()), [2; 16], &empty),
+            Err(Error::Scope)
+        );
     }
 
     #[test]
