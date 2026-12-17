@@ -1,6 +1,6 @@
 //! Central library boundary for advisory-only regional requests. No listener,
 //! automatic recovery, carrier, bearer ticket, or execution permission.
-use crate::zone_policy::VerifiedZonePolicy;
+use crate::zone_policy::{two_phase_guard, PlacementFence, VerifiedZonePolicy};
 use horizon_auth::{Client, Denial as AuthDenial, Proofs, RegionalAction};
 use horizon_core::{
     advisory::{CurrentGrant, CurrentService, CurrentWorker, RecordedIntent, RegionalSnapshot},
@@ -33,6 +33,7 @@ pub struct Credentials<'a> {
 /// calculated from the one-request projection. The native fence must agree.
 pub struct PolicyObservation<'a> {
     pub snapshot: &'a VerifiedZonePolicy,
+    pub placement: PlacementFence<'a>,
     pub still_authoritative: &'a dyn Fn() -> bool,
 }
 
@@ -125,9 +126,15 @@ impl RegionalAdvisory {
             .fence
             .check_snapshot(attempt.current, stamp, peer.destination)
             .map_err(|_| Error::Policy)?;
-        if !separate_attempt_ids(attempt.id, attempt.intent_ids) {
+        if !policy.snapshot.matches_placement(policy.placement.evidence)
+            || !separate_attempt_ids(attempt.id, attempt.intent_ids)
+        {
             return Err(Error::Policy);
         }
+        policy
+            .placement
+            .validate_ids(std::iter::once(attempt.id).chain(attempt.intent_ids))
+            .map_err(|_| Error::Policy)?;
         let start = now().ok_or(Error::Clock)?;
         if !starts_current(Some(start), original.admitted_at_seconds) {
             return Err(Error::Clock);
@@ -186,6 +193,11 @@ impl RegionalAdvisory {
         )
         .map_err(Error::Preparation)?;
         let clock = || now().filter(|current| *current >= observed);
+        let before_deadline =
+            || allowed() && clock().is_some_and(|current| current < prepared.deadline());
+        let placement_guard = two_phase_guard(&before_deadline, |phase| {
+            policy.placement.confirm(phase, &before_deadline)
+        });
         attempt
             .fence
             .record_advisory_while(
@@ -196,7 +208,7 @@ impl RegionalAdvisory {
                 &prepared,
                 AdviceObservation {
                     clock: &clock,
-                    allowed: &allowed,
+                    allowed: &placement_guard,
                 },
             )
             .map_err(|error| match error {

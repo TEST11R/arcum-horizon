@@ -515,6 +515,10 @@ impl VerifiedZonePolicy {
         self.policy.destination()
     }
 
+    pub(crate) fn matches_placement(&self, placement: &ActivePlacement) -> bool {
+        self.policy.matches_placement(placement)
+    }
+
     /// Derive one advisory projection from the verified whole-zone policy.
     /// No mutable caller facts or retained intent are accepted here.
     pub(crate) fn project(&self, intent: &IntentBinding) -> Result<PolicyProjection<'_>, Error> {
@@ -577,7 +581,7 @@ impl VerifiedZonePolicy {
                 .chain(p.evidence.observation_ids()),
         )?;
         let open = publication_window(self.validity, p.clock, p.authorized);
-        let guarded = catalogue_window(&open, |index| {
+        let guarded = two_phase_guard(&open, |index| {
             let ids = [p.before, p.after][index];
             p.placement.confirm(index, &open) && p.evidence.confirm(p.catalogue, ids, &open).is_ok()
         });
@@ -595,7 +599,7 @@ impl VerifiedZonePolicy {
     }
 }
 
-fn catalogue_window<'a>(
+pub(crate) fn two_phase_guard<'a>(
     open: &'a dyn Fn() -> bool,
     confirm: impl Fn(usize) -> bool + 'a,
 ) -> impl Fn() -> bool + 'a {
@@ -775,7 +779,7 @@ mod tests {
     fn publication_observes_catalogue_at_both_boundaries_and_never_reopens() {
         let changed = std::cell::Cell::new(false);
         let phases = std::cell::RefCell::new(Vec::new());
-        let window = catalogue_window(&|| true, |index| {
+        let window = two_phase_guard(&|| true, |index| {
             phases.borrow_mut().push(index);
             !changed.get()
         });
@@ -785,7 +789,7 @@ mod tests {
         changed.set(false);
         assert!(!window());
         assert_eq!(*phases.borrow(), [0, 1]);
-        let first_refused = catalogue_window(&|| true, |index| {
+        let first_refused = two_phase_guard(&|| true, |index| {
             assert_eq!(index, 0);
             false
         });

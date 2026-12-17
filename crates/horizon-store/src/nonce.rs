@@ -98,7 +98,8 @@ pub fn prepare_advisory<'a>(
 impl PreparedAdvisory<'_> {
     /// Exact receipt for reconciliation. Seeing a prepared receipt does not
     /// establish a native write, and a historical match does not reissue it.
-    pub(crate) fn deadline(&self) -> u64 {
+    /// Exclusive deadline for native I/O guarding this prepared outcome.
+    pub fn deadline(&self) -> u64 {
         self.deadline
     }
 
