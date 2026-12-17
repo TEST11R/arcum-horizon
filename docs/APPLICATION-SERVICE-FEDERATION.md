@@ -578,9 +578,12 @@ not from the app's assertion. It checks the exact operation, revision,
 protocol, payload length and digest before asking the existing native
 writer to recheck the signature, grant, policy and placement and insert.
 
-Before asking the signed native writer to insert, the adapter creates an
-owner-private recovery file for the exact nonce and syncs the file and
-directory. The file records only the immutable intent digest and original
+After validating the exact signature and obtaining the scoped Auth grant,
+but before the native insert, the adapter creates an owner-private recovery
+file for the exact nonce and syncs the file and directory. Requests denied
+by signature or Auth do not reserve a nonce. After the sync, the writer
+rechecks continuing authority and the exact native placement and policy.
+A later denial may leave the reservation; it is never silently removed. The file records only the immutable intent digest and original
 native request IDs, not payload bytes, keys, proof headers or tokens.
 An existing or interrupted reservation refuses a new submission. On
 restart, reopen the same directory and pass the exact original request,

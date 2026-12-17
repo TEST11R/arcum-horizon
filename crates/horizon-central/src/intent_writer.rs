@@ -99,6 +99,7 @@ pub enum Error {
     Inactive,
     Intent(IntentCheckError),
     Auth(Denial),
+    RecoveryUnavailable,
     Store(StoreError),
 }
 
@@ -166,6 +167,20 @@ impl<'a> IntentWriter<'a> {
         authorization: Authorization<'_>,
         attempt: Attempt<'_>,
     ) -> Result<u64, Error> {
+        self.record_after_preflight(policy, intent, authorization, attempt, || Ok(()))
+    }
+
+    /// Reserve local recovery only after signature validation and Auth.
+    /// The callback runs once at most and must finish durably before the
+    /// first exact native placement/policy checks and any intent insert.
+    pub(crate) fn record_after_preflight(
+        &self,
+        policy: &VerifiedZonePolicy,
+        intent: &RecordedIntent,
+        authorization: Authorization<'_>,
+        attempt: Attempt<'_>,
+        reserve: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<u64, Error> {
         self.registry
             .check_active_origin(attempt.placement.evidence)
             .map_err(Error::Store)?;
@@ -208,22 +223,56 @@ impl<'a> IntentWriter<'a> {
             )
             .map_err(Error::Auth)?;
         let allowed = || grant.is_unexpired() && authoritative();
-        let guarded = two_phase_guard(&allowed, |phase| {
-            attempt.placement.confirm(self.registry, phase, &allowed)
-                && self
-                    .fence
-                    .confirm_stamp_while(
-                        attempt.policy_read_ids[phase],
-                        policy.destination(),
-                        policy.stamp(),
-                        &allowed,
-                    )
-                    .is_ok()
-        });
-        self.intents
-            .record_while(attempt.request, attempt.row, intent, &guarded)
-            .map_err(Error::Store)
+        guarded_record(
+            &allowed,
+            |phase| {
+                attempt.placement.confirm(self.registry, phase, &allowed)
+                    && self
+                        .fence
+                        .confirm_stamp_while(
+                            attempt.policy_read_ids[phase],
+                            policy.destination(),
+                            policy.stamp(),
+                            &allowed,
+                        )
+                        .is_ok()
+            },
+            reserve,
+            |guard| {
+                self.intents
+                    .record_while(attempt.request, attempt.row, intent, guard)
+            },
+        )
     }
+}
+
+fn guarded_record(
+    allowed: &dyn Fn() -> bool,
+    confirm: impl Fn(usize) -> bool,
+    reserve: impl FnOnce() -> std::io::Result<()>,
+    record: impl FnOnce(&dyn Fn() -> bool) -> Result<u64, StoreError>,
+) -> Result<u64, Error> {
+    let reserve = std::cell::RefCell::new(Some(reserve));
+    let reservation_failed = std::cell::Cell::new(false);
+    let guarded = two_phase_guard(allowed, |phase| {
+        if phase == 0 {
+            let Some(reserve) = reserve.borrow_mut().take() else {
+                reservation_failed.set(true);
+                return false;
+            };
+            if reserve().is_err() {
+                reservation_failed.set(true);
+                return false;
+            }
+        }
+        // Check both the live grant and exact placement after fsync.
+        allowed() && confirm(phase)
+    });
+    let result = record(&guarded);
+    if reservation_failed.get() {
+        return Err(Error::RecoveryUnavailable);
+    }
+    result.map_err(Error::Store)
 }
 
 fn read_authority_guard<'a>(
@@ -281,6 +330,82 @@ mod tests {
             original.validate_read([[0; 16], [12; 16]]),
             Err(StoreError::Rejected)
         );
+    }
+
+    #[test]
+    fn native_write_requires_one_durable_reservation_after_preflight() {
+        use std::cell::{Cell, RefCell};
+        let order = RefCell::new(Vec::new());
+        let permitted = Cell::new(true);
+        for (grant, placement, durable, revoke, expected) in [
+            (
+                false,
+                true,
+                true,
+                false,
+                Err(Error::Store(StoreError::Rejected)),
+            ),
+            (
+                true,
+                false,
+                true,
+                false,
+                Err(Error::Store(StoreError::Rejected)),
+            ),
+            (true, true, false, false, Err(Error::RecoveryUnavailable)),
+            (
+                true,
+                true,
+                true,
+                true,
+                Err(Error::Store(StoreError::Rejected)),
+            ),
+            (true, true, true, false, Ok(3)),
+        ] {
+            permitted.set(grant);
+            order.borrow_mut().clear();
+            let result = guarded_record(
+                &|| permitted.get(),
+                |phase| {
+                    order
+                        .borrow_mut()
+                        .push(if phase == 0 { "before" } else { "after" });
+                    placement
+                },
+                || {
+                    order.borrow_mut().push("reserve");
+                    if revoke {
+                        permitted.set(false);
+                    }
+                    durable
+                        .then_some(())
+                        .ok_or(std::io::ErrorKind::Other.into())
+                },
+                |guard| {
+                    if !guard() {
+                        return Err(StoreError::Rejected);
+                    }
+                    order.borrow_mut().push("insert");
+                    if !guard() {
+                        return Err(StoreError::MutationUnknown);
+                    }
+                    Ok(3)
+                },
+            );
+            assert_eq!(result, expected);
+            assert_eq!(
+                order.borrow().as_slice(),
+                if !grant {
+                    &[][..]
+                } else if !durable || revoke {
+                    &["reserve"][..]
+                } else if !placement {
+                    &["reserve", "before"][..]
+                } else {
+                    &["reserve", "before", "insert", "after"][..]
+                }
+            );
+        }
     }
 
     #[test]

@@ -160,12 +160,9 @@ impl<'a> ApplicationSubmission<'a> {
             return Err(Error::NotListed);
         }
         let original_ids = attempt.original_ids();
-        self.recovery
-            .reserve(binding.intent_nonce, immutable_digest, &original_ids)
-            .map_err(|_| Error::RecoveryUnavailable)?;
         let continuing = request.write_authorization.still_authoritative;
         let clock = || clock().filter(|&t| t >= now);
-        match self.writer.record(
+        match self.writer.record_after_preflight(
             policy,
             intent,
             Authorization {
@@ -174,6 +171,10 @@ impl<'a> ApplicationSubmission<'a> {
                 ..request.write_authorization
             },
             attempt,
+            || {
+                self.recovery
+                    .reserve(binding.intent_nonce, immutable_digest, &original_ids)
+            },
         ) {
             Ok(native_row_version) => Ok(Outcome::Confirmed(ConfirmedIntent {
                 native_row_version,
@@ -185,6 +186,7 @@ impl<'a> ApplicationSubmission<'a> {
                     immutable_digest,
                 })))
             }
+            Err(intent_writer::Error::RecoveryUnavailable) => Err(Error::RecoveryUnavailable),
             Err(error) => Err(Error::Writer(error)),
         }
     }
