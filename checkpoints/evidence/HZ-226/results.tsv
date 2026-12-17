@@ -1,0 +1,34 @@
+check	exit	observation
+AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only	0	offline Rust and pinned fixtures; strict Clippy
+evidence-1	0	test result: ok. 141 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 7.20s
+evidence-2	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-3	0	test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+evidence-4	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-5	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-6	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-7	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-8	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-9	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.00s
+evidence-10	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-11	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+evidence-12	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-13	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+evidence-14	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-15	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-16	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-17	0	test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.23s
+evidence-18	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-19	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+evidence-20	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-21	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+evidence-22	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-23	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-24	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-25	0	HZ-APP-INTENT-PREPARE-CLI-PASS
+evidence-26	0	    Checking horizon-auth v0.1.0 (/tmp/tmp.cRKMUPe7yc/src/crates/horizon-auth)
+evidence-27	0	    Checking horizon-central v0.1.0 (/tmp/hz-central.jVqku5Kp)
+evidence-28	0	HZ-CENTRAL-OFFLINE-PASS (no TLS listener or live data path)
+evidence-29	0	test result: ok. 91 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+evidence-30	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-31	0	test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+evidence-32	0	HZ-NATIVE-CLIENT-COMPILE-ONLY-PASS (no engine, schema, reads or writes tested)

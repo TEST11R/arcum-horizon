@@ -194,31 +194,46 @@ impl Store {
         read_id: [u8; 16],
         key: &ServiceKey,
     ) -> Result<Option<Stored>, Error> {
+        self.read_while(locate_id, read_id, key, &|| true)
+    }
+
+    /// Read an exact service only while the caller's combined live checks
+    /// hold. A revocation after Locate suppresses both Read and disclosure.
+    pub fn read_while(
+        &self,
+        locate_id: [u8; 16],
+        read_id: [u8; 16],
+        key: &ServiceKey,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<Stored>, Error> {
+        read_ids(locate_id, read_id)?;
         let exact = scoped_key(&self.tenant, key)?;
-        let Some(row) = self
-            .session
-            .locate(locate_id, 0, ScalarRef::Text(&exact))
-            .map_err(read_error)?
-        else {
-            return Ok(None);
-        };
-        let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
-        let Outcome::Data { version, bytes } = self
-            .session
-            .read(read_id, row.get(), &COLUMNS)
-            .map_err(read_error)?
-        else {
-            return Err(Error::UnexpectedReply);
-        };
-        decode_row(
-            self.origin.clone(),
-            key,
-            &exact,
-            row,
-            version,
-            &decode_scalars(&bytes).map_err(read_error)?,
+        guarded_lookup(
+            allowed,
+            || {
+                self.session
+                    .locate(locate_id, 0, ScalarRef::Text(&exact))
+                    .map_err(read_error)
+            },
+            |row| {
+                let row = NonZeroU64::new(row).ok_or(Error::UnexpectedReply)?;
+                let Outcome::Data { version, bytes } = self
+                    .session
+                    .read(read_id, row.get(), &COLUMNS)
+                    .map_err(read_error)?
+                else {
+                    return Err(Error::UnexpectedReply);
+                };
+                decode_row(
+                    self.origin.clone(),
+                    key,
+                    &exact,
+                    row,
+                    version,
+                    &decode_scalars(&bytes).map_err(read_error)?,
+                )
+            },
         )
-        .map(Some)
     }
 
     pub fn revise(

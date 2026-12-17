@@ -5,6 +5,7 @@ use crate::{
     intent_writer::{
         self, Attempt, Authorization, HistoricalRead, IntentWriter, OriginalAttemptIds,
     },
+    regional_advisory::read_window,
     zone_catalogue::NativeId,
     zone_policy::VerifiedZonePolicy,
     Catalogue, ReadError,
@@ -133,41 +134,50 @@ impl<'a> ApplicationSubmission<'a> {
         let clock = request.write_authorization.clock;
         let now = clock().ok_or(Error::Unavailable)?;
         let expiry = intent.expires_before().map_err(|_| Error::Unavailable)?;
-        if now >= expiry
-            || !policy.is_current_at(now)
-            || !(request.write_authorization.still_authoritative)()
-        {
+        let active_clock = || clock().filter(|&time| time < expiry && policy.is_current_at(time));
+        let continuing = read_window(
+            now,
+            &active_clock,
+            request.write_authorization.still_authoritative,
+        );
+        if !continuing() {
             return Err(Error::Unavailable);
+        }
+        let protocol = self
+            .writer
+            .precheck(policy, intent, request.write_authorization.signature, now)
+            .map_err(Error::Writer)?;
+        if request.protocol != protocol {
+            return Err(Error::NotListed);
         }
         let immutable_digest =
             intent_digest(intent).map_err(|e| Error::Writer(intent_writer::Error::Store(e)))?;
         let listed = self
             .catalogue
-            .lookup_operation(
+            .lookup_operation_while(
                 request.catalogue_token,
                 principal,
                 OperationSelection {
                     key: &binding.scope.service,
                     operation: &binding.scope.operation,
-                    protocol: request.protocol,
+                    protocol,
                     revision: binding.catalogue_revision,
                     payload_bytes: payload_len,
                 },
                 request.catalogue_proofs,
+                &continuing,
             )
             .map_err(Error::Catalogue)?;
         if listed.is_none() {
             return Err(Error::NotListed);
         }
         let original_ids = attempt.original_ids();
-        let continuing = request.write_authorization.still_authoritative;
-        let clock = || clock().filter(|&t| t >= now);
         match self.writer.record_after_preflight(
             policy,
             intent,
             Authorization {
-                clock: &clock,
-                still_authoritative: continuing,
+                clock: &active_clock,
+                still_authoritative: &continuing,
                 ..request.write_authorization
             },
             attempt,

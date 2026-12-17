@@ -160,7 +160,7 @@ impl Catalogue {
         key: &ServiceKey,
         proofs: Proofs<'_>,
     ) -> Result<Option<CatalogueEntry>, ReadError> {
-        self.read_with(token, principal, key, proofs, catalogue_entry)
+        self.read_with(token, principal, key, proofs, &|| true, catalogue_entry)
     }
 
     /// Resolve a declared operation under the existing catalogue-read grant
@@ -174,10 +174,23 @@ impl Catalogue {
         selector: OperationSelection<'_>,
         proofs: Proofs<'_>,
     ) -> Result<Option<ListedOperation>, ReadError> {
+        self.lookup_operation_while(token, principal, selector, proofs, &|| true)
+    }
+
+    /// The native lookup checks both the exact catalogue grant and the
+    /// enclosing intent's continuing authority at each read boundary.
+    pub(crate) fn lookup_operation_while(
+        &self,
+        token: &str,
+        principal: &Name,
+        selector: OperationSelection<'_>,
+        proofs: Proofs<'_>,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Option<ListedOperation>, ReadError> {
         if !selector.is_well_formed() {
             return Err(ReadError::Denied);
         }
-        self.read_with(token, principal, selector.key, proofs, |row| {
+        self.read_with(token, principal, selector.key, proofs, allowed, |row| {
             listed_operation(row.current_service(), &selector)
         })
     }
@@ -298,23 +311,30 @@ impl Catalogue {
         principal: &Name,
         key: &ServiceKey,
         proofs: Proofs<'_>,
+        allowed: &dyn Fn() -> bool,
         project: impl FnOnce(Stored) -> Option<T>,
     ) -> Result<Option<T>, ReadError> {
-        gated(
+        gated_scope_with_permit(
             &self.tenant,
-            key,
+            &key.app.zone.tenant,
             || {
+                if !allowed() {
+                    return Err(ReadError::Denied);
+                }
                 self.auth
                     .catalogue_read(token, principal, key, proofs)
                     .map_err(auth_error)
             },
-            |decision| decision.is_unexpired(),
-            || {
+            |decision| decision.is_unexpired() && allowed(),
+            |decision| {
                 let [locate, read] = fresh_ids()?;
                 let stored = self
                     .store
-                    .read(locate, read, key)
-                    .map_err(|_| ReadError::Unavailable)?;
+                    .read_while(locate, read, key, &|| decision.is_unexpired() && allowed())
+                    .map_err(|err| match err {
+                        horizon_store::Error::Rejected => ReadError::Denied,
+                        _ => ReadError::Unavailable,
+                    })?;
                 Ok(stored.and_then(project))
             },
         )
@@ -411,6 +431,7 @@ fn fresh_ids() -> Result<[[u8; 16]; 2], ReadError> {
     Ok([locate, read])
 }
 
+#[cfg(test)]
 fn gated<D, T>(
     tenant: &Name,
     key: &ServiceKey,
@@ -428,6 +449,16 @@ fn gated_scope<D, T>(
     current: impl Fn(&D) -> bool,
     load: impl FnOnce() -> Result<Option<T>, ReadError>,
 ) -> Result<Option<T>, ReadError> {
+    gated_scope_with_permit(tenant, requested_tenant, authorize, current, |_| load())
+}
+
+fn gated_scope_with_permit<D, T>(
+    tenant: &Name,
+    requested_tenant: &Name,
+    authorize: impl FnOnce() -> Result<D, ReadError>,
+    current: impl Fn(&D) -> bool,
+    load: impl FnOnce(&D) -> Result<Option<T>, ReadError>,
+) -> Result<Option<T>, ReadError> {
     if tenant != requested_tenant {
         return Err(ReadError::Denied);
     }
@@ -435,7 +466,7 @@ fn gated_scope<D, T>(
     if !current(&decision) {
         return Err(ReadError::Denied);
     }
-    let result = load();
+    let result = load(&decision);
     if !current(&decision) {
         return Err(ReadError::Denied);
     }

@@ -574,9 +574,14 @@ A local application adapter can construct
 requests (catalogue lookup and intent record, four distinct DPoP proofs),
 the current independently verified signed policy, and the preallocated native
 write attempt. The adapter obtains the expected Auth subject from policy,
-not from the app's assertion. It checks the exact operation, revision,
-protocol, payload length and digest before asking the existing native
-writer to recheck the signature, grant, policy and placement and insert.
+not from the app's assertion. It checks the payload and signed intent locally
+before sending Auth credentials for catalogue lookup. The exact service
+revision, operation and protocol come from that signed policy stamp; an
+app cannot direct the lookup to a different protocol. The catalogue read
+checks both its scoped Auth grant and the continuing intent authority around
+native Locate and Read; expiry or revocation prevents disclosure and
+submission. The native writer then independently rechecks signature,
+grant, policy and placement before inserting.
 
 After validating the exact signature and obtaining the scoped Auth grant,
 but before the native insert, the adapter creates an owner-private recovery

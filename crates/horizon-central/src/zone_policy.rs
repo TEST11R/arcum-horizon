@@ -554,6 +554,19 @@ impl VerifiedZonePolicy {
         signature: &[u8],
         now: u64,
     ) -> Result<(), IntentCheckError> {
+        self.check_signed_intent_protocol(producer, record, signature, now)
+            .map(|_| ())
+    }
+
+    /// The operation's effective protocol comes only from the same signed
+    /// policy stamp checked by the intent signature, not from the caller.
+    pub fn check_signed_intent_protocol(
+        &self,
+        producer: &[u8; 32],
+        record: &RecordedIntent,
+        signature: &[u8],
+        now: u64,
+    ) -> Result<Protocol, IntentCheckError> {
         if !self.is_from(producer) {
             return Err(IntentCheckError::Policy(Error::Signature));
         }
@@ -568,14 +581,17 @@ impl VerifiedZonePolicy {
         ))?;
         intent_signature::verify(record, self.stamp, &expected_app, signature)
             .map_err(IntentCheckError::Signature)?;
+        let protocol = projected.service.as_ref().map(|service| service.protocol);
         evaluate_policy(
             &record.binding,
             self.policy.region_key,
             projected.with_intent(record),
             now,
         )
-        .map(|_| ())
-        .map_err(IntentCheckError::Facts)
+        .map_err(IntentCheckError::Facts)?;
+        protocol.ok_or(IntentCheckError::Facts(
+            horizon_core::advisory::Denial::ServiceChanged,
+        ))
     }
 
     /// Derive one advisory projection from the verified whole-zone policy.
@@ -827,8 +843,8 @@ mod tests {
             app.sign(&intent_signature::signing_payload(record, stamp).unwrap())
         };
         assert_eq!(
-            verified.check_signed_intent(&pin, &record, sign(&record).as_ref(), 100),
-            Ok(())
+            verified.check_signed_intent_protocol(&pin, &record, sign(&record).as_ref(), 100),
+            Ok(Protocol::Http)
         );
         assert_eq!(
             verified.check_signed_intent(&[1; 32], &record, sign(&record).as_ref(), 100),
