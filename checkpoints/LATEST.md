@@ -26,3 +26,5 @@ Codex offline post-commit stale version evidence is in [the project evidence](ev
 Codex workforce revocation receipt observation evidence is in [the project evidence](evidence/codex-project/README.md#workforce-revocation-receipt-observation). Canonical checkpoint remains HZ-216.
 
 Codex workforce reconciliation ID separation evidence is in [the project evidence](evidence/codex-project/README.md#workforce-reconciliation-request-id-separation). Canonical checkpoint remains HZ-216.
+
+Codex worker readback ID separation evidence is in [the project evidence](evidence/codex-project/README.md#worker-readback-request-id-separation). Canonical checkpoint remains HZ-216.

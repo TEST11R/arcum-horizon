@@ -874,3 +874,17 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: integrate reliable retention of original IDs with real separately authorized readback and qualify issuer key provenance, Mini handoff, and live native behavior. Keep uncertain outcomes unresolved without replay, and preserve sandbox and upstream release gates. Formal acceptance remains 0/11.
+
+## Worker readback request ID separation
+
+Canonical parent `0122d6e76e3bf45ef3a2b264585a61d5655c4afb`. Enrollment, heartbeat and retirement reconciliation now reject zero or duplicate IDs across fresh readback and the retained original operation. Enrollment and heartbeat also check the four original placement-read IDs. The guard runs before Auth or native I/O. This changes the Rust API: callers must retain and provide the actual original IDs; the values do not authenticate their own history. Tests cover successful distinct IDs, aliases, duplicates and zero IDs. No write or retry is introduced; actual live readback remains unverified.
+
+Commands from the repository root after `source /workspace/env`:
+
+- `cargo fmt --manifest-path crates/horizon-workforce/Cargo.toml` — 0.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 0, 29 passed on final run.
+- `cargo clippy --manifest-path crates/horizon-workforce/Cargo.toml --all-targets --locked --offline -- -D warnings` — initial exit 101 for eight function arguments; grouped original IDs into a typed value, final exit 0.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 0, 136 Central library tests passed, 3 ignored, CLI and selected fixtures passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check` — 0.
+
+Next builder: integrate reliable retention of the true original IDs with live independently authorized readback, and qualify Mini handoff and issuer key provenance. Preserve unknown-write handling, sandbox constraints and upstream release gates. Formal acceptance remains 0/11.

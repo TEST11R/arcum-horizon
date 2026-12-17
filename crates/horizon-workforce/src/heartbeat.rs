@@ -241,18 +241,37 @@ fn classify_enrollment(
     }
 }
 
+// The caller must preserve the actual IDs used by the uncertain operation.
+// This check prevents accidental reuse; it cannot authenticate that history.
+pub struct OriginalPlacedAttempt<const N: usize> {
+    pub operation: [[u8; 16]; N],
+    pub placement: [[u8; 16]; 4],
+}
+
+fn fresh_read_ids(
+    read: &[[u8; 16]; 2],
+    operation: &[[u8; 16]],
+    placement: &[[u8; 16]],
+) -> Result<(), Error> {
+    let all: std::collections::BTreeSet<_> =
+        read.iter().chain(operation).chain(placement).collect();
+    if all.contains(&[0; 16]) || all.len() != read.len() + operation.len() + placement.len() {
+        return Err(Error::InvalidRecord);
+    }
+    Ok(())
+}
+
 /// Independently authorize a fresh worker read to reconcile an uncertain
 /// enrollment. No write is submitted and no execution permission is issued.
 pub fn reconcile_enrollment(
     registry: &Registry,
     ids: [[u8; 16]; 2],
+    original: OriginalPlacedAttempt<1>,
     credentials: Credentials<'_>,
     enrollment: &Enrollment<'_>,
     worker: &Worker<'_>,
 ) -> Result<EnrollmentReadback, Error> {
-    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
-        return Err(Error::InvalidRecord);
-    }
+    fresh_read_ids(&ids, &original.operation, &original.placement)?;
     let identity = identity(enrollment, worker)?;
     let decision = credentials
         .client
@@ -350,13 +369,12 @@ fn classify_retirement(
 pub fn reconcile_retirement(
     registry: &Registry,
     ids: [[u8; 16]; 2],
+    original_ids: [[u8; 16]; 3],
     credentials: Credentials<'_>,
     enrollment: &Enrollment<'_>,
     worker: &Worker<'_>,
 ) -> Result<RetirementReadback, Error> {
-    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
-        return Err(Error::InvalidRecord);
-    }
+    fresh_read_ids(&ids, &original_ids, &[])?;
     let identity = identity(enrollment, worker)?;
     let decision = credentials
         .client
@@ -435,14 +453,13 @@ pub fn readback_resource(
 pub fn reconcile(
     registry: &Registry,
     ids: [[u8; 16]; 2],
+    original: OriginalPlacedAttempt<3>,
     credentials: Credentials<'_>,
     enrollment: &Enrollment<'_>,
     worker: &Worker<'_>,
     pulse: Pulse,
 ) -> Result<HeartbeatReadback, Error> {
-    if ids.contains(&[0; 16]) || ids[0] == ids[1] {
-        return Err(Error::InvalidRecord);
-    }
+    fresh_read_ids(&ids, &original.operation, &original.placement)?;
     let identity = identity(enrollment, worker)?;
     let resource = readback_resource(enrollment, worker, pulse)?;
     let expected = Report {
@@ -494,6 +511,34 @@ pub(crate) fn expected(
 #[cfg(test)]
 mod readback_tests {
     use super::*;
+
+    #[test]
+    fn readback_ids_cannot_alias_the_original_worker_attempt() {
+        let operation = [[1; 16], [2; 16], [3; 16]];
+        let placement = [[4; 16], [5; 16], [6; 16], [7; 16]];
+        let read = [[8; 16], [9; 16]];
+        assert_eq!(fresh_read_ids(&read, &operation, &placement), Ok(()));
+        assert_eq!(fresh_read_ids(&read, &operation[..1], &placement), Ok(()));
+        assert_eq!(fresh_read_ids(&read, &operation, &[]), Ok(()));
+        for id in operation.iter().chain(&placement) {
+            assert_eq!(
+                fresh_read_ids(&[[8; 16], *id], &operation, &placement),
+                Err(Error::InvalidRecord)
+            );
+        }
+        assert_eq!(
+            fresh_read_ids(&[[8; 16]; 2], &operation, &[]),
+            Err(Error::InvalidRecord)
+        );
+        assert_eq!(
+            fresh_read_ids(&[[0; 16], [8; 16]], &operation, &[]),
+            Err(Error::InvalidRecord)
+        );
+        assert_eq!(
+            fresh_read_ids(&read, &[[1; 16]; 3], &[]),
+            Err(Error::InvalidRecord)
+        );
+    }
     #[test]
     fn enrollment_and_retirement_unknown_outcomes_stay_unknown() {
         assert_eq!(
