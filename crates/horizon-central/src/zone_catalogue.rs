@@ -67,6 +67,10 @@ impl<'a> CatalogueEvidence<'a> {
         self.apps.iter()
     }
 
+    pub(crate) fn observation_ids(&self) -> impl Iterator<Item = NativeId> + '_ {
+        self.used.iter().copied()
+    }
+
     pub(crate) fn validate_publication_plan(
         &self,
         source: &Store,

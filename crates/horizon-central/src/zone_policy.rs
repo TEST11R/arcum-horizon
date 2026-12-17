@@ -13,7 +13,7 @@ use horizon_core::{
 };
 use horizon_store::{
     nonce::fenced::{Fence, PolicyStamp, Snapshot},
-    zone::ActivePlacement,
+    zone::{ActivePlacement, Registry},
     Store,
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
@@ -407,6 +407,53 @@ pub struct VerifiedZonePolicy {
     validity: Validity,
 }
 
+/// Independently enrolled native registry and exact active observation.
+pub struct PlacementFence<'a> {
+    pub registry: &'a Registry,
+    pub evidence: &'a ActivePlacement,
+    pub before: [NativeId; 2],
+    pub after: [NativeId; 2],
+}
+
+impl PlacementFence<'_> {
+    pub(crate) fn validate_ids(
+        &self,
+        operation_ids: impl IntoIterator<Item = NativeId>,
+    ) -> Result<(), horizon_store::Error> {
+        let ids = self.evidence.observation_ids();
+        distinct_placement_ids(ids, self.before, self.after, operation_ids)
+    }
+
+    pub(crate) fn confirm(&self, index: usize, allowed: &dyn Fn() -> bool) -> bool {
+        let Some(ids) = [self.before, self.after].get(index).copied() else {
+            return false;
+        };
+        self.registry
+            .confirm_active_while(ids, self.evidence, allowed)
+            .is_ok()
+    }
+}
+
+fn distinct_placement_ids(
+    observed: [NativeId; 2],
+    before: [NativeId; 2],
+    after: [NativeId; 2],
+    operation: impl IntoIterator<Item = NativeId>,
+) -> Result<(), horizon_store::Error> {
+    let mut used = BTreeSet::new();
+    for id in observed
+        .into_iter()
+        .chain(before)
+        .chain(after)
+        .chain(operation)
+    {
+        if id == [0; 16] || !used.insert(id) {
+            return Err(horizon_store::Error::Rejected);
+        }
+    }
+    Ok(())
+}
+
 /// Exact producer context and the fresh confirmation IDs on both sides of
 /// the native CAS. The catalogue must be operator-enrolled, not supplied by
 /// the regional caller. Other source authority is still independently held.
@@ -417,6 +464,7 @@ pub struct PolicyPublication<'a> {
     pub producer: &'a [u8; 32],
     pub catalogue: &'a Store,
     pub evidence: &'a CatalogueEvidence<'a>,
+    pub placement: PlacementFence<'a>,
     pub before: &'a BTreeMap<AppKey, NativeId>,
     pub after: &'a BTreeMap<AppKey, NativeId>,
     pub clock: &'a dyn Fn() -> Option<u64>,
@@ -515,15 +563,23 @@ impl VerifiedZonePolicy {
         if !self.is_from(p.producer) {
             return Err(horizon_store::Error::Scope);
         }
-        if !self.policy.matches_catalogue(p.evidence) {
+        if !self.policy.matches_placement(p.placement.evidence)
+            || !self.policy.matches_catalogue(p.evidence)
+        {
             return Err(horizon_store::Error::Rejected);
         }
         p.evidence
             .validate_publication_plan(p.catalogue, p.commit_id, p.before, p.after)?;
+        p.placement.validate_ids(
+            std::iter::once(p.commit_id)
+                .chain(p.before.values().copied())
+                .chain(p.after.values().copied())
+                .chain(p.evidence.observation_ids()),
+        )?;
         let open = publication_window(self.validity, p.clock, p.authorized);
         let guarded = catalogue_window(&open, |index| {
             let ids = [p.before, p.after][index];
-            p.evidence.confirm(p.catalogue, ids, &open).is_ok()
+            p.placement.confirm(index, &open) && p.evidence.confirm(p.catalogue, ids, &open).is_ok()
         });
         p.fence.publish_stamp_while(
             p.commit_id,
@@ -654,6 +710,21 @@ mod tests {
                 ready: true,
             }],
         }
+    }
+
+    #[test]
+    fn placement_ids_cannot_be_reused_anywhere_in_publication() {
+        let observed = [[1; 16], [2; 16]];
+        let before = [[3; 16], [4; 16]];
+        let after = [[5; 16], [6; 16]];
+        assert!(distinct_placement_ids(observed, before, after, [[7; 16]]).is_ok());
+        for reused in 0..=6 {
+            assert_eq!(
+                distinct_placement_ids(observed, before, after, [[reused; 16]]),
+                Err(horizon_store::Error::Rejected)
+            );
+        }
+        assert!(distinct_placement_ids(observed, before, before, [[7; 16]]).is_err());
     }
 
     #[test]

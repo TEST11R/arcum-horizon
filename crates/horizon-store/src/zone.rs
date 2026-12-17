@@ -46,6 +46,10 @@ pub struct ActivePlacement {
 }
 
 impl ActivePlacement {
+    pub fn observation_ids(&self) -> [[u8; 16]; 2] {
+        self.ids
+    }
+
     pub fn zone(&self) -> &Zone {
         &self.placement.zone
     }
