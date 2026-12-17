@@ -9,10 +9,11 @@ use horizon_core::{
         CurrentGrant, CurrentService, CurrentWorker, IntentBinding, OperationName, OperationScope,
         WorkerClass,
     },
-    catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
+    catalogue::{AppKey, Name, Protocol, ServiceKey, Zone, ZoneKey},
 };
 use horizon_store::{
     nonce::fenced::{Fence, PolicyStamp, Snapshot},
+    zone::ActivePlacement,
     Store,
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
@@ -72,6 +73,7 @@ pub struct WorkerFact {
 
 pub struct ZoneFacts {
     pub destination: ZoneKey,
+    pub placement: PlacementFact,
     pub region_key: [u8; 32],
     pub sources: SourceRevisions,
     pub apps: Vec<AppFact>,
@@ -80,10 +82,19 @@ pub struct ZoneFacts {
     pub workers: Vec<WorkerFact>,
 }
 
+/// Central registry identity metadata; the region verification key still
+/// comes from its independently authenticated identity authority.
+pub struct PlacementFact {
+    pub zero: Name,
+    pub mini: Name,
+    pub revision: i64,
+}
+
 /// Immutable, validated facts from one zone. Construction checks structure,
 /// not that the caller is authoritative or that its inputs are complete.
 pub struct ZonePolicy {
     destination: ZoneKey,
+    placement: PlacementFact,
     region_key: [u8; 32],
     source_revisions: [u64; 4],
     apps: BTreeMap<AppKey, AppFact>,
@@ -124,7 +135,8 @@ impl ZonePolicy {
             facts.sources.workforce,
         ];
         let destination = facts.destination;
-        if facts.region_key == [0; 32]
+        if facts.placement.revision <= 0
+            || facts.region_key == [0; 32]
             || !source_revisions.into_iter().all(revision)
             || [
                 facts.apps.len(),
@@ -201,6 +213,7 @@ impl ZonePolicy {
         }
         Ok(Self {
             destination,
+            placement: facts.placement,
             region_key: facts.region_key,
             source_revisions,
             apps,
@@ -212,6 +225,17 @@ impl ZonePolicy {
 
     pub fn destination(&self) -> &ZoneKey {
         &self.destination
+    }
+
+    pub fn matches_placement(&self, observed: &ActivePlacement) -> bool {
+        self.matches_registry_fact(observed.zone(), observed.revision())
+    }
+
+    fn matches_registry_fact(&self, zone: &Zone, revision: i64) -> bool {
+        self.destination == zone.key
+            && self.placement.zero == zone.zero_id
+            && self.placement.mini == zone.mini_id
+            && self.placement.revision == revision
     }
 
     /// Compare the policy's exact application coverage and service contents
@@ -251,8 +275,11 @@ impl ZonePolicy {
     /// committed in canonical order. No lengths depend on a request.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut h = Sha256::new();
-        h.update(b"HZPOL001");
+        h.update(b"HZPOL002");
         zone(&mut h, &self.destination);
+        field(&mut h, self.placement.zero.as_str());
+        field(&mut h, self.placement.mini.as_str());
+        h.update(self.placement.revision.to_be_bytes());
         h.update(self.region_key);
         for rev in self.source_revisions {
             h.update(rev.to_be_bytes());
@@ -595,6 +622,11 @@ mod tests {
         };
         ZoneFacts {
             destination,
+            placement: PlacementFact {
+                zero: name("zero-one"),
+                mini: name("mini-one"),
+                revision: 1,
+            },
             region_key: [1; 32],
             sources: SourceRevisions {
                 enrollment: 5,
@@ -622,6 +654,50 @@ mod tests {
                 ready: true,
             }],
         }
+    }
+
+    #[test]
+    fn zone_placement_is_exact_and_committed_separately_from_enrollment_revision() {
+        let policy = ZonePolicy::new(fixture()).unwrap();
+        let mut zone = Zone {
+            key: policy.destination().clone(),
+            zero_id: name("zero-one"),
+            mini_id: name("mini-one"),
+        };
+        assert!(policy.matches_registry_fact(&zone, 1));
+        assert!(!policy.matches_registry_fact(&zone, 2));
+        zone.key.tenant = name("other");
+        assert!(!policy.matches_registry_fact(&zone, 1));
+        zone.key = policy.destination().clone();
+        zone.zero_id = name("zero-two");
+        assert!(!policy.matches_registry_fact(&zone, 1));
+        for changed in [
+            PlacementFact {
+                zero: name("zero-two"),
+                mini: name("mini-one"),
+                revision: 1,
+            },
+            PlacementFact {
+                zero: name("zero-one"),
+                mini: name("mini-two"),
+                revision: 1,
+            },
+            PlacementFact {
+                zero: name("zero-one"),
+                mini: name("mini-one"),
+                revision: 2,
+            },
+        ] {
+            let mut facts = fixture();
+            facts.placement = changed;
+            assert_ne!(
+                ZonePolicy::new(facts).unwrap().fingerprint(),
+                policy.fingerprint()
+            );
+        }
+        let mut invalid = fixture();
+        invalid.placement.revision = 0;
+        assert_eq!(ZonePolicy::new(invalid).err(), Some(Error::Shape));
     }
 
     #[test]

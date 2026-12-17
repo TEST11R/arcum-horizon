@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-202
+# Current checkpoint: HZ-203
 
-See [HZ-202](HZ-202.md) and [evidence](evidence/HZ-202/results.tsv).
+See [HZ-203](HZ-203.md) and [evidence](evidence/HZ-203/results.tsv).
 No deployment; formal acceptance 0/11.

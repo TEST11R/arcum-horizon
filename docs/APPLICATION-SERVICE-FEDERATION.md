@@ -465,7 +465,9 @@ offline descriptor closes that integration or enables routing.
 
 
 Central's regional writer consumes a verified whole-zone declaration:
-`HZPOL001` commits the complete typed facts and exact source revisions, and
+`HZPOL002` commits the complete typed facts, exact source revisions and the
+exact active Zero/Mini placement and its registry revision. A legacy digest
+is not accepted in its place; a new declaration must be signed.
 `HZPSIG01` binds its digest, independent operator-pinned Ed25519 producer,
 native business revision and validity window. Central derives the projection
 from those facts; a standalone request projection is no longer accepted by
