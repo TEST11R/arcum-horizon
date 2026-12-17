@@ -67,6 +67,19 @@ impl<'a> CatalogueEvidence<'a> {
         self.apps.iter()
     }
 
+    pub(crate) fn validate_publication_plan(
+        &self,
+        source: &Store,
+        publish: NativeId,
+        before: &BTreeMap<AppKey, NativeId>,
+        after: &BTreeMap<AppKey, NativeId>,
+    ) -> Result<(), Error> {
+        if !std::ptr::eq(self.source, source) {
+            return Err(Error::Scope);
+        }
+        validate_plan(self.apps.keys(), publish, before, after, &self.used)
+    }
+
     /// Re-observe the exact captured app set with new IDs. No lookup can
     /// switch native sessions or silently substitute a second catalogue.
     pub fn confirm(
@@ -110,6 +123,25 @@ fn validate_inventory(
     )
 }
 
+fn validate_plan<'a>(
+    expected: impl Iterator<Item = &'a AppKey> + Clone,
+    publish: NativeId,
+    before: &BTreeMap<AppKey, NativeId>,
+    after: &BTreeMap<AppKey, NativeId>,
+    previous: &BTreeSet<NativeId>,
+) -> Result<(), Error> {
+    if !expected.clone().eq(before.keys()) || !expected.eq(after.keys()) {
+        return Err(Error::Rejected);
+    }
+    validate_unique(
+        std::iter::once(publish)
+            .chain(before.values().copied())
+            .chain(after.values().copied()),
+        previous,
+    )?;
+    Ok(())
+}
+
 fn validate_unique(
     ids: impl Iterator<Item = NativeId>,
     previous: &BTreeSet<NativeId>,
@@ -138,6 +170,35 @@ mod tests {
             app: name(label),
             deployment: name("native"),
         }
+    }
+
+    #[test]
+    fn confirmation_plans_cover_every_app_and_cannot_replay_the_other_side() {
+        let first = app("owner", "shop");
+        let expected = [first.clone()];
+        let before = BTreeMap::from([(first.clone(), [2; 16])]);
+        let after = BTreeMap::from([(first, [3; 16])]);
+        let prior = [[1; 16]].into_iter().collect();
+        assert_eq!(
+            validate_plan(expected.iter(), [4; 16], &before, &after, &prior),
+            Ok(())
+        );
+        assert_eq!(
+            validate_plan(expected.iter(), [4; 16], &before, &before, &prior),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            validate_plan(expected.iter(), [3; 16], &before, &after, &prior),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            validate_plan(expected.iter(), [1; 16], &before, &after, &prior),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            validate_plan(expected.iter(), [4; 16], &before, &BTreeMap::new(), &prior),
+            Err(Error::Rejected)
+        );
     }
 
     #[test]

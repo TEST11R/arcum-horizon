@@ -474,3 +474,15 @@ signed policy onto a later row. A signature authenticates provenance, not
 the producer's deployment or the completeness of its collection procedure.
 The production collector for these sources and a live native rehearsal
 remain pending, and no operation dispatch is enabled by this declaration.
+
+
+The catalogue part of the producer observation uses bounded native Match
+queries on the membership-aware private Rack. Every independently
+enumerated app must have a matching observation, including an explicitly
+observed empty app. A guarded fresh confirmation checks row versions and
+manifests immediately before the signed policy mutation and after its
+reply. Drift before the write stops it; drift after an acknowledged reply
+leaves the outcome unknown. This does not supply the app-enrollment
+inventory, attest visibility, or turn sequential reads into a transaction
+across applications. Grants and AMF readiness still need independent
+authoritative source collection.

@@ -1,6 +1,9 @@
 //! Content commitment for a producer's full zone policy, not request input.
 //! A digest is not producer identity, freshness, or an execution grant.
-use crate::{regional_advisory::PolicyProjection, zone_catalogue::CatalogueEvidence};
+use crate::{
+    regional_advisory::PolicyProjection,
+    zone_catalogue::{CatalogueEvidence, NativeId},
+};
 use horizon_core::{
     advisory::{
         CurrentGrant, CurrentService, CurrentWorker, IntentBinding, OperationName, OperationScope,
@@ -8,7 +11,10 @@ use horizon_core::{
     },
     catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
 };
-use horizon_store::nonce::fenced::{Fence, PolicyStamp, Snapshot};
+use horizon_store::{
+    nonce::fenced::{Fence, PolicyStamp, Snapshot},
+    Store,
+};
 use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -374,6 +380,22 @@ pub struct VerifiedZonePolicy {
     validity: Validity,
 }
 
+/// Exact producer context and the fresh confirmation IDs on both sides of
+/// the native CAS. The catalogue must be operator-enrolled, not supplied by
+/// the regional caller. Other source authority is still independently held.
+pub struct PolicyPublication<'a> {
+    pub fence: &'a Fence,
+    pub current: &'a Snapshot,
+    pub commit_id: NativeId,
+    pub producer: &'a [u8; 32],
+    pub catalogue: &'a Store,
+    pub evidence: &'a CatalogueEvidence<'a>,
+    pub before: &'a BTreeMap<AppKey, NativeId>,
+    pub after: &'a BTreeMap<AppKey, NativeId>,
+    pub clock: &'a dyn Fn() -> Option<u64>,
+    pub authorized: &'a dyn Fn() -> bool,
+}
+
 impl VerifiedZonePolicy {
     pub fn verify(
         policy: ZonePolicy,
@@ -462,24 +484,51 @@ impl VerifiedZonePolicy {
     }
     /// Publish to the existing native fence, not another policy store.
     /// An independently authorized producer must still hold the exact scope.
-    pub fn publish_while(
-        &self,
-        fence: &Fence,
-        current: &Snapshot,
-        id: [u8; 16],
-        operator_pin: &[u8; 32],
-        clock: &dyn Fn() -> Option<u64>,
-        authorized: &dyn Fn() -> bool,
-    ) -> Result<u64, horizon_store::Error> {
-        if !self.is_from(operator_pin) {
+    pub fn publish_while(&self, p: PolicyPublication<'_>) -> Result<u64, horizon_store::Error> {
+        if !self.is_from(p.producer) {
             return Err(horizon_store::Error::Scope);
         }
-        let open = publication_window(self.validity, clock, authorized);
-        fence.publish_stamp_while(id, current, self.destination(), self.stamp, &open)
+        if !self.policy.matches_catalogue(p.evidence) {
+            return Err(horizon_store::Error::Rejected);
+        }
+        p.evidence
+            .validate_publication_plan(p.catalogue, p.commit_id, p.before, p.after)?;
+        let open = publication_window(self.validity, p.clock, p.authorized);
+        let guarded = catalogue_window(&open, |index| {
+            let ids = [p.before, p.after][index];
+            p.evidence.confirm(p.catalogue, ids, &open).is_ok()
+        });
+        p.fence.publish_stamp_while(
+            p.commit_id,
+            p.current,
+            self.destination(),
+            self.stamp,
+            &guarded,
+        )
     }
 
     pub fn is_current_at(&self, time: u64) -> bool {
         self.validity.includes(time)
+    }
+}
+
+fn catalogue_window<'a>(
+    open: &'a dyn Fn() -> bool,
+    confirm: impl Fn(usize) -> bool + 'a,
+) -> impl Fn() -> bool + 'a {
+    let phase = std::cell::Cell::new(0);
+    move || {
+        let current = phase.get();
+        if current >= 2 || !open() {
+            phase.set(2);
+            return false;
+        }
+        phase.set(current + 1);
+        let ok = confirm(current) && open();
+        if !ok {
+            phase.set(2);
+        }
+        ok
     }
 }
 
@@ -573,6 +622,28 @@ mod tests {
                 ready: true,
             }],
         }
+    }
+
+    #[test]
+    fn publication_observes_catalogue_at_both_boundaries_and_never_reopens() {
+        let changed = std::cell::Cell::new(false);
+        let phases = std::cell::RefCell::new(Vec::new());
+        let window = catalogue_window(&|| true, |index| {
+            phases.borrow_mut().push(index);
+            !changed.get()
+        });
+        assert!(window());
+        changed.set(true);
+        assert!(!window());
+        changed.set(false);
+        assert!(!window());
+        assert_eq!(*phases.borrow(), [0, 1]);
+        let first_refused = catalogue_window(&|| true, |index| {
+            assert_eq!(index, 0);
+            false
+        });
+        assert!(!first_refused());
+        assert!(!first_refused());
     }
 
     #[test]
