@@ -1000,3 +1000,18 @@ Commands from repository root after `source /workspace/env`, exit 0:
 - `git diff --check` and `git diff --cached --check`.
 
 Next builder: qualify actual issuer revocation and gateway ingress under authorized lab conditions, and continue Mini identity, isolation and persistent native work without bypassing upstream release gates. Formal acceptance remains 0/11.
+
+## Shared Auth decision monotonic expiry
+
+Canonical parent `b538fe263f6efc6ae6929a25bd3da32848435382`. All decision wrappers produced by the common scoped Auth client now require both their original absolute wall expiry and a conservative monotonic deadline. Monotonic time is sampled before wall time and before health, introspection and authorization calls. A rollback observed during those calls, an unrepresentable deadline, or a deadline reached before the reply fails closed. The deadline prevents a wall rollback between later observations from extending a decision beyond its originally observed remaining lifetime. A deterministic test checks the exact boundary, wall expiry and expired input. This is local lifetime enforcement, not a fresh issuer revocation check; platform suspend behavior follows Rust `Instant` and remains unqualified.
+
+Commands from repository root after `source /workspace/env`, exit 0:
+
+- `cargo fmt --manifest-path crates/horizon-auth/Cargo.toml`.
+- `cargo test --manifest-path crates/horizon-auth/Cargo.toml --lib --locked --offline` — 12 passed.
+- `cargo clippy --manifest-path crates/horizon-auth/Cargo.toml --all-targets --locked --offline -- -D warnings`.
+- `cargo test --manifest-path crates/horizon-workforce/Cargo.toml --locked --offline` — 29 passed.
+- `AUTH_PACKAGE_BIN= RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only` — 139 Central library tests passed, 3 ignored, CLI and selected fixtures passed, strict Clippy passed.
+- `git diff --check` and `git diff --cached --check`.
+
+Next builder: test actual issuer policy and revocation with the permitted lab, qualify Mini identity and isolated workers, and continue native recovery without retrying unknown writes or bypassing release gates. Formal acceptance remains 0/11.

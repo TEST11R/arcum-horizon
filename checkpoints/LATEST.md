@@ -44,3 +44,5 @@ Codex Central intent commitment laboratory evidence is in [the project evidence]
 Codex gateway access denial latch evidence is in [the project evidence](evidence/codex-project/README.md#gateway-access-denial-latch). Canonical checkpoint remains HZ-216.
 
 Codex gateway Auth monotonic expiry evidence is in [the project evidence](evidence/codex-project/README.md#gateway-auth-monotonic-expiry-bound). Canonical checkpoint remains HZ-216.
+
+Codex shared Auth decision monotonic expiry evidence is in [the project evidence](evidence/codex-project/README.md#shared-auth-decision-monotonic-expiry). Canonical checkpoint remains HZ-216.

@@ -6,7 +6,7 @@
 //! It neither issues a grant nor authenticates against any local fallback.
 use horizon_core::catalogue::{AppKey, Name, ServiceKey};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::{
     http::Response,
     tls::{Certificate, RootCerts, TlsConfig},
@@ -128,7 +128,7 @@ pub struct WorkforceDecision(Decision);
 
 impl WorkforceDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -164,7 +164,7 @@ pub struct RegionalDecision(Decision);
 
 impl RegionalDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -176,14 +176,14 @@ pub struct IntentRecordDecision(Decision);
 
 impl IntentRecordDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
 pub struct IntentReadDecision(Decision);
 impl IntentReadDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -268,7 +268,7 @@ pub struct RevisionReadDecision(Decision);
 
 impl RevisionReadDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -278,7 +278,7 @@ pub struct MembershipReadDecision(Decision);
 
 impl MembershipReadDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -293,7 +293,7 @@ impl GatewayDecision {
     }
 
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -307,7 +307,7 @@ pub struct WithdrawDecision(Decision);
 
 impl WithdrawDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 }
 
@@ -316,6 +316,17 @@ struct Decision {
     id: String,
     policy_version: String,
     expires_at: u64,
+    deadline: Option<Instant>,
+}
+
+impl Decision {
+    fn is_unexpired(&self) -> bool {
+        now_seconds().is_ok_and(|wall| self.is_unexpired_at(wall, Instant::now()))
+    }
+
+    fn is_unexpired_at(&self, wall: u64, monotonic: Instant) -> bool {
+        self.deadline.is_some_and(|deadline| monotonic < deadline) && wall < self.expires_at
+    }
 }
 
 impl ReadDecision {
@@ -327,7 +338,7 @@ impl ReadDecision {
 
     /// A disclosure-time expiry check, not a fresh revocation check.
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 
     pub fn id(&self) -> &str {
@@ -340,7 +351,7 @@ impl ReadDecision {
 
 impl PublishDecision {
     pub fn is_unexpired(&self) -> bool {
-        now_seconds().is_ok_and(|now| now < self.0.expires_at)
+        self.0.is_unexpired()
     }
 
     pub fn id(&self) -> &str {
@@ -664,6 +675,8 @@ impl Client {
         {
             return Err(Denial::InvalidRequest);
         }
+        let start = Instant::now();
+        let observed_wall = SystemTime::now();
         self.verify_native_health()?;
 
         let introspected: Introspection =
@@ -686,11 +699,17 @@ impl Client {
                 resource,
             },
         )?;
-        if now_seconds()? >= expires {
+        let after = SystemTime::now();
+        if after < observed_wall || now_seconds()? >= expires {
+            return Err(Denial::Expired);
+        }
+        let deadline = decision_deadline(start, observed_wall, expires)?;
+        if Instant::now() >= deadline {
             return Err(Denial::Expired);
         }
         let mut decision = check_decision_for(reply, tenant, resource, action)?;
         decision.expires_at = expires;
+        decision.deadline = Some(deadline);
         Ok(decision)
     }
 
@@ -812,6 +831,16 @@ fn deployment_resource_for(kind: &str, app: &AppKey) -> Result<String, Denial> {
         return Err(Denial::InvalidRequest);
     }
     Ok(resource)
+}
+
+// Sample monotonic time before wall time so the derived limit cannot be
+// extended by time spent contacting the issuer.
+fn decision_deadline(start: Instant, wall: SystemTime, expires: u64) -> Result<Instant, Denial> {
+    let expiry = UNIX_EPOCH
+        .checked_add(Duration::from_secs(expires))
+        .ok_or(Denial::InvalidReply)?;
+    let remaining = expiry.duration_since(wall).map_err(|_| Denial::Expired)?;
+    start.checked_add(remaining).ok_or(Denial::InvalidReply)
 }
 
 fn now_seconds() -> Result<u64, Denial> {
@@ -954,6 +983,7 @@ fn check_decision_for(
         id: reply.id,
         policy_version: reply.policy_version,
         expires_at: 0,
+        deadline: None,
     })
 }
 
@@ -961,6 +991,24 @@ fn check_decision_for(
 mod tests {
     use super::*;
     use horizon_core::catalogue::{AppKey, ZoneKey};
+
+    #[test]
+    fn issuer_decision_expires_at_monotonic_boundary_even_after_wall_rollback() {
+        let start = Instant::now();
+        let wall = UNIX_EPOCH + Duration::from_millis(10_500);
+        let deadline = decision_deadline(start, wall, 12).unwrap();
+        assert_eq!(deadline.duration_since(start), Duration::from_millis(1_500));
+        let decision = Decision {
+            id: "id".into(),
+            policy_version: "v1".into(),
+            expires_at: 12,
+            deadline: Some(deadline),
+        };
+        assert!(decision.is_unexpired_at(11, deadline - Duration::from_millis(1)));
+        assert!(!decision.is_unexpired_at(11, deadline));
+        assert!(!decision.is_unexpired_at(12, start));
+        assert_eq!(decision_deadline(start, wall, 10), Err(Denial::Expired));
+    }
 
     fn check_introspection(
         reply: Introspection,
