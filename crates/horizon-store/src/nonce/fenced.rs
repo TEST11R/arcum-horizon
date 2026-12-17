@@ -274,8 +274,35 @@ impl Fence {
     ) -> Result<u64, Error> {
         request_id(id)?;
         let previous = update_base(&self.origin, current, destination)?;
-        let key = policy_key(&self.tenant, destination)?;
         let next = successor(previous, authoritative_digest)?;
+        self.publish_value(id, current, destination, next, allowed)
+    }
+
+    /// Install a verified producer declaration only at exactly the signed
+    /// next business revision. Do not rebase signed bytes onto a newer row.
+    pub fn publish_stamp_while(
+        &self,
+        id: [u8; 16],
+        current: &Snapshot,
+        destination: &ZoneKey,
+        signed: PolicyStamp,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<u64, Error> {
+        request_id(id)?;
+        let previous = update_base(&self.origin, current, destination)?;
+        let next = signed_successor(previous, signed)?;
+        self.publish_value(id, current, destination, next, allowed)
+    }
+
+    fn publish_value(
+        &self,
+        id: [u8; 16],
+        current: &Snapshot,
+        destination: &ZoneKey,
+        next: PolicyValue,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<u64, Error> {
+        let key = policy_key(&self.tenant, destination)?;
         let values = policy_fields(&key, &next)?;
         submit_while(allowed, || {
             mutation(self.session.submit(
@@ -473,6 +500,14 @@ fn successor(current: PolicyValue, digest: Option<[u8; 32]>) -> Result<PolicyVal
     Ok(PolicyValue { stamp, active })
 }
 
+fn signed_successor(previous: PolicyValue, signed: PolicyStamp) -> Result<PolicyValue, Error> {
+    let next = successor(previous, Some(signed.fingerprint))?;
+    if next.stamp != signed {
+        return Err(Error::Rejected);
+    }
+    Ok(next)
+}
+
 fn update_base(
     origin: &Arc<()>,
     snapshot: &Snapshot,
@@ -629,6 +664,48 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_publication_cannot_skip_replay_or_rebase_the_policy_revision() {
+        let current = PolicyValue {
+            stamp: PolicyStamp {
+                revision: NonZeroU64::new(7).unwrap(),
+                fingerprint: [7; 32],
+            },
+            active: true,
+        };
+        let next = PolicyStamp {
+            revision: NonZeroU64::new(8).unwrap(),
+            fingerprint: [8; 32],
+        };
+        let advanced = signed_successor(current, next).unwrap();
+        assert_eq!(advanced.stamp, next);
+        assert_eq!(signed_successor(advanced, next), Err(Error::Rejected));
+        assert_eq!(
+            signed_successor(current, current.stamp),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            signed_successor(
+                current,
+                PolicyStamp {
+                    revision: NonZeroU64::new(9).unwrap(),
+                    ..next
+                }
+            ),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            signed_successor(
+                current,
+                PolicyStamp {
+                    fingerprint: [0; 32],
+                    ..next
+                }
+            ),
+            Err(Error::InvalidManifest)
+        );
+    }
 
     #[test]
     fn policy_publication_cannot_cross_destination_or_release_after_revocation() {

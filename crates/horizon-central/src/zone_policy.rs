@@ -8,7 +8,7 @@ use horizon_core::{
     },
     catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
 };
-use horizon_store::nonce::fenced::PolicyStamp;
+use horizon_store::nonce::fenced::{Fence, PolicyStamp, Snapshot};
 use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -427,8 +427,50 @@ impl VerifiedZonePolicy {
             }),
         })
     }
+    /// Publish to the existing native fence, not another policy store.
+    /// An independently authorized producer must still hold the exact scope.
+    pub fn publish_while(
+        &self,
+        fence: &Fence,
+        current: &Snapshot,
+        id: [u8; 16],
+        operator_pin: &[u8; 32],
+        clock: &dyn Fn() -> Option<u64>,
+        authorized: &dyn Fn() -> bool,
+    ) -> Result<u64, horizon_store::Error> {
+        if !self.is_from(operator_pin) {
+            return Err(horizon_store::Error::Scope);
+        }
+        let open = publication_window(self.validity, clock, authorized);
+        fence.publish_stamp_while(id, current, self.destination(), self.stamp, &open)
+    }
+
     pub fn is_current_at(&self, time: u64) -> bool {
         self.validity.includes(time)
+    }
+}
+
+fn publication_window<'a>(
+    validity: Validity,
+    clock: &'a dyn Fn() -> Option<u64>,
+    authorized: &'a dyn Fn() -> bool,
+) -> impl Fn() -> bool + 'a {
+    let previous = std::cell::Cell::new(validity.starts_at);
+    let closed = std::cell::Cell::new(false);
+    move || {
+        if closed.get() {
+            return false;
+        }
+        let open = authorized()
+            && clock().is_some_and(|time| {
+                if !validity.includes(time) || time < previous.get() {
+                    return false;
+                }
+                previous.set(time);
+                true
+            });
+        closed.set(!open);
+        open
     }
 }
 
@@ -498,6 +540,28 @@ mod tests {
                 ready: true,
             }],
         }
+    }
+
+    #[test]
+    fn a_signed_publication_window_never_reopens_after_expiry_or_clock_regression() {
+        let now = std::cell::Cell::new(Some(60));
+        let clock = || now.get();
+        let validity = Validity {
+            starts_at: 50,
+            ends_before: 70,
+        };
+        let attempt = publication_window(validity, &clock, &|| true);
+        assert!(attempt());
+        now.set(Some(59));
+        assert!(!attempt());
+        now.set(Some(65));
+        assert!(!attempt());
+        let next = publication_window(validity, &clock, &|| true);
+        assert!(next());
+        now.set(Some(70));
+        assert!(!next());
+        now.set(Some(69));
+        assert!(!next());
     }
 
     #[test]

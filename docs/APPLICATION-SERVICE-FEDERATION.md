@@ -462,3 +462,15 @@ reports an unknown outcome. Read back with fresh IDs; do not retry a write
 or convert a historical receipt into a grant. The producer must provide the
 complete authoritative zone policy; neither a request projection nor an
 offline descriptor closes that integration or enables routing.
+
+
+Central's regional writer consumes a verified whole-zone declaration:
+`HZPOL001` commits the complete typed facts and exact source revisions, and
+`HZPSIG01` binds its digest, independent operator-pinned Ed25519 producer,
+native business revision and validity window. Central derives the projection
+from those facts; a standalone request projection is no longer accepted by
+the writer. Publication is an exact-next SSDB CAS, never a rebasing of old
+signed policy onto a later row. A signature authenticates provenance, not
+the producer's deployment or the completeness of its collection procedure.
+The production collector for these sources and a live native rehearsal
+remain pending, and no operation dispatch is enabled by this declaration.
