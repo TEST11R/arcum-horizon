@@ -10,6 +10,7 @@ use horizon_core::{
     catalogue::{AppKey, Name, ServiceKey, ZoneKey},
 };
 use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
+use sha2::{Digest, Sha256};
 use std::{fmt::Write, num::NonZeroU64, path::Path};
 
 pub const TABLE: &str = "horizon-intents";
@@ -172,6 +173,39 @@ fn encode<'a>(index: &'a str, record: &'a RecordedIntent) -> Result<[ScalarRef<'
         ScalarRef::Integer(i64::from(record.payload_bytes)),
         ScalarRef::Boolean(record.eligible),
     ])
+}
+
+/// Commitment to the exact immutable native intent values, independent of
+/// an operator-assigned storage row number and native operation ID.
+pub fn intent_digest(record: &RecordedIntent) -> Result<[u8; 32], Error> {
+    let app = &record.binding.scope.service.app;
+    let index = key(&app.zone.tenant, app, record.binding.intent_nonce)?;
+    let mut hash = Sha256::new();
+    hash.update(b"HZINT001");
+    for field in encode(&index, record)? {
+        let (tag, bytes) = match field {
+            ScalarRef::Text(text) => (1, text.as_bytes()),
+            ScalarRef::Bytes(bytes) => (2, bytes),
+            ScalarRef::Integer(value) => {
+                hash.update([3]);
+                hash.update(value.to_be_bytes());
+                continue;
+            }
+            ScalarRef::Boolean(value) => {
+                hash.update([4, u8::from(value)]);
+                continue;
+            }
+            ScalarRef::Null => return Err(Error::InvalidManifest),
+        };
+        hash.update([tag]);
+        hash.update(
+            u32::try_from(bytes.len())
+                .map_err(|_| Error::InvalidManifest)?
+                .to_be_bytes(),
+        );
+        hash.update(bytes);
+    }
+    Ok(hash.finalize().into())
 }
 
 fn decode(
