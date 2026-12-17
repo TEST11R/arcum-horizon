@@ -565,6 +565,27 @@ insert may still commit. A successful historical read neither establishes
 application key provenance nor permits a write or dispatch. The issuer must
 independently provision and qualify the read scope before a real exchange.
 
+### Rust application submission
+
+A local application adapter can construct
+`application_submission::ApplicationSubmission` from its operator-wired
+`Catalogue` and `IntentWriter`. Call `submit` with the signed
+`RecordedIntent`, the exact application payload bytes, the two scoped Auth
+requests (catalogue lookup and intent record, four distinct DPoP proofs),
+the current independently verified signed policy, and the preallocated native
+write attempt. The adapter obtains the expected Auth subject from policy,
+not from the app's assertion. It checks the exact operation, revision,
+protocol, payload length and digest before asking the existing native
+writer to recheck the signature, grant, policy and placement and insert.
+
+A confirmed result carries the immutable intent digest and the returned native
+version. An uncertain result carries the original attempt IDs and immutable
+digest: keep them with the actual original request in trusted caller custody
+and use the separate authorized readback, not another submit. The adapter
+does not provide durable caller storage, mint credentials, transmit the
+payload, create a worker grant or stand in for Mini's independent admission.
+No separate database or network listener is added.
+
 ### Pinned Mini and AMF identity boundary
 
 Mini `2366bee760597e47dd683b11d387522b5d18d7a5` exposes descriptive
