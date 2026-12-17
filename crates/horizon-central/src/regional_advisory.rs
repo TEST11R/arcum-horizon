@@ -48,7 +48,7 @@ pub struct PolicyProjection<'a> {
 }
 
 impl<'a> PolicyProjection<'a> {
-    fn with_intent(self, intent: &'a RecordedIntent) -> RegionalSnapshot<'a> {
+    pub(crate) fn with_intent(self, intent: &'a RecordedIntent) -> RegionalSnapshot<'a> {
         RegionalSnapshot {
             current_app_key: self.current_app_key,
             destination: self.destination,

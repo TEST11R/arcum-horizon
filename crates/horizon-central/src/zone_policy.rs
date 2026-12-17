@@ -1,7 +1,11 @@
 //! Content commitment for a producer's full zone policy, not request input.
 //! A digest is not producer identity, freshness, or an execution grant.
+use crate::regional_advisory::PolicyProjection;
 use horizon_core::{
-    advisory::{OperationName, OperationScope, WorkerClass},
+    advisory::{
+        CurrentGrant, CurrentService, CurrentWorker, IntentBinding, OperationName, OperationScope,
+        WorkerClass,
+    },
     catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
 };
 use horizon_store::nonce::fenced::PolicyStamp;
@@ -375,6 +379,48 @@ impl VerifiedZonePolicy {
         self.policy.destination()
     }
 
+    /// Derive one advisory projection from the verified whole-zone policy.
+    /// No mutable caller facts or retained intent are accepted here.
+    pub fn project(&self, intent: &IntentBinding) -> Result<PolicyProjection<'_>, Error> {
+        let requested = &intent.scope;
+        if requested.destination != *self.destination()
+            || requested.service.app.zone.tenant != requested.destination.tenant
+        {
+            return Err(Error::Scope);
+        }
+        let index = selector(requested);
+        let app = self
+            .policy
+            .apps
+            .get(&requested.service.app)
+            .filter(|a| a.active);
+        let service = self.policy.services.get(&requested.service);
+        let grant = self.policy.grants.get(&index);
+        let worker = self.policy.workers.get(&(index, intent.worker.clone()));
+        Ok(PolicyProjection {
+            current_app_key: app.map(|app| app.verifying_key),
+            destination: self.destination(),
+            current_region_key: Some(self.policy.region_key),
+            service: service.map(|v| CurrentService {
+                key: &v.key,
+                operations: &v.operations,
+                protocol: v.protocol,
+                revision: v.revision,
+                max_payload_bytes: v.max_payload_bytes,
+            }),
+            grant: grant.map(|v| CurrentGrant {
+                scope: &v.scope,
+                revision: v.revision,
+                active: v.active,
+            }),
+            worker: worker.map(|v| CurrentWorker {
+                scope: &v.scope,
+                workflow_revision: v.workflow_revision,
+                worker: &v.worker,
+                ready: v.ready,
+            }),
+        })
+    }
     pub fn is_current_at(&self, time: u64) -> bool {
         self.validity.includes(time)
     }
@@ -555,6 +601,86 @@ mod tests {
         assert!(matches!(
             verify(fixture(), &destination, &pin, rev, validity, 70),
             Err(Error::Time)
+        ));
+    }
+
+    fn checked_policy(facts: ZoneFacts) -> VerifiedZonePolicy {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[31; 32]).unwrap();
+        let pin = signer.public_key().as_ref().try_into().unwrap();
+        let policy = ZonePolicy::new(facts).unwrap();
+        let zone = policy.destination().clone();
+        let version = NonZeroU64::MIN;
+        let window = Validity {
+            starts_at: 50,
+            ends_before: 70,
+        };
+        let payload = signing_payload(&policy, &pin, version, window).unwrap();
+        VerifiedZonePolicy::verify(
+            policy,
+            &zone,
+            &pin,
+            version,
+            window,
+            signer.sign(&payload).as_ref(),
+            55,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn projection_selects_exact_worker_and_unmodified_advisory_kernel() {
+        use horizon_core::advisory::{evaluate_policy, Denial, RecordedIntent};
+        let facts = fixture();
+        let intent = IntentBinding {
+            scope: facts.grants[0].scope.clone(),
+            catalogue_revision: 2,
+            grant_revision: 3,
+            workflow_revision: 4,
+            payload_sha256: [5; 32],
+            intent_nonce: [6; 16],
+            worker: name("one"),
+        };
+        let evaluate = |source: ZoneFacts, selected: &IntentBinding| {
+            let checked = checked_policy(source);
+            let retained = RecordedIntent {
+                binding: selected.clone(),
+                app_key: [2; 32],
+                created_at_seconds: 53,
+                payload_bytes: 32,
+                eligible: true,
+            };
+            evaluate_policy(
+                selected,
+                [1; 32],
+                checked.project(selected).unwrap().with_intent(&retained),
+                55,
+            )
+        };
+        assert!(evaluate(facts, &intent).is_ok());
+        let mut offline = fixture();
+        offline.workers[0].ready = false;
+        assert_eq!(evaluate(offline, &intent), Err(Denial::WorkerNotReady));
+        let mut wrong_worker = intent.clone();
+        wrong_worker.worker = name("other");
+        assert_eq!(
+            evaluate(fixture(), &wrong_worker),
+            Err(Denial::WorkerChanged)
+        );
+        let mut revoked = fixture();
+        revoked.grants[0].active = false;
+        assert_eq!(evaluate(revoked, &intent), Err(Denial::GrantChanged));
+        let mut inactive = fixture();
+        inactive.apps[0].active = false;
+        assert_eq!(
+            evaluate(inactive, &intent),
+            Err(Denial::ApplicationIdentity)
+        );
+        let mut wrong_zone = intent;
+        wrong_zone.scope.destination.zone = name("EU3");
+        assert!(matches!(
+            checked_policy(fixture()).project(&wrong_zone),
+            Err(Error::Scope)
         ));
     }
 }
