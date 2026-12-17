@@ -82,8 +82,11 @@ impl RegionalAdvisory {
         attempt: NativeAttempt<'_>,
     ) -> Result<u64, Error> {
         match_peer(peer, original)?;
+        attempt
+            .fence
+            .check_snapshot(attempt.current, policy.stamp, peer.destination)
+            .map_err(|_| Error::Policy)?;
         if attempt.id == [0; 16]
-            || !policy_matches(attempt.current.active_stamp(), policy.stamp)
             || policy.projection.destination != peer.destination
             || policy.projection.current_region_key != Some(peer.key)
             || policy.projection.current_app_key != Some(original.application_key)
@@ -207,10 +210,6 @@ fn starts_current(now: Option<u64>, submitted: u64) -> bool {
         && now
             .and_then(|t| t.checked_sub(submitted))
             .is_some_and(|age| age <= 5)
-}
-
-fn policy_matches(active: Option<PolicyStamp>, expected: PolicyStamp) -> bool {
-    expected.fingerprint != [0; 32] && active == Some(expected)
 }
 
 fn match_peer(peer: &RegionalPeer<'_>, original: &AdviceLookup<'_>) -> Result<(), Error> {
@@ -346,23 +345,10 @@ mod tests {
     }
 
     #[test]
-    fn stale_time_or_a_different_policy_cannot_start_admission() {
+    fn stale_time_cannot_start_admission() {
         assert!(starts_current(Some(105), 100));
         for invalid in [None, Some(99), Some(106)] {
             assert!(!starts_current(invalid, 100));
         }
-        let stamp = PolicyStamp {
-            revision: NonZeroU64::MIN,
-            fingerprint: [7; 32],
-        };
-        assert!(policy_matches(Some(stamp), stamp));
-        assert!(!policy_matches(None, stamp));
-        assert!(!policy_matches(
-            Some(stamp),
-            PolicyStamp {
-                revision: NonZeroU64::new(2).unwrap(),
-                ..stamp
-            }
-        ));
     }
 }

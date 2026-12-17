@@ -224,6 +224,18 @@ impl Fence {
         }))
     }
 
+    /// Before asking Auth or evaluating policy, check that the loaded
+    /// snapshot belongs to this exact enrolled session and destination.
+    /// This is an offline provenance check; a later CAS is still mandatory.
+    pub fn check_snapshot(
+        &self,
+        current: &Snapshot,
+        used: PolicyStamp,
+        destination: &ZoneKey,
+    ) -> Result<(), Error> {
+        check_binding(&self.origin, current, used, destination)
+    }
+
     /// Install the digest of a complete snapshot, or pass None to block. Both
     /// use the same row CAS as nonce writes and advance the business revision.
     /// A broken or disconnected producer must not keep a stale stamp active.
@@ -274,9 +286,8 @@ impl Fence {
         allowed: &dyn Fn() -> bool,
     ) -> Result<u64, Error> {
         request_id(id)?;
-        ensure_origin(&self.origin, &current.origin)?;
+        self.check_snapshot(current, stamp_used, &receipt.intent.scope.destination)?;
         let pk = policy_key(&self.tenant, &current.zone)?;
-        check(current, stamp_used, &receipt.intent.scope.destination)?;
         let (rk, evidence) = wrapped_material(&self.tenant, receipt)?;
         let policy = policy_fields(&pk, &current.policy)?;
         let receipt = receipt_fields(&rk, &stamp_used, &evidence)?;
@@ -431,6 +442,16 @@ fn successor(current: PolicyValue, digest: Option<[u8; 32]>) -> Result<PolicyVal
     Ok(PolicyValue { stamp, active })
 }
 
+fn check_binding(
+    origin: &Arc<()>,
+    current: &Snapshot,
+    used: PolicyStamp,
+    zone: &ZoneKey,
+) -> Result<(), Error> {
+    ensure_origin(origin, &current.origin)?;
+    check(current, used, zone)
+}
+
 fn check(current: &Snapshot, used: PolicyStamp, zone: &ZoneKey) -> Result<(), Error> {
     if &current.zone != zone {
         return Err(Error::Scope);
@@ -565,6 +586,39 @@ fn pair<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_stamps_do_not_equate_a_different_session_or_zone() {
+        let zone = ZoneKey {
+            tenant: Name::parse("tenant").unwrap(),
+            zone: Name::parse("east").unwrap(),
+        };
+        let origin = Arc::new(());
+        let stamp = PolicyStamp {
+            revision: NonZeroU64::MIN,
+            fingerprint: [7; 32],
+        };
+        let snap = Snapshot {
+            origin: origin.clone(),
+            zone: zone.clone(),
+            row: NonZeroU64::MIN,
+            row_version: NonZeroU64::MIN,
+            policy: PolicyValue {
+                stamp,
+                active: true,
+            },
+        };
+        assert_eq!(check_binding(&origin, &snap, stamp, &zone), Ok(()));
+        assert!(check_binding(&Arc::new(()), &snap, stamp, &zone).is_err());
+        let other = ZoneKey {
+            zone: Name::parse("west").unwrap(),
+            ..zone.clone()
+        };
+        assert_eq!(
+            check_binding(&origin, &snap, stamp, &other),
+            Err(Error::Scope)
+        );
+    }
 
     #[test]
     fn regional_auth_target_binds_exact_original_request_and_policy_stamp() {
