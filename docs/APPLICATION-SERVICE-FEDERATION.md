@@ -638,3 +638,26 @@ cross-tenant destination. The inspected AMF shape validation accepts a
 These are distinct shape contracts. A revision in one must not be assumed to
 be the same authority or meaning as a revision in the other. A valid shape
 is not an AMF grant or authorization to dispatch.
+
+
+### Prepare a signature and authorization request offline
+
+Application builders can use `horizon-intent-prepare` without reimplementing
+the canonical record encoding. Use the same payload file and unchanged
+arguments in both calls:
+
+```sh
+horizon-intent-prepare signing-bytes TENANT ORIGIN_ZONE APP DEPLOYMENT SERVICE \
+  DESTINATION_ZONE OPERATION WORKER_CLASS WORKER NONCE_HEX APP_PUBLIC_KEY_HEX \
+  CATALOGUE_REV GRANT_REV WORKFLOW_REV CREATED_AT POLICY_REV POLICY_FINGERPRINT_HEX \
+  < payload > intent-to-sign.bin
+# Rerun with auth-resource in place of signing-bytes for the exact Auth resource.
+```
+
+Quote the operation if it contains spaces. Use a fresh nonce, current epoch
+seconds, and revision/fingerprint values from the trusted policy. The body
+is hashed exactly as read (up to 65,536 bytes). Pass the raw 80-byte output
+to the application's existing Ed25519 signer, keeping its private key
+outside this tool. The Auth resource is a request target, not a permission.
+Neither output authorizes or submits the intent, and neither implies that
+the worker or the destination app is reachable.

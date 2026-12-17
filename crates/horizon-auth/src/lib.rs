@@ -199,6 +199,12 @@ fn intent_resource(action: &str, digest: [u8; 32]) -> Result<String, Denial> {
     Ok(resource)
 }
 
+/// Canonical resource for one exact application intent write. Formatting
+/// this resource does not authenticate, issue a grant or contact the issuer.
+pub fn intent_record_resource(digest: [u8; 32]) -> Result<String, Denial> {
+    intent_resource(INTENT_RECORD, digest)
+}
+
 #[derive(Clone, Copy)]
 enum CatalogueAction {
     Read,
@@ -612,7 +618,7 @@ impl Client {
             token,
             principal,
             tenant,
-            &intent_resource(INTENT_RECORD, intent)?,
+            &intent_record_resource(intent)?,
             proofs,
             CatalogueAction::IntentRecord,
         )

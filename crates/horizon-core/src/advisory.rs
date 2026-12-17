@@ -7,7 +7,8 @@ use crate::catalogue::{Name, Protocol, ServiceKey, ZoneKey};
 use std::collections::BTreeSet;
 
 const MAX_REVISION: u64 = i64::MAX as u64;
-const MAX_PAYLOAD: u32 = 65_536;
+/// Maximum application intent body size in bytes.
+pub const MAX_PAYLOAD: u32 = 65_536;
 const CLOCK_SKEW: u64 = 5;
 const INTENT_TTL: u64 = 45;
 

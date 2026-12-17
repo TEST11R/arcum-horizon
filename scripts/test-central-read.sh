@@ -87,7 +87,7 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
-cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --locked --offline
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --bin horizon-intent-prepare --locked --offline
 # Exercise the real executable. Invalid credentials must fail before any connection.
 status=0
 printf 'placeholder\nidentical\nidentical\n' |
@@ -226,6 +226,35 @@ for args in [
     assert refused.returncode == 2 and not refused.stdout
 print("UNSIGNED-SIGNING-PAYLOAD-WIRE-AND-REFUSALS-PASS")
 CHECK_PAYLOAD
+
+python3 - "$CARGO_TARGET_DIR/debug/horizon-intent-prepare" <<'CHECK_INTENT'
+import hashlib
+import subprocess
+import sys
+
+args = ["tenant", "zone-one", "shop", "primary", "orders", "zone-two", "GET /orders",
+        "passenger", "worker", "01" * 16, "02" * 32, "1", "2", "3", "100", "4", "05" * 32]
+def run(command, body, argv=args):
+    return subprocess.run([sys.argv[1], command, *argv], input=body, capture_output=True, timeout=5)
+body = b"payload\0with exact bytes"
+wire = run("signing-bytes", body)
+assert wire.returncode == 0 and not wire.stderr
+assert len(wire.stdout) == 80
+assert wire.stdout[:48] == b"HZINTSIG" + (4).to_bytes(8, "big") + bytes.fromhex("05" * 32)
+resource = run("auth-resource", body)
+assert resource.returncode == 0 and not resource.stderr
+digest = hashlib.sha256(b"HZIAUTH1" + wire.stdout).hexdigest()
+assert resource.stdout == f"mcp.horizon.application.intent.record/{digest}\n".encode()
+for changed in [body + b"\n", b"", bytes(65536)]:
+    candidate = run("signing-bytes", changed)
+    assert candidate.returncode == 0 and candidate.stdout != wire.stdout
+assert run("auth-resource", body + b"\n").stdout != resource.stdout
+for data, argv in [(bytes(65537), args), (body, args[:10] + ["00" * 32] + args[11:]),
+                   (body, args[:-1] + ["00" * 32]), (body, args + ["extra"])]:
+    refused = run("signing-bytes", data, argv)
+    assert refused.returncode == 2 and not refused.stdout
+print("HZ-APP-INTENT-PREPARE-CLI-PASS")
+CHECK_INTENT
 
 if [ -n "$auth_package" ]; then
     unsigned="$CARGO_TARGET_DIR/debug/horizon-signing-payload"
