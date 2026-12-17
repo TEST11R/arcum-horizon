@@ -53,6 +53,13 @@ pub struct Fence {
     session: Session,
 }
 
+fn confirm_active_stamp(current: &Snapshot, expected: PolicyStamp) -> Result<(), Error> {
+    if current.active_stamp() != Some(expected) {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
 struct NativeRow {
     row: NonZeroU64,
     version: NonZeroU64,
@@ -235,6 +242,24 @@ impl Fence {
         destination: &ZoneKey,
     ) -> Result<(), Error> {
         check_binding(&self.origin, current, used, destination)
+    }
+
+    /// Guard a separate read or write with a fresh observation of the
+    /// exact approved stamp. This is not an atomic check on another table.
+    /// Ignore incidental native row version changes from same-policy nonce
+    /// commits; a withdrawn or different business stamp is never accepted.
+    pub fn confirm_stamp_while(
+        &self,
+        ids: [[u8; 16]; 2],
+        zone: &ZoneKey,
+        expected: PolicyStamp,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<(), Error> {
+        revision(&expected, true)?;
+        let current = self
+            .load_while(ids[0], ids[1], zone, allowed)?
+            .ok_or(Error::Rejected)?;
+        confirm_active_stamp(&current, expected)
     }
 
     /// Install the digest of a complete snapshot, or pass None to block. Both
@@ -1015,6 +1040,26 @@ mod tests {
             zone: name(n),
         }
     }
+    #[test]
+    fn separate_observation_compares_business_stamp_and_refuses_withdrawal() {
+        let mut current = active();
+        let expected = current.active_stamp().unwrap();
+        assert_eq!(confirm_active_stamp(&current, expected), Ok(()));
+        current.row_version = NonZeroU64::new(95).unwrap();
+        assert_eq!(confirm_active_stamp(&current, expected), Ok(()));
+        current.policy.stamp.fingerprint = [99; 32];
+        assert_eq!(
+            confirm_active_stamp(&current, expected),
+            Err(Error::Rejected)
+        );
+        current.policy.stamp = expected;
+        current.policy.active = false;
+        assert_eq!(
+            confirm_active_stamp(&current, expected),
+            Err(Error::Rejected)
+        );
+    }
+
     fn active() -> Snapshot {
         Snapshot {
             origin: Arc::new(()),
