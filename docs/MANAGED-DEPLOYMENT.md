@@ -745,3 +745,15 @@ if command input or output disappears. It does not cover abrupt process
 death or guarantee clean drain; a lost or unresolved stop is not retried
 blindly and does not permit a restart. A signed base being ready does not
 qualify Sentinel, Mini, workers, or public ingress.
+
+
+Use `restart` for a currently ready, tracked signed base pair. The console
+orders shutdown and holds the session if either exit or endpoint remains
+unconfirmed. Once the pair is observed closed, the operator independently
+confirms the scope is empty again and explicitly approves reacquisition.
+The console reloads the protected configuration and reopens only the exact
+original release, canary binding and state directory identities. It does
+not start either process on reacquisition: use `next` to separately approve
+each start and run fresh probes. `status` only reports reopened-pair evidence
+after both new instances are currently ready. This is an orderly same-release
+restart, not a crash-recovery, database upgrade or rollback guarantee.

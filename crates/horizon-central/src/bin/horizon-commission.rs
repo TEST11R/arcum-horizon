@@ -4,8 +4,8 @@
 mod linux {
     use horizon_central::{
         deployment::{LaunchPreflight, ShutdownProgress},
-        operator::{CloseOutcome, CommissioningStep, OperatorSession},
-        operator_plan::TrustedOperatorPlan,
+        operator::{CloseOutcome, ClosedBase, CommissioningStep, OperatorSession},
+        operator_plan::{TrustedOperatorPlan, TrustedPlanError},
     };
     use horizon_core::catalogue::ServiceKey;
     use std::{
@@ -147,12 +147,16 @@ mod linux {
         probe_file: &Path,
         input: &mut impl BufRead,
         out: &mut impl Write,
+        reopen: impl Fn(ClosedBase) -> Result<OperatorSession, TrustedPlanError>,
     ) -> ExitCode {
         let mut attached = true;
         loop {
             let command = if attached {
-                show(out, format_args!("Commands: status | next | shutdown"))
-                    .and_then(|()| line(input))
+                show(
+                    out,
+                    format_args!("Commands: status | next | restart | shutdown"),
+                )
+                .and_then(|()| line(input))
             } else {
                 Ok(None)
             };
@@ -167,8 +171,61 @@ mod linux {
                         ),
                     )
                     .is_ok();
+                    if attached {
+                        if let Some(observed) = session.observe_recovery() {
+                            attached = show(
+                                out,
+                                format_args!(
+                                    "REOPENED_PAIR_READY {observed:?}; process-local evidence"
+                                ),
+                            )
+                            .is_ok();
+                        }
+                    }
                 }
                 Some("next") => attached = next(&mut session, key, probe_file, input, out).is_ok(),
+                Some("restart") => {
+                    if session.commissioning_step() != CommissioningStep::BasePairReady {
+                        attached = show(
+                            out,
+                            format_args!(
+                                "RESTART_REFUSED; exact owned pair must currently be ready"
+                            ),
+                        )
+                        .is_ok();
+                        continue;
+                    }
+                    let progress = shutdown(&mut session);
+                    let stopped = match session.close_for_reopen() {
+                        Ok(stopped) => stopped,
+                        Err(held) => {
+                            session = *held;
+                            attached = show(
+                                out,
+                                format_args!("RESTART_UNCONFIRMED {progress:?}; custody retained"),
+                            )
+                            .is_ok();
+                            continue;
+                        }
+                    };
+                    if show(out, format_args!("Owned pair stopped. Independently confirm the same scope is empty and exclusive. Type reopen-confirmed-empty to reacquire; nothing starts automatically."))
+                        .and_then(|()| line(input)).ok().flatten().as_deref() != Some("reopen-confirmed-empty")
+                    {
+                        let _ = show(out, format_args!("OWNED_PAIR_STOPPED; session not reopened"));
+                        return ExitCode::from(2);
+                    }
+                    match reopen(stopped) {
+                        Ok(reopened) => {
+                            session = reopened;
+                            attached = show(out, format_args!("EXACT_SCOPE_REACQUIRED; approve starts and run fresh probes with next")).is_ok();
+                        }
+                        Err(_) => {
+                            let _ =
+                                show(out, format_args!("REOPEN_REFUSED; no new process started"));
+                            return ExitCode::from(4);
+                        }
+                    }
+                }
                 Some("shutdown") | None => {
                     let progress = shutdown(&mut session);
                     match session.close() {
@@ -238,7 +295,19 @@ mod linux {
             let _ = show(&mut out, format_args!("COMMISSIONING_SCOPE_REFUSED"));
             return ExitCode::from(3);
         };
-        operate(session, &key, Path::new(probe), &mut input, &mut out)
+        let reopen = |stopped| {
+            TrustedOperatorPlan::open(Path::new(plan))?
+                .prepare_commissioning(Path::new(auth), Path::new(catalogue))?
+                .reopen_confirmed_empty_session(stopped)
+        };
+        operate(
+            session,
+            &key,
+            Path::new(probe),
+            &mut input,
+            &mut out,
+            reopen,
+        )
     }
 }
 
