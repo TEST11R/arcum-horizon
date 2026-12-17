@@ -73,10 +73,13 @@ pub fn auth_from_pinned_ca(
         return Err(TrustedPlanError::AuthPolicy);
     }
     let trust = Name::parse(pin.trust_domain).map_err(|_| TrustedPlanError::AuthPolicy)?;
-    let file = crate::components::open_controlled(pin.ca_pem).map_err(TrustedPlanError::Io)?;
-    let ca = read_pinned_ca(file, pin.ca_digest)?;
-    let client = horizon_auth::Client::with_ca(pin.tls_origin, pin.audience, trust, &ca)
-        .map_err(|_| TrustedPlanError::AuthPolicy)?;
+    let client = pinned_auth_client(
+        pin.tls_origin,
+        pin.audience,
+        trust,
+        pin.ca_pem,
+        pin.ca_digest,
+    )?;
     Ok(OperatorAuthSettings {
         bind: pin.bind,
         trust_domain: pin.trust_domain.to_owned(),
@@ -84,6 +87,21 @@ pub fn auth_from_pinned_ca(
         max_probe_age_ms: pin.max_probe_age_ms,
         base_manifest: *pin.base_manifest,
     })
+}
+
+/// Construct an Auth client from separately configured HTTPS and CA pins.
+/// The CA must be the exact protected file; there is no fallback trust root.
+pub fn pinned_auth_client(
+    origin: &str,
+    audience: &str,
+    trust_domain: Name,
+    ca_path: &Path,
+    ca_digest: &[u8; 32],
+) -> Result<horizon_auth::Client, TrustedPlanError> {
+    let file = crate::components::open_controlled(ca_path).map_err(TrustedPlanError::Io)?;
+    let ca = read_pinned_ca(file, ca_digest)?;
+    horizon_auth::Client::with_ca(origin, audience, trust_domain, &ca)
+        .map_err(|_| TrustedPlanError::AuthPolicy)
 }
 
 fn read_pinned_ca(reader: impl Read, expected: &[u8; 32]) -> Result<Vec<u8>, TrustedPlanError> {

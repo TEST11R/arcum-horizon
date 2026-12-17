@@ -66,6 +66,37 @@ replacement for destination authorization. The historical signed snapshot
 announcement, native anti-replay write and live multi-zone tests remain
 separate work.
 
+### Local application command
+
+`horizon-catalogue` is the local executable entry point for exact-operation
+lookup. Install it alongside the application adapter, not as a remote
+command. The adapter supplies the trusted Auth HTTPS origin, audience,
+trust domain, root-controlled private CA and its independently configured
+SHA-256, tenant-private native enrollment path and catalogue
+layout from deployment configuration. It must obtain the expected principal
+from its bound application session. Do not take the expected principal or
+deployment configuration from an unverified incoming request.
+
+```sh
+horizon-catalogue "$AUTH_ORIGIN" "$AUTH_AUDIENCE" "$AUTH_TRUST_DOMAIN" \
+  "$AUTH_CA_PEM" "$AUTH_CA_SHA256" "$CATALOGUE_CONNECTION" membership \
+  "$TENANT" "$SESSION_PRINCIPAL" "$ZONE" "$APP" "$DEPLOYMENT" \
+  "$SERVICE" mcp "$OPERATION" "$EXPECTED_REVISION" "$PAYLOAD_BYTES" \
+  <&3
+```
+
+Here FD 3 is an already-open protected stream from the application session,
+not a credential in the command line. It carries exactly three
+newline-terminated ASCII lines: access token, introspection DPoP proof, and
+a distinct authorization DPoP proof. Generate both proofs for their exact
+issuer endpoints using the existing Auth client flow; this command does not
+mint, refresh, cache or print credentials. Do not use a terminal for secrets.
+
+Exit 0 prints `LISTED revision=…` for the exact operation and revision. Exit
+1 means an authorized lookup found no match, 2 means invalid invocation or
+credential framing, 3 means denied and 4 means unavailable. A listing is
+metadata only, never intent admission or permission to dispatch.
+
 ## Scoped catalogue publication
 
 The Linux Rust directory now offers operator-wired, per-service

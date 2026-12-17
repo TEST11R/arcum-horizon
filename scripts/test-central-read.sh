@@ -87,7 +87,16 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
-cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --locked --offline
+cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --locked --offline
+# Exercise the real executable. Invalid credentials must fail before any connection.
+status=0
+printf 'placeholder\nidentical\nidentical\n' |
+    "$CARGO_TARGET_DIR/debug/horizon-catalogue" https://auth.invalid/ https://central.invalid/ \
+    trust "$work/no-ca" invalid-ca-digest "$work/no-enrollment" classic tenant principal zone app deploy \
+    service mcp inspect 1 64 >"$work/catalogue.out" 2>"$work/catalogue.err" || status=$?
+test "$status" -eq 2
+test ! -s "$work/catalogue.out"
+grep -Fxq 'Invalid credential framing.' "$work/catalogue.err"
 if [ -n "$standalone_sentinel" ]; then
     HZ_STANDALONE_SENTINEL_FIXTURE="$standalone_sentinel" \
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline -- --ignored standalone_sentinel_is_not_a_collector_companion
