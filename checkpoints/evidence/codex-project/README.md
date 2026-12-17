@@ -728,3 +728,15 @@ Commands from repository root after `source /workspace/env`:
 - `git diff --check` — 0.
 
 Next builder: qualify independent issuer policy and application key provenance, without treating introspection as a key assertion. Confirm pinned Mini/AMF contracts, preserve no replay and continue other independent acceptance gaps. Formal acceptance remains 0/11.
+
+## Intent reconciliation denial before native I/O
+
+Canonical parent `28657f1a94f80e378ecfca6f8a52958182465f0e`, test commit `2e8d4b5ca8b8f234baae7ea89deed9daf6403ddd`. The pinned native-descriptor fixture now checks zero submission ID, aliasing of submission and either read ID, duplicate read IDs, denied read authority, and foreign destination tenant. Each rejects before native socket I/O. The fixture confirms no socket exists. This does not exercise a live issuer, client/server exchange, or exact/conflicting/missing row readback. GRID pin `c79369139058319d808599322df94fa7bd1aa439`.
+
+Commands from repository root after `source /workspace/env`:
+
+- `rustfmt --edition 2021 scripts/fixtures/ssdb_catalogue.rs` — 0.
+- `sh scripts/test-ssdb-catalogue.sh --nonce-ids-only` — 0. 91 store tests and strict Clippy passed; native descriptor fixture reported the reconciliation denials. No listener.
+- `git diff --check` — 0.
+
+Next builder: qualify issuer policy and independently sourced application key provenance, and exercise exact/conflicting/missing reconciliation in an authorized lab. Continue H01–H11 without replaying uncertain writes or bypassing upstream gates. Formal acceptance remains 0/11.
