@@ -1,0 +1,8 @@
+Auth source 92272950898602ae463ea1f7c25468e409ca6694; Rust 1.95.0 (59807616e 2026-04-14).
+Each filtered run: cargo test --locked --offline --release -p arcum-core --lib FILTER -- --test-threads=1
+revocation_is_visible_to_introspection: passed; 57 filtered out.
+a_bound_resource_is_exact_and_a_spire_row_stays_a_subset: passed; 57 filtered out.
+group_allow_is_member_only_and_offline_without_membership_denies: passed; 57 filtered out.
+Auth Cargo.lock sha256 a3b3bdc1ce3331a1346362d84195e6eaf289220b1732aa150fd97682ebaa1d9c.
+Unsigned Auth executable sha256 53c14b44eb5aca91da59fa1ed806b7b87080f34e51fc6f09069493070cb959af.
+No Auth HTTP service, SSDB listener, or other test suite started.

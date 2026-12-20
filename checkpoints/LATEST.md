@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-254
+# Current checkpoint: HZ-255
 
-See [HZ-254](HZ-254.md): exact pinned Auth built on stable Rust 1.95.
-Arcum verified the private unsigned Auth/SSDB staging pair and refused
-swapped roles. No service, signed release, or live V2 gate qualified.
+See [HZ-255](HZ-255.md): three focused upstream Auth authority tests
+passed on the exact locked source. The HZ-254 unsigned artifact and
+lockfile are unchanged. Signed package and live-service gates remain open.
