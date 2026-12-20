@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-269
+# Current checkpoint: HZ-270
 
-See [HZ-269](HZ-269.md): same-state reopen now checks exact native
-catalogue continuity as well as the expected canary. Live restart and
-fresh recovery enrollment remain unqualified.
+See [HZ-270](HZ-270.md): a changed private Sentinel collector directory
+blocks return of its reply. Signed native packages and live service
+integration remain unqualified.

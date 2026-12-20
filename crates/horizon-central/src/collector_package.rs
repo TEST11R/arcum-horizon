@@ -128,15 +128,16 @@ impl CollectorPackage {
             crate::fresh_ids().map_err(|_| io::Error::other("collector identity unavailable"))?;
         let run_id = NonZeroU128::new(u128::from_ne_bytes(id))
             .ok_or(io::Error::other("collector identity unavailable"))?;
-        let cwd = collector_state(state)?;
-        let command = self.executable.command(
-            Instance {
-                digest: self.digest(),
-                run_id,
-            },
-            &cwd,
-        )?;
-        self.exchange.run(command, request, deadline)
+        with_collector_state(state, |cwd| {
+            let command = self.executable.command(
+                Instance {
+                    digest: self.digest(),
+                    run_id,
+                },
+                cwd,
+            )?;
+            self.exchange.run(command, request, deadline)
+        })
     }
 
     /// Observe actual exit after a failed exchange before attempting a new
@@ -148,6 +149,39 @@ impl CollectorPackage {
     pub fn digest(&self) -> [u8; 32] {
         self.executable.digest()
     }
+}
+
+/// Refuse a successful reply if the private working-directory name no
+/// longer refers to the held directory. This is not proof against an
+/// intermediate replacement that restores the original name before the check.
+fn with_collector_state<T>(
+    state: &Path,
+    run: impl FnOnce(&Path) -> Result<T, collector_process::Error>,
+) -> Result<T, collector_process::Error> {
+    use rustix::fs::{open, Mode, OFlags};
+    let cwd = collector_state(state)?;
+    let handle = std::fs::File::from(
+        open(
+            &cwd,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?,
+    );
+    let confirm = || -> io::Result<()> {
+        let held = handle.metadata()?;
+        let current = std::fs::symlink_metadata(collector_state(&cwd)?)?;
+        if !owned_private_directory(&held, rustix::process::geteuid().as_raw())
+            || (held.dev(), held.ino()) != (current.dev(), current.ino())
+        {
+            return Err(io::Error::other("collector state changed during exchange"));
+        }
+        Ok(())
+    };
+    confirm()?;
+    let result = run(&cwd)?;
+    confirm()?;
+    Ok(result)
 }
 
 /// A managed companion may use only state owned by its own service user.
@@ -204,6 +238,32 @@ mod tests {
             .set_len(4)
             .unwrap();
         assert!(staged_companion_payload(&base, &path, &chosen_key, digest).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn private_collector_exchange_drops_reply_if_state_directory_is_replaced() {
+        let id = crate::fresh_ids().unwrap()[0];
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "hz-collector-state-{:032x}",
+            u128::from_ne_bytes(id)
+        ));
+        let cwd = root.join("state");
+        for path in [&root, &cwd] {
+            fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let reply = [0x44; RESPONSE_LEN];
+        assert_eq!(with_collector_state(&cwd, |_| Ok(reply)).unwrap(), reply);
+        let stale = with_collector_state(&cwd, |current| {
+            fs::rename(current, root.join("previous"))?;
+            fs::DirBuilder::new().mode(0o700).create(current)?;
+            Ok(reply)
+        });
+        assert!(matches!(stale, Err(collector_process::Error::Io(_))));
+        assert!(matches!(
+            with_collector_state::<()>(&cwd, |_| Err(collector_process::Error::Framing)),
+            Err(collector_process::Error::Framing)
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 
