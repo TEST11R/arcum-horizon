@@ -1,0 +1,5 @@
+   Compiling horizon-core v0.1.0 (/workspace/work/arcum-horizon-current/crates/horizon-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.51s
+    Checking horizon-core v0.1.0 (/workspace/work/arcum-horizon-current/crates/horizon-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.15s
+arcum-zone-fixture-launches=1 terminal=13 second=23 retired_terminal=denied second_after=33

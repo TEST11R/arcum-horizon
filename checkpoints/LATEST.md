@@ -1,3 +1,3 @@
-# Current checkpoint: HZ-246
+# Current checkpoint: HZ-248
 
-See [HZ-246](HZ-246.md): an independent local rerun of HZ-245's offline Central verification passed. All eleven formal acceptance milestones remain open. The signed package pair, live readbacks, installed V2 host and serving runtime remain the next gates.
+See [HZ-248](HZ-248.md): Terminal's pinned V2 pilot and Arcum's local handoff passed independently. A wrong artifact digest was refused before launch. The serving runtime, authentic host identity and all formal milestones remain open.

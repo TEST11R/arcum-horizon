@@ -1,0 +1,188 @@
+     Locking 1 package to latest compatible version
+      Adding horizon-core v0.1.0 (/workspace/work/arcum-horizon-current/crates/horizon-core)
+   Compiling typenum v1.20.1
+   Compiling proc-macro2 v1.0.107
+   Compiling version_check v0.9.5
+   Compiling quote v1.0.47
+   Compiling generic-array v0.14.7
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling semver v1.0.28
+   Compiling cpufeatures v0.3.1
+   Compiling libc v0.2.191
+   Compiling rustc_version v0.4.1
+   Compiling curve25519-dalek v5.1.0
+   Compiling hybrid-array v0.4.15
+   Compiling syn v2.0.119
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.3.4
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling subtle v2.6.1
+   Compiling zeroize v1.8.2
+   Compiling signature v3.0.0
+   Compiling ed25519 v3.0.0
+   Compiling digest v0.10.7
+   Compiling bitflags v2.13.2
+   Compiling cpufeatures v0.2.17
+   Compiling linux-raw-sys v0.12.1
+   Compiling digest v0.11.3
+   Compiling sha2 v0.11.3
+   Compiling sha2 v0.10.9
+   Compiling horizon-core v0.1.0 (/workspace/work/arcum-horizon-current/crates/horizon-core)
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling ed25519-dalek v3.0.0
+   Compiling libssdb v0.1.0 (/tmp/hz-catalogue.RhX751qt/verified/libssdb)
+   Compiling hz-catalogue-proof v0.0.0 (/tmp/hz-catalogue.RhX751qt)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.13s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s
+    Checking typenum v1.20.1
+    Checking cfg-if v1.0.5
+    Checking cpufeatures v0.3.1
+    Checking zeroize v1.8.2
+    Checking signature v3.0.0
+    Checking subtle v2.6.1
+    Checking ed25519 v3.0.0
+    Checking libc v0.2.191
+    Checking bitflags v2.13.2
+    Checking linux-raw-sys v0.12.1
+    Checking cpufeatures v0.2.17
+    Checking horizon-core v0.1.0 (/workspace/work/arcum-horizon-current/crates/horizon-core)
+    Checking hybrid-array v0.4.15
+    Checking generic-array v0.14.7
+    Checking getrandom v0.3.4
+    Checking block-buffer v0.12.1
+    Checking crypto-common v0.2.2
+    Checking block-buffer v0.10.4
+    Checking crypto-common v0.1.7
+    Checking digest v0.10.7
+    Checking rustix v1.1.6
+    Checking sha2 v0.10.9
+    Checking digest v0.11.3
+    Checking sha2 v0.11.3
+    Checking curve25519-dalek v5.1.0
+    Checking ed25519-dalek v3.0.0
+    Checking libssdb v0.1.0 (/tmp/hz-catalogue.RhX751qt/verified/libssdb)
+    Checking hz-catalogue-proof v0.0.0 (/tmp/hz-catalogue.RhX751qt)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.17s
+   Compiling hz-catalogue-proof v0.0.0 (/tmp/hz-catalogue.RhX751qt)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.96s
+     Running unittests src/lib.rs (/workspace/work/hz242-target/debug/deps/horizon_store-ab1bf3f6f5371cc2)
+
+running 94 tests
+test evidence::tests::checkpoint_must_cover_the_exact_receipt_without_regressing_time ... ok
+test evidence::tests::commit_pair_is_sorted_exact_version_cas_plus_insert ... ok
+test evidence::tests::changed_generation_zone_key_or_revoked_state_cannot_advance ... ok
+test evidence::tests::node_and_nonce_indexes_are_separate_and_nonce_is_tenant_wide ... ok
+test evidence::tests::receipt_reconciliation_binds_signature_and_rejects_inconsistent_rows ... ok
+test gateway_registry::tests::one_domain_revocation_suppresses_every_previously_published_pointer ... ok
+test gateway_registry::tests::codec_preserves_owner_exact_order_route_tombstones_and_bounds ... ok
+test intent::tests::decoded_record_never_substitutes_for_current_regional_authority ... ok
+test intent::tests::intent_lookup_loses_authority_without_disclosing_presence_or_errors ... ok
+test intent::tests::immutable_identity_is_exact_application_and_intent_nonce ... ok
+test intent::tests::legacy_partial_rows_and_corrupt_values_fail_closed ... ok
+test intent::tests::round_trip_preserves_every_binding_and_never_upgrades_ineligible ... ok
+test membership::tests::a_revoked_match_reveals_neither_catalogue_nor_error ... ok
+test intent::tests::uncertain_intent_observation_never_confuses_absence_or_conflict_with_exact ... ok
+test membership::tests::both_empty_and_populated_catalogues_require_the_same_session_and_fresh_id ... ok
+test membership::tests::empty_is_distinct_from_limit_overflow ... ok
+test membership::tests::exact_members_sort_and_different_apps_and_inactive_rows_fail_closed ... ok
+test migration_audit::tests::acknowledged_rows_cannot_reappear_as_pending_or_advance_again ... ok
+test migration_audit::tests::an_empty_local_baseline_cannot_complete_backfill_or_open_a_candidate ... ok
+test membership::tests::one_match_keeps_full_manifests_and_refuses_partial_or_foreign_rows ... ok
+test migration_audit::tests::backfill_separates_source_candidate_and_mutation_ids ... ok
+test migration_audit::tests::capture_does_not_disclose_a_terminal_page_after_budget_revocation ... ok
+test migration_audit::tests::classifies_all_native_row_families_without_promoting_tombstones ... ok
+test migration_audit::tests::comparison_demands_all_exact_logical_values_and_discriminators ... ok
+test migration_audit::tests::coverage_rejects_generation_drift_incomplete_pages_and_reused_ids ... ok
+test migration_audit::tests::backfill_chunks_at_sixteen_using_current_ordered_row_versions ... ok
+test migration_audit::tests::full_pages_need_an_exact_cursor_and_terminal_confirmation ... ok
+test migration_audit::tests::migration_requires_rewrite_then_publication_then_marker ... ok
+test migration_audit::tests::native_update_changes_only_the_null_marker_and_never_uses_zero_version ... ok
+test migration_audit::tests::preview_distinguishes_empty_pending_and_all_markers_present ... ok
+test migration_audit::tests::rejects_foreign_and_unknown_rows_and_noncanonical_receipts ... ok
+test migration_audit::tests::resume_only_plans_nulls_and_rejects_conflicting_non_null_markers ... ok
+test migration_audit::tests::revoked_audit_budget_never_starts_another_count_or_page ... ok
+test migration_audit::tests::unknown_submission_permanently_blocks_writes_but_allows_readback ... ok
+test migration_evidence::tests::a_portable_empty_source_is_diagnostic_only ... ok
+test migration_evidence::tests::canonical_record_rejects_trailing_bytes_wrong_schema_and_count ... ok
+test migration_evidence::tests::digest_preserves_logical_values_and_row_ids_not_physical_versions_or_tag ... ok
+test nonce::fenced::tests::audit_receipt_binds_policy_exactly_and_is_not_a_policy_row ... ok
+test migration_evidence::tests::restored_commitment_rejects_wrong_rack_rewind_changed_content_and_partial_backfill ... ok
+test nonce::fenced::tests::batch_carries_current_row_version_and_immutable_receipt ... ok
+test nonce::fenced::tests::equal_stamps_do_not_equate_a_different_session_or_zone ... ok
+test nonce::fenced::tests::guarded_nonce_update_never_repeats_or_releases_late_success ... ok
+test nonce::fenced::tests::historical_disposition_recovery_requires_the_exact_stamp_and_evidence ... ok
+test nonce::fenced::tests::key_is_regional_and_uses_the_admission_not_the_intent_nonce ... ok
+test nonce::fenced::tests::policy_and_receipt_decoders_cannot_disclose_a_result_after_authority_loss ... ok
+test nonce::fenced::tests::policy_publication_cannot_cross_destination_or_release_after_revocation ... ok
+test nonce::fenced::tests::prepared_attempt_cannot_outlive_its_original_deadline_or_revive ... ok
+test migration_evidence::tests::portable_preview_checks_every_receipt_across_a_partial_batch ... ok
+test nonce::fenced::tests::separate_observation_compares_business_stamp_and_refuses_withdrawal ... ok
+test nonce::fenced::tests::signed_publication_cannot_skip_replay_or_rebase_the_policy_revision ... ok
+test nonce::fenced::tests::regional_auth_target_binds_exact_original_request_and_policy_stamp ... ok
+test nonce::fenced::tests::stale_or_blocked_snapshot_and_wrong_region_deny ... ok
+test nonce::tests::archived_regional_advisory_distinguishes_not_ready_from_rejected ... ok
+test nonce::tests::audit_decision_and_revisions_are_not_replay_scope ... ok
+test nonce::tests::both_source_and_destination_require_the_enrolled_tenant ... ok
+test nonce::tests::native_ids_are_nonzero_and_read_phases_cannot_share_an_id ... ok
+test nonce::tests::reconciliation_checks_exact_bytes_and_fails_closed_on_wrong_row ... ok
+test nonce::tests::uninitialized_regional_admission_never_yields_receipt_bytes ... ok
+test nonce::tests::unique_index_binds_region_and_admission_nonce_not_the_intent ... ok
+test publication::tests::batch_precheck_rejects_duplicate_rows_nonces_and_other_apps ... ok
+test publication::tests::changes_are_strictly_ordered_and_receipt_conflicts_fail_closed ... ok
+test publication::tests::current_revision_requires_exact_marker_key_and_valid_schema ... ok
+test publication::tests::fence_rejects_rewinds_cross_scope_and_row_conflicts ... ok
+test publication::tests::nonce_keys_are_app_scoped_and_disjoint_from_service_keys ... ok
+test publication::tests::publication_and_tombstone_encode_distinct_native_active_flags ... ok
+test tests::canonical_operation_codec_rejects_truncation_and_duplicate_entries ... ok
+test tests::fresh_and_legacy_catalogue_bindings_are_disjoint_even_after_schema_migration ... ok
+test tests::membership_discriminator_is_exact_and_legacy_rows_are_unchanged ... ok
+test tests::mutation_outcomes_do_not_authorize_automatic_retry ... ok
+test tests::named_reads_deny_scope_and_repeated_request_ids_before_lookup ... ok
+test tests::native_schema_witness_rejects_ambiguous_or_unversioned_bindings ... ok
+test tests::scoped_key_includes_all_five_fields ... ok
+test tests::pinned_client_encodes_exactly_sixteen_and_rejects_seventeen_changes ... ok
+test tests::stored_row_must_come_from_the_same_open_store ... ok
+test tests::typed_row_rejects_wrong_binding_and_preserves_tombstone ... ok
+test worker_approval::assignment::tests::existing_receipt_cannot_mask_expiration_or_missing_capacity ... ok
+test worker_approval::assignment::tests::idempotency_keeps_revocation_terminal_and_refuses_unrelated_receipts ... ok
+test worker_approval::assignment::tests::reject_reused_ids_before_native_work ... ok
+test worker_approval::assignment::tests::capacity_and_receipt_keys_are_isolated_across_workforce_scopes ... ok
+test worker_approval::assignment::tests::revocation_never_frees_a_replacement ... ok
+test worker_approval::assignment::tests::strict_slot_codec_and_concurrent_limits ... ok
+test worker_approval::tests::package_rotation_cannot_escape_scoped_fence ... ok
+test worker_approval::tests::strict_readback_and_successors ... ok
+test worker_approval::worker::tests::canonical_encoding_and_replay_fence ... ok
+test worker_approval::worker::tests::worker_write_guard_checks_before_send_and_after_acknowledgement ... ok
+test zone::tests::confirmation_requires_disjoint_ids_and_exact_native_placement ... ok
+test zone::tests::expiry_never_exposes_placement_or_starts_later_io ... ok
+test zone::tests::installed_v2_join_brackets_real_registry_confirmation_with_host_reads ... ok
+test zone::tests::installed_v2_join_does_not_read_when_stale_or_after_revocation ... ok
+test zone::tests::installed_v2_join_refuses_rotated_generation_or_loss_after_confirmation ... ok
+test zone::tests::retired_placement_no_longer_yields_active_zone_even_on_exact_read ... ok
+test zone::tests::tenant_and_zone_key_cannot_alias_and_are_checked_before_binding ... ok
+test zone::tests::retirement_preserves_all_indexed_identifiers ... ok
+test evidence::tests::reopened_ledger_binding_detects_same_socket_enrollment_change ... ok
+
+test result: ok. 94 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/main.rs (/workspace/work/hz242-target/debug/deps/hz_catalogue_proof-9ae8e07b6f5e701f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests horizon_store
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+2
+zone-global-zero-mini-and-exact-zone-conflicts
+zone-v2-native-confirmed-and-rotated-installation-rejected
+zone-v2-native-restart-confirmed-and-revocation-rejected
+Central Horizon native catalogue fixture: Rejected
