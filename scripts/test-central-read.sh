@@ -1,15 +1,15 @@
 #!/bin/sh
 # Verify combined Rust clients at their pinned revisions, without an engine listener.
 set -eu
+package_only=no
 case "$#:${1-}" in
     0:) offline=no; release=no ;;
     1:--offline-only) offline=yes; release=no ;;
     1:--offline-release-only) offline=yes; release=yes ;;
-    *) echo "usage: $0 [--offline-only|--offline-release-only]" >&2; exit 2 ;;
+    1:--package-preflight-only) offline=yes; release=no; package_only=yes ;;
+    *) echo "usage: $0 [--offline-only|--offline-release-only|--package-preflight-only]" >&2; exit 2 ;;
 esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
-case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
 engine=
 auth_package=
 standalone_sentinel=
@@ -52,6 +52,14 @@ if [ -n "${SENTINEL_PACKAGE_BIN:-}" ]; then
     standalone_sentinel="$work/sentinel-package"
     stage_package Sentinel "$SENTINEL_PACKAGE_BIN" "${SENTINEL_PACKAGE_SHA256:-}" "$standalone_sentinel"
 fi
+if [ "$package_only" = yes ]; then
+    [ -n "$engine" ] && [ -n "$auth_package" ] ||
+        { echo "package preflight requires both pinned SSDB and Auth executables" >&2; exit 2; }
+    echo 'PRIVATE PACKAGE COPIES MATCH SHA-256 PINS; SIGNATURE AND SERVICE NOT CHECKED'
+    exit 0
+fi
+ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
+case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$ssdb" "$work/verified"
 mkdir -p "$work/src" "$work/store/src" "$work/examples"
 cp "$root/crates/horizon-central/src/"*.rs "$work/src/"

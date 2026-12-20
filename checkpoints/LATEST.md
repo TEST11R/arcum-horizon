@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-255
+# Current checkpoint: HZ-256
 
-See [HZ-255](HZ-255.md): three focused upstream Auth authority tests
-passed on the exact locked source. The HZ-254 unsigned artifact and
-lockfile are unchanged. Signed package and live-service gates remain open.
+See [HZ-256](HZ-256.md): preflight verifies the two private package copies
+without building or launching services. The offline Central suite passed.
+Signed package custody and live Mini Horizon V2 serving remain open.
