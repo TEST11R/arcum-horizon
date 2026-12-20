@@ -362,6 +362,14 @@ pub struct CatalogueCustodyWitness {
     gid: u32,
 }
 
+impl CatalogueCustodyWitness {
+    /// Compare the installed storage identity with an independently pinned
+    /// coordinate. A data epoch is not a committed storage generation.
+    pub fn matches_storage_identity(&self, building: [u8; 16], flat: [u8; 16], epoch: u64) -> bool {
+        self.building == building && self.flat == flat && self.epoch == epoch
+    }
+}
+
 /// Non-secret schema metadata from the native enrollment descriptor.
 /// This does not establish column types, restored data or service liveness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

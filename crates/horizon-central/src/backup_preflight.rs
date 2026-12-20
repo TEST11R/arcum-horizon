@@ -24,12 +24,20 @@ pub enum Error {
 }
 
 #[derive(Debug)]
+struct StorageIdentityPin {
+    building: [u8; 16],
+    flat: [u8; 16],
+    epoch: u64,
+}
+
+#[derive(Debug)]
 pub(crate) struct BackupExpectation {
     pub manifest: [u8; 32],
     pub tenant: horizon_core::catalogue::Name,
     pub schema: horizon_store::CatalogueSchemaWitness,
     pub artifact: PathBuf,
     pub pin: BackupPin,
+    storage_identity: Option<StorageIdentityPin>,
 }
 
 impl BackupExpectation {
@@ -50,9 +58,11 @@ impl BackupExpectation {
             .strip_suffix('\n')
             .ok_or(Error::InvalidPin)?
             .split('\n');
-        if lines.next() != Some("HZBACK1") {
-            return Err(Error::InvalidPin);
-        }
+        let identity_required = match lines.next() {
+            Some("HZBACK1") => false,
+            Some("HZBACK2") => true,
+            _ => return Err(Error::InvalidPin),
+        };
         let mut field = |name| {
             lines
                 .next()
@@ -85,6 +95,20 @@ impl BackupExpectation {
             revision: number(field("schema_revision")?)?,
             membership_layout,
         };
+        let storage_identity = if identity_required {
+            let identity = |value| {
+                crate::intent_input::hex::<16>(value)
+                    .filter(|id| *id != [0; 16])
+                    .ok_or(Error::InvalidPin)
+            };
+            Some(StorageIdentityPin {
+                building: identity(field("source_building")?)?,
+                flat: identity(field("source_flat")?)?,
+                epoch: number(field("source_epoch")?)?,
+            })
+        } else {
+            None
+        };
         let artifact = path(field("backup")?).map_err(|_| Error::InvalidPin)?;
         let pin = BackupPin {
             bytes: number(field("backup_bytes")?)?,
@@ -99,6 +123,7 @@ impl BackupExpectation {
             schema,
             artifact,
             pin,
+            storage_identity,
         })
     }
 
@@ -107,6 +132,16 @@ impl BackupExpectation {
         source: &crate::deployment::OfflineCatalogueWitness,
     ) -> bool {
         self.tenant == source.tenant && self.schema == source.schema
+    }
+
+    pub(crate) fn matches_held_source(
+        &self,
+        held: &crate::deployment::HeldCatalogueWitness,
+    ) -> bool {
+        self.matches_source(&held.source)
+            && self.storage_identity.as_ref().is_none_or(|expected| {
+                held.matches_storage_identity(expected.building, expected.flat, expected.epoch)
+            })
     }
 }
 

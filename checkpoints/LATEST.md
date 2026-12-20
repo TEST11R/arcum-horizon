@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-266
+# Current checkpoint: HZ-267
 
-See [HZ-266](HZ-266.md): the pinned stock restore API refuses a valid
-older archive after a post-backup source write and preserves that write.
-A supported selected-point service recovery workflow remains open.
+See [HZ-267](HZ-267.md): backup preflight can pin the expected SSDB storage
+identity independently of the observed catalogue schema. Selected-point
+service recovery and installed Mini Horizon V2 still need qualification.

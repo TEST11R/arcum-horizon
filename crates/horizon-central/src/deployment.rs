@@ -715,6 +715,17 @@ pub(crate) struct HeldCatalogueWitness {
     custody: horizon_store::CatalogueCustodyWitness,
 }
 
+impl HeldCatalogueWitness {
+    pub(crate) fn matches_storage_identity(
+        &self,
+        building: [u8; 16],
+        flat: [u8; 16],
+        epoch: u64,
+    ) -> bool {
+        self.custody.matches_storage_identity(building, flat, epoch)
+    }
+}
+
 pub(crate) struct HeldCatalogue<'a> {
     provisioning: NativeProvisioning<'a>,
     scope: Scope,
@@ -1214,6 +1225,36 @@ mod tests {
         .unwrap();
         let before = held.witness().unwrap();
         assert!(before == held.witness().unwrap());
+        let plan = format!(
+            "HZBACK2\nmanifest_sha256={}\ntenant=fixture\nlayout=classic\ntable_id=7\nschema_revision=4\nsource_building={:032x}\nsource_flat={:032x}\nsource_epoch=1\nbackup=/tmp/candidate.backup\nbackup_bytes=9\nbackup_sha256={}\n",
+            "01".repeat(32), 5, 7, "02".repeat(32)
+        );
+        let expectation =
+            crate::backup_preflight::BackupExpectation::read(plan.as_bytes()).unwrap();
+        assert!(expectation.matches_held_source(&before));
+        for wrong in [
+            plan.replace(
+                &format!("source_building={:032x}", 5),
+                &format!("source_building={:032x}", 6),
+            ),
+            plan.replace(
+                &format!("source_flat={:032x}", 7),
+                &format!("source_flat={:032x}", 8),
+            ),
+            plan.replace("source_epoch=1", "source_epoch=2"),
+        ] {
+            let wrong = crate::backup_preflight::BackupExpectation::read(wrong.as_bytes()).unwrap();
+            assert!(wrong.matches_source(&before.source));
+            assert!(!wrong.matches_held_source(&before));
+        }
+        for invalid in [
+            plan.replace(&format!("source_flat={:032x}", 7), "source_flat=00"),
+            plan.replace("source_epoch=1", "source_epoch=01"),
+            plan.replace("source_epoch=1\n", ""),
+            plan.replacen("HZBACK2", "HZBACK1", 1),
+        ] {
+            assert!(crate::backup_preflight::BackupExpectation::read(invalid.as_bytes()).is_err());
+        }
         for (epoch, principal, read) in [(2, 2, 8), (1, 10, 8), (1, 2, 11)] {
             private_file(
                 &catalogue_enrollment,
@@ -1222,6 +1263,7 @@ mod tests {
             let after = held.witness().unwrap();
             assert_eq!(before.source, after.source);
             assert!(before != after);
+            assert_eq!(expectation.matches_held_source(&after), epoch == 1);
         }
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();
