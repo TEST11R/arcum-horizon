@@ -381,7 +381,6 @@ dependencies = [
  "horizon-core",
  "horizon-store",
  "mh-release",
- "mh-workload",
  "ring",
 ]
 
@@ -599,14 +598,6 @@ version = "0.1.0"
 source = "git+https://github.com/TEST11R/mini-horizon?rev=2366bee760597e47dd683b11d387522b5d18d7a5#2366bee760597e47dd683b11d387522b5d18d7a5"
 dependencies = [
  "aws-lc-rs",
- "mh-contracts",
-]
-
-[[package]]
-name = "mh-workload"
-version = "0.1.0"
-source = "git+https://github.com/TEST11R/mini-horizon?rev=2366bee760597e47dd683b11d387522b5d18d7a5#2366bee760597e47dd683b11d387522b5d18d7a5"
-dependencies = [
  "mh-contracts",
 ]
 

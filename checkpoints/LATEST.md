@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-238
+# Current checkpoint: HZ-239
 
-See [HZ-238](HZ-238.md) and [evidence](evidence/HZ-238/results.tsv).
+See [HZ-239](HZ-239.md) for the V2 zonal migration and exact offline checks.
 No deployment; formal acceptance 0/11.

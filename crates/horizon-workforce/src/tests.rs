@@ -38,7 +38,7 @@ fn fixture(check: impl FnOnce(Authority<'_>, Evidence<'_>, Request<'_>)) {
         zero_id: name("zero"),
         mini_id: name("mini"),
     };
-    let worker_id = mh_workload::WorkerId::parse("w1").unwrap();
+    let worker_id = name("w1");
     let principal = name("agent");
     let authority = Authority {
         enrollment: heartbeat::Enrollment {
@@ -779,7 +779,7 @@ fn worker_pulse_binds_exact_enrollment_time_sequence_and_load() {
             ..enrollment
         };
         assert!(check(&other_zone, enrollment.principal, pulse, cutoff).is_err());
-        let other_worker = mh_workload::WorkerId::parse("other-worker").unwrap();
+        let other_worker = name("other-worker");
         let swapped = heartbeat::Enrollment {
             worker: &other_worker,
             ..enrollment
@@ -852,4 +852,39 @@ fn operation_freshness_denial_cannot_be_revived() {
     let guard = LiveGuard::new(seconds(100));
     assert!(!guard.check(Err(Error::Clock), |_| true));
     assert!(!guard.check(Ok(seconds(102)), |_| true));
+}
+
+#[test]
+fn central_name_keeps_legacy_worker_identity_bytes_and_exact_comparison() {
+    fixture(|authority, _, request| {
+        let id = name("Zone:Worker-A");
+        let worker = Worker {
+            id: &id,
+            ..*request.worker
+        };
+        let enrollment = heartbeat::Enrollment {
+            worker: &id,
+            ..authority.enrollment
+        };
+        // Explicit legacy HZWRKR01 fixture framing, including case and colon.
+        let mut expected = b"HZWRKR01\x01a\x02eu\x04zero\x04mini\x0dZone:Worker-A\x05agent\x09catalogue\x02v2\x09Passenger".to_vec();
+        expected.extend_from_slice(enrollment.public_key);
+        expected.extend_from_slice(&worker.definition.artifact_digest);
+        expected.extend_from_slice(b"\x00\x01\x05items\x01\x12Request / response");
+        let digest = digest(&SHA256, &expected);
+        assert_eq!(
+            heartbeat::identity(&enrollment, &worker)
+                .unwrap()
+                .as_slice(),
+            digest.as_ref()
+        );
+        let wrong_case = heartbeat::Enrollment {
+            worker: &name("zone:worker-a"),
+            ..enrollment
+        };
+        assert_eq!(
+            heartbeat::identity(&wrong_case, &worker),
+            Err(Error::WorkerIdentity)
+        );
+    });
 }

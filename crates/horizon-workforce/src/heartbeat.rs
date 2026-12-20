@@ -6,12 +6,11 @@ use horizon_store::worker_approval::{
     worker::{ExpectedWorker, Report},
     Registry,
 };
-use mh_workload::WorkerId;
 
 #[derive(Clone, Copy)]
 pub struct Enrollment<'a> {
     pub zone: &'a Zone,
-    pub worker: &'a WorkerId,
+    pub worker: &'a Name,
     pub principal: &'a Name,
     pub public_key: &'a [u8; 32],
 }
@@ -27,7 +26,7 @@ pub struct Pulse {
 /// The supplied Zone must be current and independently resolved by Central.
 pub fn identity(enrollment: &Enrollment<'_>, worker: &Worker<'_>) -> Result<[u8; 32], Error> {
     let def = worker.definition;
-    if enrollment.worker.as_str() != worker.id.as_str()
+    if enrollment.worker != worker.id
         || &enrollment.zone.key != worker.zone
         || *enrollment.public_key == [0; 32]
         || def.artifact_digest == [0; 32]
