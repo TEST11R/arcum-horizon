@@ -1,0 +1,13 @@
+Auth source 92272950898602ae463ea1f7c25468e409ca6694: 44 exact source blobs verified.
+Auth vendored libssdb 9ea2d177fe7bde688ddfee88789c6555005ae4fd: 5 exact source blobs verified.
+Auth Cargo.lock sha256 a3b3bdc1ce3331a1346362d84195e6eaf289220b1732aa150fd97682ebaa1d9c.
+cargo fetch --locked --target x86_64-unknown-linux-gnu: exit 0.
+Rust 1.89.0 optimized build: four E0658 if-let match guard errors.
+Stable rustc 1.95.0 (59807616e 2026-04-14).
+cargo build --locked --offline --release -p arcum-http on Rust 1.95: exit 0.
+Auth ELF x86-64 bytes=21359176 sha256=53c14b44eb5aca91da59fa1ed806b7b87080f34e51fc6f09069493070cb959af
+SSDB c793691 engine sha256=79c708e19bd23dba8574f21bc3345831442b22aef660e849f34e47db4fcbbe3c
+horizon-signing-payload --check-staging on nonprivate build outputs: refused.
+Private staging pair: exit 0; exact match with the expected unsigned payload.
+Swapped role copies: exit 1; no output payload.
+No executable launch, signed package, listener or deployment.
