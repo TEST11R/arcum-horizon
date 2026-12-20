@@ -78,6 +78,44 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
 
     let artifact = temp.path().join("retired.backup");
     backup(&db, name, &artifact).unwrap();
+    let source_flat = app.flat_dir(&db);
+    let source_generation = || {
+        Rack::open_scoped(&source_flat, scope, &key)
+            .unwrap()
+            .generation()
+    };
+    let baseline_generation = source_generation();
+
+    // Damage a copy of this synthetic artifact, never the valid backup.
+    let damaged = temp.path().join("damaged.backup");
+    let mut bytes = fs::read(&artifact).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&damaged, bytes).unwrap();
+    let bad = db.join("restores/zones-bad");
+    assert_eq!(
+        restore(&db, name, &damaged, "zones-bad")
+            .unwrap_err()
+            .to_string(),
+        "backup manifest or ciphertext failed verification"
+    );
+    assert!(bad.is_dir());
+    assert!(!bad.join("flat").exists());
+    assert_eq!(
+        reconnect(&db, "zones-bad", "zones-bad-copy")
+            .unwrap_err()
+            .to_string(),
+        "restore is not available"
+    );
+    assert!(!db.join("apps/zones-bad-copy").exists());
+    assert_eq!(
+        restore(&db, name, &artifact, "zones-bad")
+            .unwrap_err()
+            .to_string(),
+        "restore destination already exists"
+    );
+    assert!(!bad.join("flat").exists());
+    assert_eq!(source_generation(), baseline_generation);
+
     restore(&db, name, &artifact, "zones-restore").unwrap();
     reconnect(&db, "zones-restore", "zones-copy").unwrap();
     let copy = load_app(&db, "zones-copy").unwrap();
@@ -116,4 +154,5 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     }
     assert!(copy_open().get(table, replacement).unwrap().is_none());
     assert_eq!(open().get(table, row).unwrap().unwrap().values, retired);
+    assert_eq!(source_generation(), baseline_generation);
 }
