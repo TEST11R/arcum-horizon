@@ -155,4 +155,61 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     assert!(copy_open().get(table, replacement).unwrap().is_none());
     assert_eq!(open().get(table, row).unwrap().unwrap().values, retired);
     assert_eq!(source_generation(), baseline_generation);
+
+    // Preserve only the disposable artifact and explicitly held recovery
+    // inputs, then remove the original synthetic database before restoring.
+    let independent = tempfile::tempdir().unwrap();
+    let saved = independent.path().join("recovery.backup");
+    fs::copy(&artifact, &saved).unwrap();
+    let backup_key =
+        BackupKey::from_custody(zero(&read_secret(&db.join("engine/backup.key")).unwrap()));
+    let next_epoch = nonzero(scope.epoch.get().checked_add(1).unwrap()).unwrap();
+    let fresh_key = RackKey::from_custody(zero(&random_secret().unwrap()));
+    temp.close().unwrap();
+    assert!(!source_flat.exists());
+    assert!(!db.exists());
+
+    let wrong = independent.path().join("wrong-recovery-point");
+    assert!(
+        restore_backup(
+            File::open(&saved).unwrap(),
+            scope,
+            baseline_generation.checked_add(1).unwrap(),
+            &key,
+            &backup_key,
+            RestoreTarget {
+                path: &wrong,
+                epoch: next_epoch,
+                key: &fresh_key
+            },
+        )
+        .is_err()
+    );
+    assert!(!wrong.exists());
+
+    let independent_flat = independent.path().join("recovered-data");
+    restore_backup(
+        File::open(&saved).unwrap(),
+        scope,
+        baseline_generation,
+        &key,
+        &backup_key,
+        RestoreTarget {
+            path: &independent_flat,
+            epoch: next_epoch,
+            key: &fresh_key,
+        },
+    )
+    .unwrap();
+    let independent_scope = Scope {
+        identity: scope.identity,
+        epoch: next_epoch,
+    };
+    assert!(TableTransaction::open(&independent_flat, scope, &fresh_key).is_err());
+    assert!(TableTransaction::open(&independent_flat, independent_scope, &key).is_err());
+    let fresh = TableTransaction::open(&independent_flat, independent_scope, &fresh_key).unwrap();
+    let row_after = fresh.get(table, row).unwrap().unwrap();
+    assert_eq!(row_after.values, retired);
+    assert_eq!(row_after.version, retirement);
+    fresh.verify_indexes(table).unwrap();
 }
