@@ -239,6 +239,23 @@ cmp "$work/locator.out" "$work/locator.expect"
 "$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" --local-inventory "$work/locator-inventory" "$first" 2 >"$work/locator.out"
 printf 'LOCAL_RECOVERY_ONLY\tNONCE\tDIGEST\nUNREADABLE_LOCATOR\t%s\t-\nUNREADABLE_LOCATOR\t%s\t-\n' "$second" "$third" >"$work/locator.expect"
 cmp "$work/locator.out" "$work/locator.expect"
+reconcile="$CARGO_TARGET_DIR/debug/horizon-intent-reconcile"
+"$reconcile" --local-locator "$work/locator-inventory" "$first" >"$work/locator.out"
+printf 'LOCAL_LOCATOR\t%s\t%s\n' "$first" "$digest" >"$work/locator.expect"
+cmp "$work/locator.out" "$work/locator.expect"
+locator_refusal() {
+    nonce=$1
+    expected_status=$2
+    message=$3
+    status=0
+    "$reconcile" --local-locator "$work/locator-inventory" "$nonce" >"$work/locator.out" 2>"$work/locator.err" || status=$?
+    [ "$status" -eq "$expected_status" ] && [ ! -s "$work/locator.out" ] && grep -qx "$message" "$work/locator.err"
+}
+locator_refusal 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f 3 LOCAL_LOCATOR_NOT_FOUND
+locator_refusal "$second" 4 LOCAL_LOCATOR_UNREADABLE
+locator_refusal "$third" 4 LOCAL_LOCATOR_UNREADABLE
+locator_refusal 00000000000000000000000000000000 2 'usage: horizon-intent-reconcile --local-locator PRIVATE_RECOVERY_DIRECTORY NONCE_HEX'
+echo "HZ-LOCAL-RECOVERY-EXACT-LOCATOR-CLI-PASS"
 chmod 755 "$work/locator-inventory"
 status=0
 "$CARGO_TARGET_DIR/debug/horizon-intent-reconcile" --local-inventory "$work/locator-inventory" >"$work/locator.out" 2>"$work/locator.err" || status=$?

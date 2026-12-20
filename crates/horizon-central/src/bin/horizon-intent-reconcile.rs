@@ -16,8 +16,7 @@ mod linux {
         process::ExitCode,
     };
 
-    const INVENTORY_USAGE: &str =
-        "usage: horizon-intent-reconcile --local-inventory PRIVATE_RECOVERY_DIRECTORY [AFTER_NONCE_HEX|-] [LIMIT]";
+    const INVENTORY_USAGE: &str = "usage: horizon-intent-reconcile --local-inventory PRIVATE_RECOVERY_DIRECTORY [AFTER_NONCE_HEX|-] [LIMIT]";
 
     fn encode_hex<const N: usize>(bytes: [u8; N]) -> String {
         bytes.map(|byte| format!("{byte:02x}")).join("")
@@ -80,6 +79,43 @@ mod linux {
         ExitCode::SUCCESS
     }
 
+    fn lookup(args: &[std::ffi::OsString]) -> ExitCode {
+        let usage = || {
+            eprintln!(
+                "usage: horizon-intent-reconcile --local-locator PRIVATE_RECOVERY_DIRECTORY NONCE_HEX"
+            );
+            ExitCode::from(2)
+        };
+        let [directory, raw] = args else {
+            return usage();
+        };
+        let Some(nonce) = raw.to_str().and_then(hex::<16>).filter(|id| *id != [0; 16]) else {
+            return usage();
+        };
+        match IntentRecovery::open(Path::new(directory)).and_then(|r| r.lookup(nonce)) {
+            Ok(Some(LocatorState::Reserved { digest })) => {
+                println!(
+                    "LOCAL_LOCATOR\t{}\t{}",
+                    encode_hex(nonce),
+                    encode_hex(digest)
+                );
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                eprintln!("LOCAL_LOCATOR_NOT_FOUND");
+                ExitCode::from(3)
+            }
+            Ok(Some(LocatorState::Unreadable)) => {
+                eprintln!("LOCAL_LOCATOR_UNREADABLE");
+                ExitCode::from(4)
+            }
+            Err(_) => {
+                eprintln!("LOCAL_LOCATOR_REFUSED");
+                ExitCode::from(4)
+            }
+        }
+    }
+
     const USAGE: &str = "usage: horizon-intent-reconcile PLAN AUTH_PROFILE SUBMISSION_PROFILE APPROVAL PRIVATE_PAYLOAD TENANT ORIGIN_ZONE APP DEPLOYMENT SERVICE DESTINATION_ZONE OPERATION WORKER_CLASS WORKER NONCE_HEX APP_PUBLIC_KEY_HEX CATALOGUE_REV GRANT_REV WORKFLOW_REV CREATED_AT < private-credentials";
 
     fn credentials(text: &str) -> Option<[&str; 3]> {
@@ -104,6 +140,9 @@ mod linux {
         let args: Vec<_> = env::args_os().skip(1).take(21).collect();
         if args.first().is_some_and(|arg| arg == "--local-inventory") {
             return inventory(&args[1..]);
+        }
+        if args.first().is_some_and(|arg| arg == "--local-locator") {
+            return lookup(&args[1..]);
         }
         let [plan, auth, submission, approval, payload, rest @ ..] = args.as_slice() else {
             eprintln!("{USAGE}");

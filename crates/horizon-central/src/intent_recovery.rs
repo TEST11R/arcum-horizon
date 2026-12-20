@@ -63,7 +63,7 @@ struct DirectoryStamp {
 impl DirectoryStamp {
     fn capture(directory: &File) -> io::Result<Self> {
         let md = directory.metadata()?;
-        if !md.is_dir() || !private_owner(&md) {
+        if !md.is_dir() || md.nlink() == 0 || !private_owner(&md) {
             return Err(invalid());
         }
         Ok(Self {
@@ -177,6 +177,22 @@ impl IntentRecovery {
             return Err(invalid());
         }
         Ok(ids)
+    }
+
+    /// Inspect one exact local nonce without scanning unrelated entries.
+    /// None means not found under the held directory, not a native outcome.
+    pub fn lookup(&self, nonce: NativeId) -> io::Result<Option<LocatorState>> {
+        if nonce == [0; 16] {
+            return Err(invalid());
+        }
+        let before = DirectoryStamp::capture(&self.directory)?;
+        let result = match self.read_locator(nonce) {
+            Ok((digest, _)) => Some(LocatorState::Reserved { digest }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => Some(LocatorState::Unreadable),
+        };
+        before.confirm(&self.directory)?;
+        Ok(result)
     }
 
     /// Enumerate local recovery locators only. Pagination is lexicographic
