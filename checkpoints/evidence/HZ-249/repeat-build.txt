@@ -1,0 +1,22 @@
+Original Terminal runner and pinned V2 inputs, independent target and staging directories on one x86-64 Linux builder:
+a_exit=0 sha256=fedca73d265e83c4e535878ead105132361b97ba5e2c193a5785356c701153ad
+b_exit=0 sha256=9b9e2d9fc22ea1d369eaacd77e8703002334ffc8d7f010217d8c76d32578ad6c
+cmp_exit=1
+Both binaries embedded distinct temporary prefixes ending in vendor/mini-horizon-v2/src/bootstrap.rs.
+
+Controlled remapped builds, same locked source:
+c_exit=0 sha256=7305161e8b15e7c3306b71271f9a33d126aada1514d2ad4fb25debd3c1b90c95
+d_exit=0 sha256=7305161e8b15e7c3306b71271f9a33d126aada1514d2ad4fb25debd3c1b90c95
+cmp_exit=0
+sandbox-v2-shared terminal=13 second=23 retired_terminal=denied second_after=33
+
+Mutated Terminal script: exit 1 before compilation.
+Mutated Mini Horizon Cargo.toml: exit 1 before compilation.
+Arcum pinned normalized handoff: exit 0.
+arcum-zone-fixture-launches=1 terminal=13 second=23 retired_terminal=denied second_after=33
+
+Checked-in repeat runner, default mode before adding the optional normalization control:
+a_sha256=7c839077218336288105036b94cdafc6cc230ed077f64288d50f9636715a4641
+b_sha256=e5bc8fd2113cbaacd083a2be161aa2c41464ab67a3bb6b1ff9d12ae3c645a29d
+repeat_runner_exit=3 (both upstream fixture runs passed; bytes differed)
+Checked-in --normalize runner: exit 0; both lanes matched 7305161e8b15e7c3306b71271f9a33d126aada1514d2ad4fb25debd3c1b90c95.
