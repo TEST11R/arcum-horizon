@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-249
+# Current checkpoint: HZ-250
 
-See [HZ-249](HZ-249.md): the original pinned Terminal pilot builds
-differed on one builder; compiler path normalization produced matching
-local binaries and preserved the Arcum fixture handoff. No live
-supervisor, authentic installed V2 identity or signed release qualified.
+See [HZ-250](HZ-250.md): Arcum now requires two newly read, unexpired
+V2 host observations around placement confirmation. 96 Store tests
+passed offline. The authenticated observation producer and the live
+serving and signed-package gates remain open.

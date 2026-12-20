@@ -1348,10 +1348,15 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
                 native_host_id: "fixture.native-one",
             };
             let installation_generation = NonZeroU64::new(5).unwrap();
-            let host = || InstalledV2Observation {
-                zone: zone.key.clone(),
-                native_host_id: pin.native_host_id.into(),
-                installation_generation,
+            let host = || {
+                let observed_at = std::time::Instant::now();
+                InstalledV2Observation {
+                    zone: zone.key.clone(),
+                    native_host_id: pin.native_host_id.into(),
+                    installation_generation,
+                    observed_at,
+                    valid_until: observed_at + std::time::Duration::from_secs(30),
+                }
             };
             let check = |first: u8, observed: &dyn Fn() -> Result<Option<InstalledV2Observation>, Error>| {
                 store.check_installed_v2_while(

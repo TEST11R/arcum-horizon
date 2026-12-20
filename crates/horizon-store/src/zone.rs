@@ -7,7 +7,7 @@ use super::{
 use horizon_core::catalogue::{Name, Zone, ZoneKey};
 use horizon_core::zonal_v2::HostPin;
 use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
-use std::{num::NonZeroU64, path::Path, sync::Arc};
+use std::{num::NonZeroU64, path::Path, sync::Arc, time::Instant};
 
 pub const TABLE: &str = "horizon-zones";
 pub const SCHEMA: [&str; 5] = ["!text", "!text", "!text", "integer", "boolean"];
@@ -67,6 +67,10 @@ pub struct InstalledV2Observation {
     pub zone: ZoneKey,
     pub native_host_id: String,
     pub installation_generation: NonZeroU64,
+    /// Local monotonic times established by the authenticated read adapter,
+    /// never supplied as unverified remote wall-clock values.
+    pub observed_at: Instant,
+    pub valid_until: Instant,
 }
 
 impl Registry {
@@ -262,23 +266,41 @@ fn join_installed_v2(
         if !allowed() {
             return Err(Error::Rejected);
         }
+        let started = Instant::now();
         let current = read_installed()?;
         if !allowed() {
             return Err(Error::Rejected);
         }
+        let finished = Instant::now();
         let current = current.ok_or(Error::Rejected)?;
-        if current.zone != pin.zone.key || current.installation_generation != generation {
+        if current.zone != pin.zone.key
+            || current.installation_generation != generation
+            || current.observed_at < started
+            || current.observed_at > finished
+            || current.valid_until <= finished
+        {
             return Err(Error::Rejected);
         }
         pin.compare(
             Some((placement.zone(), revision)),
             Some(&current.native_host_id),
         )
-        .map_err(|_| Error::Rejected)
+        .map_err(|_| Error::Rejected)?;
+        Ok((current.observed_at, current.valid_until))
     };
-    check_host()?;
+    let (first_read, first_deadline) = check_host()?;
     confirm()?;
-    check_host()
+    if Instant::now() >= first_deadline {
+        return Err(Error::Rejected);
+    }
+    let (second_read, second_deadline) = check_host()?;
+    if !allowed()
+        || second_read <= first_read
+        || Instant::now() >= first_deadline.min(second_deadline)
+    {
+        return Err(Error::Rejected);
+    }
+    Ok(())
 }
 
 fn fresh_confirmation_ids(ids: [[u8; 16]; 2], original: [[u8; 16]; 2]) -> Result<(), Error> {
@@ -379,10 +401,13 @@ mod tests {
     }
 
     fn installed(generation: NonZeroU64) -> InstalledV2Observation {
+        let observed_at = Instant::now();
         InstalledV2Observation {
             zone: zone().key,
             native_host_id: "fixture.native-one".into(),
             installation_generation: generation,
+            observed_at,
+            valid_until: observed_at + std::time::Duration::from_secs(30),
         }
     }
 
@@ -442,7 +467,12 @@ mod tests {
                     &pin,
                     generation,
                     &|| true,
-                    || Ok(reads.next().unwrap()),
+                    || Ok(reads.next().unwrap().map(|mut current| {
+                        current.observed_at = Instant::now();
+                        current.valid_until =
+                            current.observed_at + std::time::Duration::from_secs(30);
+                        current
+                    })),
                     || Ok(())
                 ),
                 Err(Error::Rejected)
@@ -503,6 +533,73 @@ mod tests {
             ),
             Err(Error::Unavailable)
         );
+    }
+
+    #[test]
+    fn installed_v2_refuses_stale_expired_and_future_observations_before_confirmation() {
+        use std::time::Duration;
+        let observation = observation();
+        let pin = HostPin {
+            zone: observation.zone(),
+            placement_revision: NonZeroU64::MIN,
+            native_host_id: "fixture.native-one",
+        };
+        for mode in ["cached", "expired", "future"] {
+            assert_eq!(
+                join_installed_v2(
+                    &observation,
+                    &pin,
+                    NonZeroU64::MIN,
+                    &|| true,
+                    || {
+                        let mut current = installed(NonZeroU64::MIN);
+                        match mode {
+                            "cached" => current.observed_at -= Duration::from_secs(1),
+                            "expired" => current.valid_until = current.observed_at,
+                            "future" => current.observed_at += Duration::from_secs(1),
+                            _ => unreachable!(),
+                        }
+                        Ok(Some(current))
+                    },
+                    || panic!("invalid host observation must not confirm"),
+                ),
+                Err(Error::Rejected)
+            );
+        }
+    }
+
+    #[test]
+    fn installed_v2_refuses_the_first_observation_replayed_after_confirmation() {
+        use std::cell::{Cell, RefCell};
+        let observation = observation();
+        let pin = HostPin {
+            zone: observation.zone(),
+            placement_revision: NonZeroU64::MIN,
+            native_host_id: "fixture.native-one",
+        };
+        let cached = RefCell::new(None);
+        let confirmed = Cell::new(false);
+        assert_eq!(
+            join_installed_v2(
+                &observation,
+                &pin,
+                NonZeroU64::MIN,
+                &|| true,
+                || {
+                    let mut cached = cached.borrow_mut();
+                    if cached.is_none() {
+                        *cached = Some(installed(NonZeroU64::MIN));
+                    }
+                    Ok(cached.clone())
+                },
+                || {
+                    confirmed.set(true);
+                    Ok(())
+                },
+            ),
+            Err(Error::Rejected)
+        );
+        assert!(confirmed.get());
     }
 
     #[test]
