@@ -2,7 +2,7 @@
 # Disposable native SSDB proof only. Never use a production connection or data directory.
 set -eu
 mode=${1:-full}
-case "$mode" in full|--compile-only|--schema-only|--offline-recovery|--nonce-ids-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--offline-recovery|--nonce-ids-only]" >&2; exit 2;; esac
+case "$mode" in full|--compile-only|--schema-only|--offline-recovery|--nonce-ids-only|--zonal-v2-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--offline-recovery|--nonce-ids-only|--zonal-v2-only]" >&2; exit 2;; esac
 [ "$#" -le 1 ] || exit 2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
@@ -112,6 +112,40 @@ if [ "$mode" = --nonce-ids-only ]; then
         test ! -e "$db/apps/$app/nsoe.sock" && test ! -L "$db/apps/$app/nsoe.sock" || exit 1
     done
     echo "HZ-NATIVE-NONCE-ID-PASS (native enrollment descriptors; no engine or data operation)"
+    exit 0
+fi
+if [ "$mode" = --zonal-v2-only ]; then
+    zones=$("$SSDB_BIN" enroll "$db" zones private wake_maximum=20)
+    "$SSDB_BIN" table "$db" zones create horizon-zones "!text" "!text" "!text" integer boolean
+    start_zone_store() {
+        "$SSDB_BIN" serve "$db" > "$dir/engine.log" 2>&1 &
+        pid=$!
+        i=0
+        until [ -S "$db/apps/zones/nsoe.sock" ]; do
+            if ! kill -0 "$pid" 2>/dev/null || [ "$i" -ge 100 ]; then
+                cat "$dir/engine.log" >&2
+                return 1
+            fi
+            i=$((i+1))
+            sleep 0.1
+        done
+    }
+    stop_zone_store() {
+        "$SSDB_BIN" stop "$db"
+        wait "$pid"
+        pid=
+        test ! -S "$db/apps/zones/nsoe.sock"
+    }
+    start_zone_store
+    "$probe" zone-register "$zones"
+    "$probe" zone-v2-before-restart "$zones"
+    stop_zone_store
+    start_zone_store
+    "$probe" zone-v2-after-restart "$zones"
+    "$probe" zone-retire "$zones"
+    "$probe" zone-v2-after-retirement "$zones"
+    stop_zone_store
+    echo "HZ-ZONAL-V2-SSDB-PASS (disposable local service; installed-host source is a fixture)"
     exit 0
 fi
 owner=$("$SSDB_BIN" enroll "$db" tenanta private wake_maximum=20)

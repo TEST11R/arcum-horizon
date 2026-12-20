@@ -1278,6 +1278,34 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
                 store.read_while([81; 16], [82; 16], &zone.key, &|| false),
                 Err(Error::Rejected)
             );
+            let pin = horizon_core::zonal_v2::HostPin {
+                zone: &zone,
+                placement_revision: NonZeroU64::MIN,
+                native_host_id: "fixture.native-one",
+            };
+            assert_eq!(
+                store.check_installed_v2_while(
+                    [[110; 16], [111; 16]],
+                    [[111; 16], [112; 16]],
+                    &pin,
+                    NonZeroU64::MIN,
+                    &|| panic!("reused ID must not proceed to authority check"),
+                    || panic!("reused ID must not read installed host"),
+                ),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                store.check_installed_v2_while(
+                    [[110; 16], [111; 16]],
+                    [[112; 16], [113; 16]],
+                    &pin,
+                    NonZeroU64::MIN,
+                    &|| false,
+                    || panic!("expired authority must not read installed host"),
+                ),
+                Err(Error::Rejected)
+            );
+            println!("zone-v2-reused-id-and-expired-authority-denied-without-serving");
             println!("zone-invalid-native-ids-and-expired-authorization-denied-before-io");
         }
         "zone-register" => {
@@ -1309,6 +1337,83 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
                 Err(Error::Rejected)
             );
             println!("zone-global-zero-mini-and-exact-zone-conflicts");
+        }
+        "zone-v2-before-restart" | "zone-v2-after-restart" | "zone-v2-after-retirement" => {
+            use horizon_core::zonal_v2::HostPin;
+            use horizon_store::zone::InstalledV2Observation;
+            use std::cell::Cell;
+            let pin = HostPin {
+                zone: &zone,
+                placement_revision: NonZeroU64::MIN,
+                native_host_id: "fixture.native-one",
+            };
+            let installation_generation = NonZeroU64::new(5).unwrap();
+            let host = || InstalledV2Observation {
+                zone: zone.key.clone(),
+                native_host_id: pin.native_host_id.into(),
+                installation_generation,
+            };
+            let check = |first: u8, observed: &dyn Fn() -> Result<Option<InstalledV2Observation>, Error>| {
+                store.check_installed_v2_while(
+                    [[first; 16], [first + 1; 16]],
+                    [[first + 2; 16], [first + 3; 16]],
+                    &pin,
+                    installation_generation,
+                    &|| true,
+                    observed,
+                )
+            };
+            match action {
+                "zone-v2-before-restart" => {
+                    let reads = Cell::new(0);
+                    check(110, &|| {
+                        reads.set(reads.get() + 1);
+                        Ok(Some(host()))
+                    })?;
+                    assert_eq!(reads.get(), 2);
+                    let reads = Cell::new(0);
+                    assert_eq!(
+                        check(114, &|| {
+                            let n = reads.get();
+                            reads.set(n + 1);
+                            let mut observed = host();
+                            if n == 1 {
+                                observed.installation_generation = NonZeroU64::new(6).unwrap();
+                            }
+                            Ok(Some(observed))
+                        }),
+                        Err(Error::Rejected)
+                    );
+                    assert_eq!(reads.get(), 2);
+                    println!("zone-v2-native-confirmed-and-rotated-installation-rejected");
+                }
+                "zone-v2-after-restart" => {
+                    check(118, &|| Ok(Some(host())))?;
+                    let allowed = Cell::new(true);
+                    assert_eq!(
+                        store.check_installed_v2_while(
+                            [[122; 16], [123; 16]],
+                            [[124; 16], [125; 16]],
+                            &pin,
+                            installation_generation,
+                            &|| allowed.get(),
+                            || {
+                                allowed.set(false);
+                                Ok(Some(host()))
+                            },
+                        ),
+                        Err(Error::Rejected)
+                    );
+                    println!("zone-v2-native-restart-confirmed-and-revocation-rejected");
+                }
+                _ => {
+                    assert_eq!(
+                        check(126, &|| panic!("retired zone must not read host metadata")),
+                        Err(Error::Rejected)
+                    );
+                    println!("zone-v2-native-retirement-denied-before-host-read");
+                }
+            }
         }
         "zone-retire" => {
             let existing = store
