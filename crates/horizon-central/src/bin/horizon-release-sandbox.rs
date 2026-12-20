@@ -121,9 +121,7 @@ mod linux {
         };
         let root = Path::new(root);
         if action == "inspect" && tail.is_empty() {
-            return match SandboxSelector::open(root)
-                .and_then(|x| Ok((x.inspect()?, x.observe_selected_base()?)))
-            {
+            return match SandboxSelector::open(root).and_then(|x| x.observe_selected()) {
                 Ok((state, base)) => show_base(base, signer, Some(state.generation())),
                 Err(_) => refused(),
             };

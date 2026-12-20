@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-267
+# Current checkpoint: HZ-268
 
-See [HZ-267](HZ-267.md): backup preflight can pin the expected SSDB storage
-identity independently of the observed catalogue schema. Selected-point
-service recovery and installed Mini Horizon V2 still need qualification.
+See [HZ-268](HZ-268.md): sandbox release inspection reports the selector
+generation and verified package from one checked observation. Production
+release signing and live Mini Horizon V2 serving remain unqualified.

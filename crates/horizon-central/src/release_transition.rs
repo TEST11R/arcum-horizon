@@ -313,10 +313,12 @@ impl SandboxSelector {
     pub fn observe_selected_base(
         &self,
     ) -> Result<crate::release_staging::SandboxInstalledBase, SelectorError> {
-        self.observe_record_and_base().map(|(_, base)| base)
+        self.observe_selected().map(|(_, base)| base)
     }
 
-    fn observe_record_and_base(
+    /// Read one selector generation and the exact package it names.
+    /// The pair is returned only after rechecking the selected record.
+    pub fn observe_selected(
         &self,
     ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
         self.require_original_directory()?;
@@ -347,7 +349,7 @@ impl SandboxSelector {
         let expected = previous
             .advance(previous.generation, transition)
             .map_err(SelectorError::Policy)?;
-        Ok(match self.observe_record_and_base() {
+        Ok(match self.observe_selected() {
             Ok((observed, _)) if observed == expected => SelectionObservation::ExpectedVisible,
             Ok((observed, _)) if observed == previous => SelectionObservation::PreviousVisible,
             _ => SelectionObservation::Indeterminate,
@@ -397,7 +399,7 @@ impl SandboxSelector {
 
     fn confirm_written(&self, written: Selection) -> Result<Selection, SelectorError> {
         if self
-            .observe_record_and_base()
+            .observe_selected()
             .map(|(record, _)| record)
             .ok()
             != Some(written)

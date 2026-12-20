@@ -547,6 +547,11 @@ mod tests {
             Err(SelectorError::Installed(_))
         ));
         let previous = selector.initialize_installed(first).unwrap();
+        let (record, selected_base) = selector.observe_selected().unwrap();
+        assert_eq!(record, previous);
+        assert_eq!(record.generation(), 1);
+        assert_eq!(selected_base.release().sequence(), first.sequence);
+        assert_eq!(selected_base.release().manifest_digest(), first.manifest);
         let installed_source =
             verify_sandbox_slot(&root, signer, first.sequence, first.manifest).unwrap();
         let installed_next =
@@ -567,7 +572,9 @@ mod tests {
         );
         drop(selector);
         let mut selector = SandboxSelector::open(&root).unwrap();
-        let selected = selector.observe_selected_base().unwrap();
+        let (record, selected) = selector.observe_selected().unwrap();
+        assert_eq!(record.generation(), 2);
+        assert_eq!(selected.release().sequence(), next.sequence);
         assert_eq!(selected.release().manifest_digest(), next.manifest);
         assert_eq!(
             selector.observe_transition(previous, &transition).unwrap(),
@@ -575,6 +582,7 @@ mod tests {
         );
         let suspect = selected.directory().join("auth.elf");
         fs::set_permissions(&suspect, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(selector.observe_selected().is_err());
         assert_eq!(
             selector.observe_transition(previous, &transition).unwrap(),
             SelectionObservation::Indeterminate
@@ -592,14 +600,10 @@ mod tests {
                 .generation(),
             3
         );
-        assert_eq!(
-            selector
-                .observe_selected_base()
-                .unwrap()
-                .release()
-                .manifest_digest(),
-            first.manifest
-        );
+        let (record, selected) = selector.observe_selected().unwrap();
+        assert_eq!(record.generation(), 3);
+        assert_eq!(selected.release().sequence(), first.sequence);
+        assert_eq!(selected.release().manifest_digest(), first.manifest);
         assert_eq!(
             selector.observe_transition(previous, &transition).unwrap(),
             SelectionObservation::Indeterminate
