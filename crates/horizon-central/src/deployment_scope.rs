@@ -137,6 +137,11 @@ impl Scope {
         Ok(result)
     }
 
+    /// Exact canonical state paths already held by the session.
+    pub(crate) fn matches_paths(&self, ssdb: &Path, auth: &Path) -> bool {
+        self.ssdb.path == ssdb && self.auth.path == auth
+    }
+
     pub(crate) fn validate(&self) -> io::Result<()> {
         self.validate_ssdb()?;
         self.auth.validate()

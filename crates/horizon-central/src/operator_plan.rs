@@ -30,6 +30,7 @@ pub enum TrustedPlanError {
     SubmissionScope,
     HistoricalApproval,
     IntentWriteApproval,
+    IntentSessionUnavailable,
     PolicyArtifact(crate::zone_policy::Error),
     Submission(crate::managed_submission::Error),
     BackupScope,
@@ -317,13 +318,16 @@ impl TrustedOperatorPlan {
             .map_err(TrustedPlanError::PolicyArtifact)
     }
 
-    /// Operator-owned live submission boundary. A root-controlled, short
+    /// Operator-owned live submission boundary. Require the exact ready
+    /// SSDB/Auth pair held by the operator without starting either process.
+    /// A root-controlled, short
     /// approval binds the original intent, exact signed policy, issuer
     /// subject, and Central-allocated row. App data never chooses the row.
     /// This additional gate never substitutes for Arcum Auth or the native
     /// policy/placement checks, and does not grant destination dispatch.
     pub fn submit_application_intent(
         &self,
+        session: &mut crate::operator::OperatorSession,
         auth: &Path,
         submission: &Path,
         approval_path: &Path,
@@ -346,9 +350,22 @@ impl TrustedOperatorPlan {
         };
         let approval = load_write_approval(approval_path, &self.0, &expected)?;
         let start = unix_seconds().ok_or_else(refused)?;
-        let session_authority = request.write_authorization.still_authoritative;
+        let (sequence, signer, manifest) = self.0.release_pins();
+        let session = std::cell::RefCell::new(session);
+        let observe_pair = || {
+            session.try_borrow_mut().ok()?.application_pair(
+                sequence,
+                signer,
+                manifest,
+                &self.0.ssdb,
+                &self.0.auth,
+            )
+        };
+        let original_pair = observe_pair().ok_or(TrustedPlanError::IntentSessionUnavailable)?;
+        let caller_authority = request.write_authorization.still_authoritative;
         let live = || {
-            session_authority()
+            caller_authority()
+                && observe_pair() == Some(original_pair)
                 && unix_seconds().is_some_and(|now| now >= start && approval.current(now))
                 && load_write_approval(approval_path, &self.0, &expected)
                     .is_ok_and(|observed| observed == approval)

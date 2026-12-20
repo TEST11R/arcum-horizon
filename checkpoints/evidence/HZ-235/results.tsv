@@ -1,0 +1,4 @@
+check	exit	observation
+RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only	0	Rust 1.89.0; 151 tests passed; 3 optional live-package tests ignored; strict Clippy and offline executable checks passed
+operator::tests::app_submission_guard_requires_the_exact_current_owned_pair	0	Ready pair accepted; release mismatch, waiting, lost scope, stale readiness and unknown owner refused; replacement identity changes the guard token
+git diff --cached --check	0	No whitespace errors

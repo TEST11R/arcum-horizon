@@ -224,6 +224,25 @@ impl OperatorSession {
         self.deployment.inspect_base(self.now_ms())
     }
 
+    /// A process-local guard for one app submission. It cannot substitute
+    /// for the operator approval, Auth decision or native policy readback.
+    pub(crate) fn application_pair(
+        &mut self,
+        sequence: u64,
+        signer: &[u8; 32],
+        manifest: &[u8; 32],
+        ssdb: &std::path::Path,
+        auth: &std::path::Path,
+    ) -> Option<[Instance; 2]> {
+        if self.shutdown_started
+            || self.deployment.release_authority() != *signer
+            || !self.deployment.matches_state_paths(ssdb, auth)
+        {
+            return None;
+        }
+        ready_application_pair(sequence, manifest, &self.inspect())
+    }
+
     /// Read current commissioning progress without offering, launching or
     /// probing a service. The returned step must never be dispatched blindly.
     pub fn commissioning_step(&mut self) -> CommissioningStep {
@@ -472,6 +491,24 @@ fn owned_base_pair(report: &BaseInspection) -> Option<[Instance; 2]> {
     Some([owned(Component::Ssdb)?, owned(Component::Auth)?])
 }
 
+fn ready_application_pair(
+    sequence: u64,
+    manifest: &[u8; 32],
+    report: &BaseInspection,
+) -> Option<[Instance; 2]> {
+    if report.availability != BaseAvailability::ReadyBasePair
+        || report.release_sequence != sequence
+        || report.manifest_digest != *manifest
+        || [Component::Ssdb, Component::Auth]
+            .iter()
+            .any(|&component| report.components[component as usize].status != Status::Ready)
+    {
+        return None;
+    }
+    let [ssdb, auth] = owned_base_pair(report)?;
+    (ssdb.run_id != auth.run_id).then_some([ssdb, auth])
+}
+
 fn recovery_observation(
     prior: BaseShutdownEvidence,
     report: &BaseInspection,
@@ -538,6 +575,57 @@ fn millis(elapsed: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_submission_guard_requires_the_exact_current_owned_pair() {
+        use crate::deployment::ComponentInspection;
+        use std::num::NonZeroU128;
+        let ssdb = Instance {
+            digest: [4; 32],
+            run_id: NonZeroU128::new(1).unwrap(),
+        };
+        let auth = Instance {
+            digest: [5; 32],
+            run_id: NonZeroU128::new(2).unwrap(),
+        };
+        let mut report = BaseInspection {
+            release_sequence: 3,
+            manifest_digest: [9; 32],
+            availability: BaseAvailability::ReadyBasePair,
+            components: Component::ALL.map(|component| ComponentInspection {
+                component,
+                status: Status::Stopped,
+                process: Process::Stopped,
+                last_observed_exit: None,
+            }),
+        };
+        for (component, instance) in [(Component::Ssdb, ssdb), (Component::Auth, auth)] {
+            report.components[component as usize].process = Process::Owned(instance);
+            report.components[component as usize].status = Status::Ready;
+        }
+        let guard = |r: &BaseInspection| ready_application_pair(3, &[9; 32], r);
+        assert_eq!(guard(&report), Some([ssdb, auth]));
+        assert_eq!(ready_application_pair(4, &[9; 32], &report), None);
+        assert_eq!(ready_application_pair(3, &[8; 32], &report), None);
+        for availability in [BaseAvailability::Waiting, BaseAvailability::ScopeLost] {
+            let changed = BaseInspection {
+                availability,
+                ..report
+            };
+            assert_eq!(guard(&changed), None);
+        }
+        let mut changed = report;
+        changed.components[Component::Auth as usize].status = Status::AwaitingFreshProbe;
+        assert_eq!(guard(&changed), None);
+        let mut replaced = report;
+        replaced.components[Component::Auth as usize].process = Process::Owned(Instance {
+            run_id: NonZeroU128::new(3).unwrap(),
+            ..auth
+        });
+        assert_ne!(guard(&replaced), guard(&report));
+        replaced.components[Component::Auth as usize].process = Process::Unknown;
+        assert_eq!(guard(&replaced), None);
+    }
 
     #[test]
     fn commissioning_follows_the_exact_owned_pair_in_dependency_order() {

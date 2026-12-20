@@ -755,8 +755,9 @@ Not observed remains unresolved; the command never replays an insertion.
 ### Authorize one native app submission from the operator boundary
 
 Trusted Central code can call `TrustedOperatorPlan::submit_application_intent`
-with the protected Auth and submission profiles, the original signed request,
-the independently verified current zone policy, and a root-controlled
+with the existing mutable operator session, the protected Auth and submission
+profiles, the original signed request, the independently verified current
+zone policy, and a root-controlled
 `HZIWRITE1` approval. Use these ordered fields:
 
 ```text
@@ -772,8 +773,13 @@ not_before=<epoch seconds>
 not_after=<epoch seconds, at most 45 seconds after not_before>
 ```
 
-The operator/session adapter must still provide its continuing authorization
-check, the exact app signature, and the separate scoped Auth proofs. The
+The session must own the current ready SSDB and Auth instances for the exact
+release signer, sequence, digest and private state paths. The submission holds
+that original pair fixed and repeats the local readiness observation during
+the existing authority checks; a replacement, lost custody or shutdown cannot
+refresh it. This is a non-listening Rust boundary, not a process launcher, Auth
+decision or dispatch permit. The caller must still provide its continuing
+authorization check, exact app signature and separate scoped Auth proofs. The
 approved row is never taken from app input. Central uses its own clock
 and rereads the approval through native submission. Removing or changing it
 denies the next check; if a mutation may already have committed, use only the

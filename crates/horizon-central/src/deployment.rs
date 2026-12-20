@@ -262,6 +262,10 @@ impl SignedDeployment {
         })
     }
 
+    pub(crate) fn matches_state_paths(&self, ssdb: &Path, auth: &Path) -> bool {
+        self.scope.matches_paths(ssdb, auth)
+    }
+
     pub(crate) fn scope_witness(&self) -> io::Result<crate::deployment_scope::ScopeWitness> {
         self.scope.witness()
     }
