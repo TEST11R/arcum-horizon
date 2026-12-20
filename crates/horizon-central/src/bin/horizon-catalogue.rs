@@ -160,6 +160,9 @@ mod linux {
         if !selection.is_well_formed() {
             return usage();
         }
+        let Some(ca_digest) = ca_digest.to_str().and_then(parse_digest) else {
+            return usage();
+        };
         let Some(frame) = read_credentials() else {
             eprintln!("Invalid credential input: use protected stdin, not a terminal.");
             return ExitCode::from(2);
@@ -167,9 +170,6 @@ mod linux {
         let Some([token, introspect, authorize]) = credentials(&frame) else {
             eprintln!("Invalid credential framing.");
             return ExitCode::from(2);
-        };
-        let Some(ca_digest) = ca_digest.to_str().and_then(parse_digest) else {
-            return usage();
         };
         let Ok(auth) = pinned_auth_client(origin, audience, domain, Path::new(ca), &ca_digest)
         else {

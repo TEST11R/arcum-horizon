@@ -101,11 +101,32 @@ cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin
 status=0
 printf 'placeholder\nidentical\nidentical\n' |
     "$CARGO_TARGET_DIR/debug/horizon-catalogue" https://auth.invalid/ https://central.invalid/ \
-    trust "$work/no-ca" invalid-ca-digest "$work/no-enrollment" classic tenant principal zone app deploy \
+    trust "$work/no-ca" 4444444444444444444444444444444444444444444444444444444444444444 "$work/no-enrollment" classic tenant principal zone app deploy \
     service mcp inspect 1 64 >"$work/catalogue.out" 2>"$work/catalogue.err" || status=$?
 test "$status" -eq 2
 test ! -s "$work/catalogue.out"
 grep -Fxq 'Invalid credential framing.' "$work/catalogue.err"
+# A malformed command must not wait on an open, idle credential pipe.
+python3 - "$CARGO_TARGET_DIR/debug/horizon-catalogue" "$work" <<'PY_BAD_CA_PIN'
+import subprocess, sys
+binary, work = sys.argv[1:]
+args = [binary, "https://auth.invalid/", "https://central.invalid/", "trust",
+        work + "/no-ca", "invalid-ca-digest", work + "/no-enrollment",
+        "classic", "tenant", "principal", "zone", "app", "deploy", "service",
+        "mcp", "inspect", "1", "64"]
+with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE, text=True) as child:
+    try:
+        code = child.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        raise
+    assert code == 2
+    assert child.stdout.read() == ""
+    assert child.stderr.read().startswith("usage: horizon-catalogue ")
+PY_BAD_CA_PIN
+echo "HZ-CATALOGUE-BAD-CA-PIN-REFUSED-BEFORE-STDIN"
 status=0
 "$CARGO_TARGET_DIR/debug/horizon-commission" missing missing missing missing \
     </dev/null >"$work/commission.out" 2>"$work/commission.err" || status=$?
@@ -247,14 +268,24 @@ locator_refusal() {
     nonce=$1
     expected_status=$2
     message=$3
+    shift 3
     status=0
-    "$reconcile" --local-locator "$work/locator-inventory" "$nonce" >"$work/locator.out" 2>"$work/locator.err" || status=$?
+    "$reconcile" --local-locator "$work/locator-inventory" "$nonce" "$@" >"$work/locator.out" 2>"$work/locator.err" || status=$?
     [ "$status" -eq "$expected_status" ] && [ ! -s "$work/locator.out" ] && grep -qx "$message" "$work/locator.err"
 }
 locator_refusal 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f 3 LOCAL_LOCATOR_NOT_FOUND
 locator_refusal "$second" 4 LOCAL_LOCATOR_UNREADABLE
 locator_refusal "$third" 4 LOCAL_LOCATOR_UNREADABLE
-locator_refusal 00000000000000000000000000000000 2 'usage: horizon-intent-reconcile --local-locator PRIVATE_RECOVERY_DIRECTORY NONCE_HEX'
+locator_usage='usage: horizon-intent-reconcile --local-locator PRIVATE_RECOVERY_DIRECTORY NONCE_HEX \[--expect-digest DIGEST_HEX\]'
+locator_refusal 00000000000000000000000000000000 2 "$locator_usage"
+"$reconcile" --local-locator "$work/locator-inventory" "$first" --expect-digest "$digest" >"$work/locator.out"
+cmp "$work/locator.out" "$work/locator.expect"
+locator_refusal "$first" 5 LOCAL_LOCATOR_DIGEST_MISMATCH --expect-digest 5555555555555555555555555555555555555555555555555555555555555555
+locator_refusal "$first" 2 "$locator_usage" --expect-digest bad
+locator_refusal "$first" 2 "$locator_usage" --expect-digest "$digest" extra
+locator_refusal 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f 3 LOCAL_LOCATOR_NOT_FOUND --expect-digest "$digest"
+locator_refusal "$second" 4 LOCAL_LOCATOR_UNREADABLE --expect-digest "$digest"
+echo "HZ-LOCAL-RECOVERY-EXPECTED-DIGEST-CLI-PASS"
 echo "HZ-LOCAL-RECOVERY-EXACT-LOCATOR-CLI-PASS"
 chmod 755 "$work/locator-inventory"
 status=0

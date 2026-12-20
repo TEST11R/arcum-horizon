@@ -82,18 +82,29 @@ mod linux {
     fn lookup(args: &[std::ffi::OsString]) -> ExitCode {
         let usage = || {
             eprintln!(
-                "usage: horizon-intent-reconcile --local-locator PRIVATE_RECOVERY_DIRECTORY NONCE_HEX"
+                "usage: horizon-intent-reconcile --local-locator PRIVATE_RECOVERY_DIRECTORY NONCE_HEX [--expect-digest DIGEST_HEX]"
             );
             ExitCode::from(2)
         };
-        let [directory, raw] = args else {
-            return usage();
+        let (directory, raw, expected) = match args {
+            [directory, raw] => (directory, raw, None),
+            [directory, raw, flag, digest] if flag == "--expect-digest" => {
+                let Some(digest) = digest.to_str().and_then(hex::<32>) else {
+                    return usage();
+                };
+                (directory, raw, Some(digest))
+            }
+            _ => return usage(),
         };
         let Some(nonce) = raw.to_str().and_then(hex::<16>).filter(|id| *id != [0; 16]) else {
             return usage();
         };
         match IntentRecovery::open(Path::new(directory)).and_then(|r| r.lookup(nonce)) {
             Ok(Some(LocatorState::Reserved { digest })) => {
+                if expected.is_some_and(|pin| pin != digest) {
+                    eprintln!("LOCAL_LOCATOR_DIGEST_MISMATCH");
+                    return ExitCode::from(5);
+                }
                 println!(
                     "LOCAL_LOCATOR\t{}\t{}",
                     encode_hex(nonce),
