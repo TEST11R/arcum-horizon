@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-268
+# Current checkpoint: HZ-269
 
-See [HZ-268](HZ-268.md): sandbox release inspection reports the selector
-generation and verified package from one checked observation. Production
-release signing and live Mini Horizon V2 serving remain unqualified.
+See [HZ-269](HZ-269.md): same-state reopen now checks exact native
+catalogue continuity as well as the expected canary. Live restart and
+fresh recovery enrollment remain unqualified.

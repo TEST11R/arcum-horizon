@@ -158,6 +158,7 @@ impl Store {
             flat: e.flat,
             epoch: e.epoch,
             policy_epoch: e.policy_epoch,
+            table: e.table,
             uid: e.uid,
             gid: e.gid,
         }
@@ -358,6 +359,7 @@ pub struct CatalogueCustodyWitness {
     flat: [u8; 16],
     epoch: u64,
     policy_epoch: u64,
+    table: u64,
     uid: u32,
     gid: u32,
 }

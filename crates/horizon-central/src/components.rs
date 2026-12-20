@@ -533,12 +533,19 @@ impl Drop for StopHelper {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct NativeCanaryBinding {
+struct NativeCanaryView {
     socket: PathBuf,
     membership: bool,
     key: ServiceKey,
     revision: i64,
     manifest: Manifest,
+}
+
+/// Continuity of the expected row and its exact already-bound enrollment.
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct NativeCanaryBinding {
+    expected: NativeCanaryView,
+    custody: horizon_store::CatalogueCustodyWitness,
 }
 
 /// Explicitly provisioned private catalogue canary. Exact value checked via
@@ -570,11 +577,14 @@ impl NativeCanary {
 
     pub(crate) fn binding(&self) -> NativeCanaryBinding {
         NativeCanaryBinding {
-            socket: self.store.socket_path().to_owned(),
-            membership: self.store.uses_membership_layout(),
-            key: self.key.clone(),
-            revision: self.expected_revision,
-            manifest: self.expected_manifest.clone(),
+            expected: NativeCanaryView {
+                socket: self.store.socket_path().to_owned(),
+                membership: self.store.uses_membership_layout(),
+                key: self.key.clone(),
+                revision: self.expected_revision,
+                manifest: self.expected_manifest.clone(),
+            },
+            custody: self.store.bound_catalogue_custody(),
         }
     }
 
@@ -934,7 +944,7 @@ mod tests {
             catalogue::{AppKey, Protocol, ZoneKey},
         };
         let name = |s| Name::parse(s).unwrap();
-        let old = NativeCanaryBinding {
+        let old = NativeCanaryView {
             socket: "/lab/state/apps/catalogue/nsoe.sock".into(),
             membership: false,
             key: ServiceKey {

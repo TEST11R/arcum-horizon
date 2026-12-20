@@ -1223,6 +1223,38 @@ mod tests {
         }
         .hold_catalogue()
         .unwrap();
+        let canary_binding = || {
+            use horizon_core::{
+                advisory::OperationName,
+                catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
+            };
+            let name = |s| Name::parse(s).unwrap();
+            let store = horizon_store::Store::open(name("fixture"), &catalogue_enrollment).unwrap();
+            crate::components::NativeCanary::new(
+                store,
+                ServiceKey {
+                    app: AppKey {
+                        zone: ZoneKey {
+                            tenant: name("fixture"),
+                            zone: name("z"),
+                        },
+                        app: name("catalogue"),
+                        deployment: name("first"),
+                    },
+                    service: name("canary"),
+                },
+                4,
+                horizon_store::Manifest {
+                    protocol: Protocol::Http,
+                    operations: [OperationName::parse("GET /probe").unwrap()].into(),
+                    max_payload_bytes: 64,
+                },
+            )
+            .unwrap()
+            .binding()
+        };
+        let prior_canary = canary_binding();
+        assert!(prior_canary == canary_binding());
         let before = held.witness().unwrap();
         assert!(before == held.witness().unwrap());
         let plan = format!(
@@ -1263,8 +1295,13 @@ mod tests {
             let after = held.witness().unwrap();
             assert_eq!(before.source, after.source);
             assert!(before != after);
+            assert!(prior_canary != canary_binding());
             assert_eq!(expectation.matches_held_source(&after), epoch == 1);
         }
+        let other_table = descriptor(&catalogue, 1, 2, 8)
+            .replace("table.horizon-services=7,", "table.horizon-services=8,");
+        private_file(&catalogue_enrollment, other_table.as_bytes());
+        assert!(prior_canary != canary_binding());
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();
     }
