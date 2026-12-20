@@ -1429,6 +1429,16 @@ fn zone_run(action: &str, endpoint: &str, key: ZoneKey) -> Result<(), Error> {
             let other_handle = Registry::open(zone.key.tenant.clone(), endpoint)?;
             assert_eq!(other_handle.retire([71; 16], &existing), Err(Error::Scope));
             store.retire([72; 16], &existing)?;
+            assert_eq!(
+                store.observe_retirement_while(
+                    [[160; 16], [161; 16]],
+                    [[69; 16], [70; 16]],
+                    [72; 16],
+                    &existing,
+                    &|| true,
+                )?,
+                horizon_store::zone::RetirementObservation::ExactTombstone
+            );
             assert_eq!(store.retire([73; 16], &existing), Err(Error::Rejected));
             let retired = store
                 .read([74; 16], [75; 16], &zone.key)?

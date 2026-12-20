@@ -1,6 +1,6 @@
-# Current checkpoint: HZ-250
+# Current checkpoint: HZ-251
 
-See [HZ-250](HZ-250.md): Arcum now requires two newly read, unexpired
-V2 host observations around placement confirmation. 96 Store tests
-passed offline. The authenticated observation producer and the live
-serving and signed-package gates remain open.
+See [HZ-251](HZ-251.md): Arcum’s read-only retirement check distinguishes
+an exact newer tombstone, unchanged active placement and inconclusive
+state. All 98 Store tests passed offline. This is not a retirement receipt
+or proof of live operation closure.

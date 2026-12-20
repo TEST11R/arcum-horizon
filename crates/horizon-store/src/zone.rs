@@ -73,6 +73,15 @@ pub struct InstalledV2Observation {
     pub valid_until: Instant,
 }
 
+/// Fresh registry state after a retirement attempt. This is not a receipt
+/// attributing the state to that attempt, and never authorizes retry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementObservation {
+    ExactTombstone,
+    OriginalStillActive,
+    Inconclusive,
+}
+
 impl Registry {
     /// All Central operator instances use the same registry enrollment. The
     /// tenant must come from trusted Central context, never the caller's path.
@@ -223,6 +232,29 @@ impl Registry {
         )
     }
 
+    /// Read fresh state after a retirement attempt or unknown outcome.
+    /// A matching tombstone says nothing about process teardown or operation closure.
+    pub fn observe_retirement_while(
+        &self,
+        ids: [[u8; 16]; 2],
+        prior_read_ids: [[u8; 16]; 2],
+        retirement_request: [u8; 16],
+        expected: &Placement,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<RetirementObservation, Error> {
+        ensure_origin(&self.origin, &expected.origin)?;
+        scoped(&self.tenant, &expected.zone.key)?;
+        if !expected.active || expected.revision != 1 || !allowed() {
+            return Err(Error::Rejected);
+        }
+        retirement_read_ids(ids, prior_read_ids, retirement_request)?;
+        let actual = self.read_while(ids[0], ids[1], &expected.zone.key, allowed)?;
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        classify_retirement(expected, actual.as_ref())
+    }
+
     /// Terminal tombstone keeps all identities reserved. It cannot be used to
     /// enroll a replacement runtime. Unknown writes are reconciled by reading.
     pub fn retire(&self, id: [u8; 16], placement: &Placement) -> Result<u64, Error> {
@@ -309,6 +341,44 @@ fn fresh_confirmation_ids(ids: [[u8; 16]; 2], original: [[u8; 16]; 2]) -> Result
         return Err(Error::Rejected);
     }
     Ok(())
+}
+
+fn retirement_read_ids(
+    ids: [[u8; 16]; 2],
+    prior: [[u8; 16]; 2],
+    attempt: [u8; 16],
+) -> Result<(), Error> {
+    read_ids(prior[0], prior[1])?;
+    request_id(attempt)?;
+    fresh_confirmation_ids(ids, prior)?;
+    if prior.contains(&attempt) || ids.contains(&attempt) {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+fn classify_retirement(
+    expected: &Placement,
+    actual: Option<&Placement>,
+) -> Result<RetirementObservation, Error> {
+    use RetirementObservation::{ExactTombstone, Inconclusive, OriginalStillActive};
+    let Some(current) = actual else {
+        return Ok(Inconclusive);
+    };
+    ensure_origin(&expected.origin, &current.origin)?;
+    if current == expected {
+        return Ok(OriginalStillActive);
+    }
+    if current.zone == expected.zone
+        && current.row == expected.row
+        && current.revision == 2
+        && !current.active
+        && current.row_version > expected.row_version
+    {
+        Ok(ExactTombstone)
+    } else {
+        Ok(Inconclusive)
+    }
 }
 
 fn match_active_placement(expected: &Placement, actual: &Placement) -> Result<(), Error> {
@@ -600,6 +670,61 @@ mod tests {
             Err(Error::Rejected)
         );
         assert!(confirmed.get());
+    }
+
+    #[test]
+    fn retirement_readback_requires_exact_newer_tombstone() {
+        use RetirementObservation::{ExactTombstone, Inconclusive, OriginalStillActive};
+        let observation = observation();
+        let before = &observation.placement;
+        let mut after = Placement {
+            zone: before.zone.clone(),
+            row: before.row,
+            row_version: NonZeroU64::new(2).unwrap(),
+            revision: 2,
+            active: false,
+            origin: before.origin.clone(),
+        };
+        assert_eq!(classify_retirement(before, None), Ok(Inconclusive));
+        assert_eq!(
+            classify_retirement(before, Some(before)),
+            Ok(OriginalStillActive)
+        );
+        assert_eq!(
+            classify_retirement(before, Some(&after)),
+            Ok(ExactTombstone)
+        );
+        after.row_version = before.row_version;
+        assert_eq!(classify_retirement(before, Some(&after)), Ok(Inconclusive));
+        after.row_version = NonZeroU64::new(2).unwrap();
+        after.zone.mini_id = name("mini-other");
+        assert_eq!(classify_retirement(before, Some(&after)), Ok(Inconclusive));
+        after.zone = before.zone.clone();
+        after.row = NonZeroU64::new(3).unwrap();
+        assert_eq!(classify_retirement(before, Some(&after)), Ok(Inconclusive));
+        after.origin = Arc::new(());
+        assert_eq!(classify_retirement(before, Some(&after)), Err(Error::Scope));
+    }
+
+    #[test]
+    fn retirement_readback_cannot_reuse_attempt_or_lookup_ids() {
+        let fresh = [[3; 16], [4; 16]];
+        let prior = [[1; 16], [2; 16]];
+        assert_eq!(retirement_read_ids(fresh, prior, [5; 16]), Ok(()));
+        assert!(retirement_read_ids(fresh, prior, [0; 16]).is_err());
+        assert_eq!(
+            retirement_read_ids(fresh, prior, [1; 16]),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            retirement_read_ids(fresh, prior, [3; 16]),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            retirement_read_ids([[1; 16], [5; 16]], prior, [3; 16]),
+            Err(Error::Rejected)
+        );
+        assert!(retirement_read_ids([[3; 16], [3; 16]], prior, [5; 16]).is_err());
     }
 
     #[test]
