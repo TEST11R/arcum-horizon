@@ -144,6 +144,25 @@ impl Store {
         schema_from_tables(&self.session.endpoint().tables, self.membership_layout)
     }
 
+    /// A comparison-only snapshot of the bound enrollment, not an
+    /// authority, attestation, or disclosure of signing key material.
+    pub fn bound_catalogue_custody(&self) -> CatalogueCustodyWitness {
+        let e = self.session.endpoint();
+        CatalogueCustodyWitness {
+            reception: e.reception,
+            principal: e.principal,
+            read_delegation: e.read_delegation,
+            write_delegation: e.write_delegation,
+            building: e.building,
+            floor: e.floor,
+            flat: e.flat,
+            epoch: e.epoch,
+            policy_epoch: e.policy_epoch,
+            uid: e.uid,
+            gid: e.gid,
+        }
+    }
+
     /// A row id comes from the trusted allocator, not the application request.
     /// The unique key and the row id must both be unused; never upsert.
     pub fn register(
@@ -324,6 +343,23 @@ fn open_private_table(
 ) -> Result<Session, Error> {
     let session = Session::open(endpoint).map_err(read_error)?;
     bind_private_table(session, table_name, columns)
+}
+
+/// Opaque, non-secret comparison of the coordinates and epochs on the
+/// already bound catalogue enrollment. This does not attest the endpoint.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct CatalogueCustodyWitness {
+    reception: [u8; 16],
+    principal: [u8; 16],
+    read_delegation: [u8; 16],
+    write_delegation: [u8; 16],
+    building: [u8; 16],
+    floor: [u8; 16],
+    flat: [u8; 16],
+    epoch: u64,
+    policy_epoch: u64,
+    uid: u32,
+    gid: u32,
 }
 
 /// Non-secret schema metadata from the native enrollment descriptor.

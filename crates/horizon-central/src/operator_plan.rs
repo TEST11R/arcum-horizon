@@ -480,12 +480,13 @@ impl TrustedOperatorPlan {
             .hold_catalogue()
             .map_err(TrustedPlanError::Preflight)?;
         let source = || held.witness().map_err(TrustedPlanError::Preflight);
-        if !expected.matches_source(&source()?) {
+        let before = source()?;
+        if !expected.matches_source(&before.source) {
             return Err(TrustedPlanError::BackupScope);
         }
         let verified = verify_private_backup(&expected.artifact, expected.pin)
             .map_err(TrustedPlanError::Backup)?;
-        if !expected.matches_source(&source()?) {
+        if source()? != before {
             return Err(TrustedPlanError::BackupScope);
         }
         Ok(verified)

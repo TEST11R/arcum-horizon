@@ -688,7 +688,9 @@ impl<'a> NativeProvisioning<'a> {
     /// Inspect the admitted descriptor while both temporary scope locks
     /// are held. Does not contact SSDB or claim that any row was restored.
     pub fn catalogue_witness(self) -> Result<OfflineCatalogueWitness, OpenError> {
-        self.hold_catalogue()?.witness()
+        self.hold_catalogue()?
+            .witness()
+            .map(|witness| witness.source)
     }
 
     /// Hold both cooperative directory locks across an offline inspection.
@@ -707,13 +709,19 @@ impl<'a> NativeProvisioning<'a> {
     }
 }
 
+#[derive(Eq, PartialEq)]
+pub(crate) struct HeldCatalogueWitness {
+    pub(crate) source: OfflineCatalogueWitness,
+    custody: horizon_store::CatalogueCustodyWitness,
+}
+
 pub(crate) struct HeldCatalogue<'a> {
     provisioning: NativeProvisioning<'a>,
     scope: Scope,
 }
 
 impl HeldCatalogue<'_> {
-    pub(crate) fn witness(&self) -> Result<OfflineCatalogueWitness, OpenError> {
+    pub(crate) fn witness(&self) -> Result<HeldCatalogueWitness, OpenError> {
         self.scope.validate()?;
         observe_held_native_scope(&self.provisioning, &self.scope)
     }
@@ -772,7 +780,7 @@ pub fn offline_native_scope(
 fn observe_held_native_scope(
     provisioning: &NativeProvisioning<'_>,
     scope: &Scope,
-) -> Result<OfflineCatalogueWitness, OpenError> {
+) -> Result<HeldCatalogueWitness, OpenError> {
     use crate::components::{
         check_auth_enrollment, require_absent_endpoint, require_ssdb_endpoints_absent,
     };
@@ -804,9 +812,12 @@ fn observe_held_native_scope(
         .bound_catalogue_schema()
         .map_err(|_| OpenError::InvalidPolicy)?;
     scope.validate()?;
-    Ok(OfflineCatalogueWitness {
-        tenant: tenant.clone(),
-        schema,
+    Ok(HeldCatalogueWitness {
+        source: OfflineCatalogueWitness {
+            tenant: tenant.clone(),
+            schema,
+        },
+        custody: store.bound_catalogue_custody(),
     })
 }
 
@@ -1151,6 +1162,69 @@ mod tests {
                 ShutdownAdvance::Observed(progress)
             );
         }
+    }
+
+    #[test]
+    fn held_catalogue_detects_reenrollment_with_identical_schema_offline() {
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-witness-{id:032x}"));
+        let ssdb = root.join("ssdb");
+        let auth = root.join("auth");
+        let apps = ssdb.join("apps");
+        let auth_app = apps.join("auth");
+        let catalogue = apps.join("catalogue");
+        for path in [&root, &ssdb, &auth, &apps, &auth_app, &catalogue] {
+            std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let private_file = |path: &Path, data: &[u8]| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .mode(0o600)
+                .open(path)
+                .unwrap()
+                .write_all(data)
+                .unwrap();
+        };
+        let descriptor = |dir: &Path, epoch, principal, read| {
+            format!(
+                "SSDBCONN1\nsocket={}\nuid=1000\ngid=1000\nkey={}\nreception={:032x}\nprincipal={:032x}\nread_delegation={:032x}\nwrite_delegation={:032x}\nbuilding={:032x}\nfloor={:032x}\nflat={:032x}\nepoch={}\npolicy_epoch=1\ntable=1\nrequest_bytes=4096\noutput_bytes=4096\nrecords=16\nprofile=private\ntable.horizon-services=7,{:032x},{:032x},6,4\n",
+                dir.join("nsoe.sock").display(), dir.join("seed").display(),
+                1, principal, 3, 4, 5, 6, 7, epoch, read, 9
+            )
+        };
+        for dir in [&auth_app, &catalogue] {
+            private_file(&dir.join("seed"), &[19; 32]);
+            private_file(&dir.join("connection"), descriptor(dir, 1, 2, 8).as_bytes());
+        }
+        let auth_enrollment = auth_app.join("connection");
+        let catalogue_enrollment = catalogue.join("connection");
+        let held = NativeProvisioning {
+            ssdb: &ssdb,
+            auth: &auth,
+            auth_enrollment: &auth_enrollment,
+            catalogue_enrollment: &catalogue_enrollment,
+            tenant: Name::parse("fixture").unwrap(),
+            layout: NativeCatalogueLayout::Classic,
+        }
+        .hold_catalogue()
+        .unwrap();
+        let before = held.witness().unwrap();
+        assert!(before == held.witness().unwrap());
+        for (epoch, principal, read) in [(2, 2, 8), (1, 10, 8), (1, 2, 11)] {
+            private_file(
+                &catalogue_enrollment,
+                descriptor(&catalogue, epoch, principal, read).as_bytes(),
+            );
+            let after = held.witness().unwrap();
+            assert_eq!(before.source, after.source);
+            assert!(before != after);
+        }
+        drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
