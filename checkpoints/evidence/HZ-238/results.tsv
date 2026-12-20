@@ -1,0 +1,3 @@
+check	exit	observation
+cargo build --release --locked --offline -p ssdb-reception --bin ssdb	0	118 byte-verified inputs; Rust 1.89.0; executable SHA-256 79c708e19bd23dba8574f21bc3345831442b22aef660e849f34e47db4fcbbe3c
+SSDB_BIN and matching SSDB_PACKAGE_SHA256; sh scripts/test-central-read.sh --offline-only	0	152 ordinary Central tests plus native descriptor test passed; independent offline scope check, CLI fixtures and strict Clippy passed; signed Auth/SSDB pair not run
