@@ -160,6 +160,7 @@ pub enum CommissioningStep {
 pub struct OperatorSession {
     started: Instant,
     deployment: SignedDeployment,
+    app_auth_profile: Option<crate::operator_plan::AuthProfile>,
     pending_launch: Option<PendingOffer<LaunchTarget>>,
     pending_stop: Option<PendingOffer<(Component, Instance)>>,
     shutdown_started: bool,
@@ -192,6 +193,7 @@ impl OperatorSession {
         Ok(Self {
             started: Instant::now(),
             deployment,
+            app_auth_profile: None,
             pending_launch: None,
             pending_stop: None,
             shutdown_started: false,
@@ -222,6 +224,21 @@ impl OperatorSession {
 
     pub fn inspect(&mut self) -> BaseInspection {
         self.deployment.inspect_base(self.now_ms())
+    }
+
+    pub(crate) fn with_app_auth_profile(
+        mut self,
+        profile: crate::operator_plan::AuthProfile,
+    ) -> Self {
+        self.app_auth_profile = Some(profile);
+        self
+    }
+
+    pub(crate) fn matches_app_auth_profile(
+        &self,
+        profile: &crate::operator_plan::AuthProfile,
+    ) -> bool {
+        self.app_auth_profile.as_ref() == Some(profile)
     }
 
     /// A process-local guard for one app submission. It cannot substitute

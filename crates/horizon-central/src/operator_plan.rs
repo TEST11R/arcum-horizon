@@ -46,10 +46,8 @@ pub struct CatalogueExpectation {
 
 /// Local Auth settings, kept outside the non-secret release plan.
 pub struct OperatorAuthSettings {
-    bind: std::net::SocketAddrV4,
-    trust_domain: String,
+    profile: AuthProfile,
     client: horizon_auth::Client,
-    max_probe_age_ms: u64,
     base_manifest: [u8; 32],
 }
 
@@ -88,10 +86,16 @@ pub fn auth_from_pinned_ca(
         pin.ca_digest,
     )?;
     Ok(OperatorAuthSettings {
-        bind: pin.bind,
-        trust_domain: pin.trust_domain.to_owned(),
+        profile: AuthProfile {
+            bind: pin.bind,
+            trust_domain: pin.trust_domain.to_owned(),
+            origin: pin.tls_origin.to_owned(),
+            audience: pin.audience.to_owned(),
+            ca_path: pin.ca_pem.to_owned(),
+            ca_digest: *pin.ca_digest,
+            max_probe_age_ms: pin.max_probe_age_ms,
+        },
         client,
-        max_probe_age_ms: pin.max_probe_age_ms,
         base_manifest: *pin.base_manifest,
     })
 }
@@ -250,14 +254,24 @@ impl TrustedOperatorPlan {
         auth_path: &Path,
         submission_path: &Path,
     ) -> Result<crate::managed_submission::ManagedSubmission, TrustedPlanError> {
+        let profile = self.read_operator_auth_profile(auth_path)?;
+        self.application_submission_with_auth(&profile, submission_path)
+    }
+
+    fn read_operator_auth_profile(&self, path: &Path) -> Result<AuthProfile, TrustedPlanError> {
+        let file = crate::components::open_controlled(path).map_err(TrustedPlanError::Io)?;
+        read_auth_profile(file, &self.0.manifest_digest)
+    }
+
+    fn application_submission_with_auth(
+        &self,
+        auth: &AuthProfile,
+        submission_path: &Path,
+    ) -> Result<crate::managed_submission::ManagedSubmission, TrustedPlanError> {
         use crate::managed_submission::{Config, ManagedSubmission};
         let profile = read_submission_profile(
             crate::components::open_controlled(submission_path).map_err(TrustedPlanError::Io)?,
             &self.0,
-        )?;
-        let auth = read_auth_profile(
-            crate::components::open_controlled(auth_path).map_err(TrustedPlanError::Io)?,
-            &self.0.manifest_digest,
         )?;
         self.preflight()?;
         ManagedSubmission::open(Config {
@@ -350,6 +364,10 @@ impl TrustedOperatorPlan {
         };
         let approval = load_write_approval(approval_path, &self.0, &expected)?;
         let start = unix_seconds().ok_or_else(refused)?;
+        let profile = self.read_operator_auth_profile(auth)?;
+        if !session.matches_app_auth_profile(&profile) {
+            return Err(TrustedPlanError::IntentSessionUnavailable);
+        }
         let (sequence, signer, manifest) = self.0.release_pins();
         let session = std::cell::RefCell::new(session);
         let observe_pair = || {
@@ -366,6 +384,9 @@ impl TrustedOperatorPlan {
         let live = || {
             caller_authority()
                 && observe_pair() == Some(original_pair)
+                && self
+                    .read_operator_auth_profile(auth)
+                    .is_ok_and(|fresh| fresh == profile)
                 && unix_seconds().is_some_and(|now| now >= start && approval.current(now))
                 && load_write_approval(approval_path, &self.0, &expected)
                     .is_ok_and(|observed| observed == approval)
@@ -373,7 +394,7 @@ impl TrustedOperatorPlan {
         if !live() {
             return Err(refused());
         }
-        let boundary = self.application_submission(auth, submission)?;
+        let boundary = self.application_submission_with_auth(&profile, submission)?;
         if !live() {
             return Err(refused());
         }
@@ -494,14 +515,15 @@ impl TrustedOperatorPlan {
             OperatorPolicy {
                 release_key,
                 release_sequence,
-                max_probe_age_ms: auth.max_probe_age_ms,
-                auth_bind: auth.bind,
-                auth_trust_domain: &auth.trust_domain,
+                max_probe_age_ms: auth.profile.max_probe_age_ms,
+                auth_bind: auth.profile.bind,
+                auth_trust_domain: &auth.profile.trust_domain,
                 auth_canary_client: auth.client,
             },
             canary,
             Some(expected_digest),
         )
+        .map(|session| session.with_app_auth_profile(auth.profile))
         .map_err(TrustedPlanError::Preflight)
     }
 }
@@ -513,7 +535,8 @@ fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), Tru
     Ok(())
 }
 
-struct AuthProfile {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct AuthProfile {
     bind: std::net::SocketAddrV4,
     trust_domain: String,
     origin: String,
@@ -1106,6 +1129,52 @@ mod tests {
 
     fn draft() -> String {
         format!("HZOPLAN1\nsequence=5\nrelease_key={}\nmanifest_sha256={}\nmanifest=/srv/releases/base\nsignature=/srv/releases/proof\nssdb_binary=/srv/releases/ssdb\nauth_binary=/srv/releases/auth\nssdb_state=/var/lib/central-db\nauth_state=/var/lib/central-auth\nauth_connection=/var/lib/central-db/apps/auth/connection\ncatalogue_connection=/var/lib/central-db/apps/catalogue/connection\ntenant=example\nlayout=classic\n", "12".repeat(32), "34".repeat(32))
+    }
+
+    #[test]
+    fn app_auth_profile_keeps_the_session_tls_identity_exact() {
+        use std::net::SocketAddrV4;
+        let pin = AuthProfile {
+            bind: "127.0.0.1:8443".parse::<SocketAddrV4>().unwrap(),
+            trust_domain: "auth.test".to_owned(),
+            origin: "https://auth.test:8443".to_owned(),
+            audience: "horizon".to_owned(),
+            ca_path: PathBuf::from("/enrolled/auth-ca.pem"),
+            ca_digest: [3; 32],
+            max_probe_age_ms: 3000,
+        };
+        assert_eq!(pin.clone(), pin);
+        let replacements = [
+            AuthProfile {
+                bind: "127.0.0.1:9443".parse().unwrap(),
+                ..pin.clone()
+            },
+            AuthProfile {
+                trust_domain: "other.test".to_owned(),
+                ..pin.clone()
+            },
+            AuthProfile {
+                origin: "https://other.test:8443".to_owned(),
+                ..pin.clone()
+            },
+            AuthProfile {
+                audience: "other".to_owned(),
+                ..pin.clone()
+            },
+            AuthProfile {
+                ca_path: PathBuf::from("/enrolled/other-ca.pem"),
+                ..pin.clone()
+            },
+            AuthProfile {
+                ca_digest: [4; 32],
+                ..pin.clone()
+            },
+            AuthProfile {
+                max_probe_age_ms: 4000,
+                ..pin.clone()
+            },
+        ];
+        assert!(replacements.iter().all(|observed| observed != &pin));
     }
 
     #[test]

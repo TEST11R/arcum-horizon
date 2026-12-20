@@ -1,0 +1,3 @@
+check	exit	observation
+RUST_TEST_THREADS=1 sh scripts/test-central-read.sh --offline-only	0	Rust 1.89.0; 152 tests passed; 3 optional package cases ignored; strict Clippy and offline executable checks passed
+operator_plan::tests::app_auth_profile_keeps_the_session_tls_identity_exact	0	Exact profile matches; individual substitutions of bind, trust domain, origin, audience, CA path, CA digest and probe age differ

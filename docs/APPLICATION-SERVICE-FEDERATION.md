@@ -777,7 +777,11 @@ The session must own the current ready SSDB and Auth instances for the exact
 release signer, sequence, digest and private state paths. The submission holds
 that original pair fixed and repeats the local readiness observation during
 the existing authority checks; a replacement, lost custody or shutdown cannot
-refresh it. This is a non-listening Rust boundary, not a process launcher, Auth
+refresh it. The Auth TLS origin, audience, trust domain, pinned CA and bind
+settings must also match the protected profile that opened the session. Central
+uses that captured profile to create the submission client, rereads the
+protected file during authority checks, and refuses a change rather than
+retargeting an active request. This is a non-listening Rust boundary, not a process launcher, Auth
 decision or dispatch permit. The caller must still provide its continuing
 authorization check, exact app signature and separate scoped Auth proofs. The
 approved row is never taken from app input. Central uses its own clock
