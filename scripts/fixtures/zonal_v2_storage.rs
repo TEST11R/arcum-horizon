@@ -74,4 +74,46 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     assert_eq!(row_after.version, retirement);
     assert!(reopened.get(table, replacement).unwrap().is_none());
     reopened.verify_indexes(table).unwrap();
+    drop(reopened);
+
+    let artifact = temp.path().join("retired.backup");
+    backup(&db, name, &artifact).unwrap();
+    restore(&db, name, &artifact, "zones-restore").unwrap();
+    reconnect(&db, "zones-restore", "zones-copy").unwrap();
+    let copy = load_app(&db, "zones-copy").unwrap();
+    let copy_scope = copy.data_scope(&engine).unwrap();
+    let copy_key = secret_key(&copy.dir(&db).join("flat.key")).unwrap();
+    let copy_flat = copy.flat_dir(&db);
+    assert_eq!(copy_scope.identity, scope.identity);
+    assert_eq!(copy_scope.epoch.get(), scope.epoch.get() + 1);
+    assert_ne!(copy_flat, app.flat_dir(&db));
+    assert_ne!(copy.principal, app.principal);
+
+    // Check the old key and old data epoch independently.
+    assert!(TableTransaction::open(&copy_flat, scope, &copy_key).is_err());
+    assert!(TableTransaction::open(&copy_flat, copy_scope, &key).is_err());
+    let copy_open = || TableTransaction::open(&copy_flat, copy_scope, &copy_key).unwrap();
+    let checked = copy_open();
+    let row_after = checked.get(table, row).unwrap().unwrap();
+    assert_eq!(row_after.values, retired);
+    assert_eq!(row_after.version, retirement);
+    checked.verify_indexes(table).unwrap();
+    drop(checked);
+
+    for retained in 0..3 {
+        let mut alias = [
+            Value::Text("tenant-b|EU2"),
+            Value::Text("zero-b"),
+            Value::Text("mini-b"),
+            Value::Integer(1),
+            Value::Boolean(true),
+        ];
+        alias[retained] = active[retained];
+        assert!(matches!(
+            copy_open().put(table, replacement, None, &alias),
+            Err(TableError::Unique)
+        ));
+    }
+    assert!(copy_open().get(table, replacement).unwrap().is_none());
+    assert_eq!(open().get(table, row).unwrap().unwrap().values, retired);
 }
