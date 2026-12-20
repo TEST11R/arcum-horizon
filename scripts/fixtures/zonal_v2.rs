@@ -14,7 +14,7 @@ use mini_horizon_v2::contracts::{
 use mini_horizon_v2::host_request::CheckedAddRequest;
 use mini_horizon_v2::host_startup::HostStartupConfig;
 use mini_horizon_v2::local_runtime::LocalRuntime;
-use mini_horizon_v2::tasks::{CheckedAdd, Start, TaskState};
+use mini_horizon_v2::tasks::{CheckedAdd, Start, TaskError, TaskState, Ticket};
 use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::{Duration, Instant};
@@ -68,12 +68,12 @@ fn manifest(app: &str, version: Version) -> Manifest {
     }
 }
 
-fn execute(
+fn submit(
     runtime: &mut LocalRuntime<'_>,
     manifest: &Manifest,
     evidence: &[u8],
     request_id: u64,
-) -> Result<u64, String> {
+) -> Result<Ticket, String> {
     let failure = |e: &dyn std::fmt::Debug| format!("{e:?}");
     let wire = CheckedAddRequest {
         request_id: NonZeroU64::new(request_id).unwrap(),
@@ -82,24 +82,32 @@ fn execute(
     .encode();
     let request = CheckedAddRequest::decode(&wire).map_err(|e| failure(&e))?;
     let requirement = &manifest.requirements[0];
-    let ticket = {
-        let mut app = runtime
-            .client(manifest, evidence)
-            .map_err(|e| failure(&e))?;
-        let binding = app
-            .bind(BindRequest {
-                capability: &requirement.capability,
-                operation: requirement.operations.first().unwrap(),
-            })
-            .map_err(|e| failure(&e))?;
-        app.submit(
-            binding,
-            request.request_id,
-            request.operands,
-            Instant::now() + Duration::from_secs(5),
-        )
-        .map_err(|e| failure(&e))?
-    };
+    let mut app = runtime
+        .client(manifest, evidence)
+        .map_err(|e| failure(&e))?;
+    let binding = app
+        .bind(BindRequest {
+            capability: &requirement.capability,
+            operation: requirement.operations.first().unwrap(),
+        })
+        .map_err(|e| failure(&e))?;
+    app.submit(
+        binding,
+        request.request_id,
+        request.operands,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .map_err(|e| failure(&e))
+}
+
+fn execute(
+    runtime: &mut LocalRuntime<'_>,
+    manifest: &Manifest,
+    evidence: &[u8],
+    request_id: u64,
+) -> Result<u64, String> {
+    let failure = |e: &dyn std::fmt::Debug| format!("{e:?}");
+    let ticket = submit(runtime, manifest, evidence, request_id)?;
     let Start::Started(attempt) = runtime
         .start_native(manifest, evidence, &ticket)
         .map_err(|e| failure(&e))?
@@ -228,10 +236,38 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         Ok(13)
     );
     assert!(execute(&mut runtime, &second, b"terminal-synthetic", 2).is_err());
+    let ticket = submit(&mut runtime, &terminal, b"terminal-synthetic", 2).unwrap();
+    let Start::Started(attempt) = runtime
+        .start_native(&terminal, b"terminal-synthetic", &ticket)
+        .unwrap()
+    else {
+        panic!("first app must hold the sole native slot");
+    };
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert_eq!(runtime.native_usage().cpu_reserved, 1);
+
     auth.terminal_enabled.set(false);
-    assert!(execute(&mut runtime, &terminal, b"terminal-synthetic", 2).is_err());
+    assert!(matches!(
+        runtime.finish_native(&terminal, b"terminal-synthetic", &attempt),
+        Err(TaskError::Binding(BindingError::Denied))
+    ));
+    {
+        let mut app = runtime.client(&terminal, b"terminal-synthetic").unwrap();
+        assert!(matches!(
+            app.observe(&ticket),
+            Err(TaskError::Binding(BindingError::Denied))
+        ));
+    }
+    // A refusal is not a completed task or automatic reservation cleanup.
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    runtime.abandon_native(&attempt).unwrap();
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    assert_eq!(runtime.native_usage().cpu_reserved, 0);
+
+    assert!(execute(&mut runtime, &terminal, b"terminal-synthetic", 3).is_err());
     assert_eq!(
         execute(&mut runtime, &second, b"second-app-synthetic", 2),
         Ok(13)
     );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
 }

@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-259
+# Current checkpoint: HZ-260
 
-See [HZ-259](HZ-259.md): exact local recovery lookups can check an expected
-digest, and malformed catalogue pins fail before reading credentials.
-Signed package custody and live Mini Horizon V2 serving remain open.
+See [HZ-260](HZ-260.md): pinned Mini Horizon V2 refuses result access after
+grant withdrawal; the trusted fixture driver releases the exact reservation
+so the second app can continue. Live integration and signed packages remain open.
