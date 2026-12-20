@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-244
+# Current checkpoint: HZ-245
 
-See [HZ-244](HZ-244.md): Arcum's zone check launches the exact Terminal
-pilot in a joint sandbox fixture. Live service and deployment are unverified.
+See [HZ-245](HZ-245.md): six optimized Central tools built and fingerprinted.
+Artifacts are local and unsigned. Live release acceptance remains open.

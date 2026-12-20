@@ -2,9 +2,10 @@
 # Verify combined Rust clients at their pinned revisions, without an engine listener.
 set -eu
 case "$#:${1-}" in
-    0:) offline=no ;;
-    1:--offline-only) offline=yes ;;
-    *) echo "usage: $0 [--offline-only]" >&2; exit 2 ;;
+    0:) offline=no; release=no ;;
+    1:--offline-only) offline=yes; release=no ;;
+    1:--offline-release-only) offline=yes; release=yes ;;
+    *) echo "usage: $0 [--offline-only|--offline-release-only]" >&2; exit 2 ;;
 esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
@@ -320,6 +321,20 @@ if [ -n "$auth_package" ]; then
 fi
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
+if [ "$release" = yes ]; then
+    # Build the six diagnostics from the same verified source/lock used above.
+    # This is not installation, qualification or a signed release.
+    cargo build --manifest-path "$work/Cargo.toml" --locked --offline --release \
+        --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission \
+        --bin horizon-release-sandbox --bin horizon-intent-prepare --bin horizon-intent-reconcile
+    for tool in horizon-package-check horizon-catalogue horizon-commission horizon-release-sandbox horizon-intent-prepare horizon-intent-reconcile; do
+        binary="$CARGO_TARGET_DIR/release/$tool"
+        [ -f "$binary" ] && [ -x "$binary" ]
+        hash=$(sha256sum "$binary")
+        printf 'LOCAL-RELEASE-BINARY %s %s\n' "$tool" "${hash%% *}"
+    done
+    echo "HZ-CENTRAL-OFFLINE-RELEASE-PASS (unsigned local diagnostics; no service)"
+fi
 if [ "$offline" = yes ]; then
     echo "HZ-CENTRAL-OFFLINE-PASS (no TLS listener or live data path)"
     exit 0
