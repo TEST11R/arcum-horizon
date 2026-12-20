@@ -1,3 +1,3 @@
-# Current checkpoint: HZ-246
+# Current checkpoint: HZ-247
 
-See [HZ-246](HZ-246.md): an independent local rerun of HZ-245's offline Central verification passed. All eleven formal acceptance milestones remain open. The signed package pair, live readbacks, installed V2 host and serving runtime remain the next gates.
+See [HZ-247](HZ-247.md): the isolated native SSDB zonal V2 fixture now passes restart and retirement after giving its test enrollment enough wake capacity. The installed-host observation is synthetic; all eleven formal milestones remain open.

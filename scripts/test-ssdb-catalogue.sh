@@ -115,7 +115,7 @@ if [ "$mode" = --nonce-ids-only ]; then
     exit 0
 fi
 if [ "$mode" = --zonal-v2-only ]; then
-    zones=$("$SSDB_BIN" enroll "$db" zones private wake_maximum=20)
+    zones=$("$SSDB_BIN" enroll "$db" zones private wake_maximum=80)
     "$SSDB_BIN" table "$db" zones create horizon-zones "!text" "!text" "!text" integer boolean
     start_zone_store() {
         "$SSDB_BIN" serve "$db" > "$dir/engine.log" 2>&1 &
@@ -172,7 +172,7 @@ intent_other=$("$SSDB_BIN" enroll "$db" intentb private wake_maximum=20)
 for caller in intenta intentb; do
     "$SSDB_BIN" table "$db" "$caller" create horizon-intents "!text" text text text integer text bytes integer integer integer bytes integer integer boolean
 done
-zones=$("$SSDB_BIN" enroll "$db" zones private wake_maximum=20)
+zones=$("$SSDB_BIN" enroll "$db" zones private wake_maximum=80)
 "$SSDB_BIN" table "$db" zones create horizon-zones "!text" "!text" "!text" integer boolean
 nonce_owner=$("$SSDB_BIN" enroll "$db" noncea private wake_maximum=20)
 nonce_other=$("$SSDB_BIN" enroll "$db" nonceb private wake_maximum=20)
