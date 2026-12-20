@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-242
+# Current checkpoint: HZ-243
 
-See [HZ-242](HZ-242.md): native SSDB preflight passed; disposable
-serving was refused before readback. No deployment or live V2 acceptance.
+See [HZ-243](HZ-243.md): retired Arcum placement on pinned native storage.
+No live serving or deployment; formal acceptance remains open.

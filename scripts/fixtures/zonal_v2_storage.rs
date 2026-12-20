@@ -1,0 +1,77 @@
+// Native storage test, included only inside a verified disposable GRID archive.
+use super::*;
+
+#[test]
+fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
+    use ssdb_storage::{TableError, Value};
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("db");
+    init(&db).unwrap();
+    let name = "zones";
+    enroll(&db, name, Profile::Private).unwrap();
+    let specs = ["!text", "!text", "!text", "integer", "boolean"].map(String::from);
+    let table = nonzero(create_table(&db, name, "horizon-zones", &specs).unwrap()).unwrap();
+    let app = load_app(&db, name).unwrap();
+    let engine = load_engine(&db).unwrap();
+    let scope = app.data_scope(&engine).unwrap();
+    let key = secret_key(&app.dir(&db).join("flat.key")).unwrap();
+    let open = || TableTransaction::open(app.flat_dir(&db), scope, &key).unwrap();
+    let row = nonzero(101).unwrap();
+    let replacement = nonzero(102).unwrap();
+    let active = [
+        Value::Text("tenant-a|EU1"),
+        Value::Text("zero-a"),
+        Value::Text("mini-a"),
+        Value::Integer(1),
+        Value::Boolean(true),
+    ];
+    let mut tx = open();
+    tx.put(table, row, None, &active).unwrap();
+    let original = tx.commit().unwrap();
+
+    let observed = open();
+    let active_row = observed.get(table, row).unwrap().unwrap();
+    assert_eq!(active_row.version, original);
+    assert_eq!(active_row.values, active);
+    drop(observed);
+
+    let mut retired = active;
+    retired[3] = Value::Integer(2);
+    retired[4] = Value::Boolean(false);
+    let mut tx = open();
+    tx.put(table, row, Some(original), &retired).unwrap();
+    let retirement = tx.commit().unwrap();
+    assert!(retirement > original);
+
+    let mut stale = open();
+    assert!(matches!(
+        stale.put(table, row, Some(original), &active),
+        Err(TableError::Storage(ssdb_storage::Error::Conflict))
+    ));
+    drop(stale);
+
+    // Every retained identifier independently rejects a new live row.
+    for retained in 0..3 {
+        let mut alias = [
+            Value::Text("tenant-b|EU2"),
+            Value::Text("zero-b"),
+            Value::Text("mini-b"),
+            Value::Integer(1),
+            Value::Boolean(true),
+        ];
+        alias[retained] = active[retained];
+        let mut candidate = open();
+        assert!(matches!(
+            candidate.put(table, replacement, None, &alias),
+            Err(TableError::Unique)
+        ));
+        drop(candidate);
+    }
+
+    let reopened = open();
+    let row_after = reopened.get(table, row).unwrap().unwrap();
+    assert_eq!(row_after.values, retired);
+    assert_eq!(row_after.version, retirement);
+    assert!(reopened.get(table, replacement).unwrap().is_none());
+    reopened.verify_indexes(table).unwrap();
+}
