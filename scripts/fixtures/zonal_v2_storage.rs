@@ -156,6 +156,47 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     assert_eq!(open().get(table, row).unwrap().unwrap().values, retired);
     assert_eq!(source_generation(), baseline_generation);
 
+    // The stock deployment path selects the *current* source point,
+    // unlike the explicit recovery point passed to the storage API.
+    let post_backup = nonzero(103).unwrap();
+    let marker = [
+        Value::Text("tenant-c|EU3"),
+        Value::Text("zero-c"),
+        Value::Text("mini-c"),
+        Value::Integer(1),
+        Value::Boolean(true),
+    ];
+    let mut write_after_backup = open();
+    write_after_backup
+        .put(table, post_backup, None, &marker)
+        .unwrap();
+    let marker_version = write_after_backup.commit().unwrap();
+    assert_eq!(
+        source_generation(),
+        baseline_generation.checked_add(1).unwrap()
+    );
+    let outdated = db.join("restores/zones-prior-point");
+    assert_eq!(
+        restore(&db, name, &artifact, "zones-prior-point")
+            .unwrap_err()
+            .to_string(),
+        "backup manifest or ciphertext failed verification"
+    );
+    assert!(!outdated.join("flat").exists());
+    assert_eq!(
+        reconnect(&db, "zones-prior-point", "zones-prior-copy")
+            .unwrap_err()
+            .to_string(),
+        "restore is not available"
+    );
+    assert!(!db.join("apps/zones-prior-copy").exists());
+    let current = open();
+    let saved_marker = current.get(table, post_backup).unwrap().unwrap();
+    assert_eq!(saved_marker.values, marker);
+    assert_eq!(saved_marker.version, marker_version);
+    assert_eq!(current.get(table, row).unwrap().unwrap().values, retired);
+    drop(current);
+
     // Preserve only the disposable artifact and explicitly held recovery
     // inputs, then remove the original synthetic database before restoring.
     let independent = tempfile::tempdir().unwrap();
@@ -212,4 +253,5 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     assert_eq!(row_after.values, retired);
     assert_eq!(row_after.version, retirement);
     fresh.verify_indexes(table).unwrap();
+    assert!(fresh.get(table, post_backup).unwrap().is_none());
 }
