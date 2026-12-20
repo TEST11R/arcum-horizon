@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-240
+# Current checkpoint: HZ-241
 
-See [HZ-240](HZ-240.md) for Arcum zone pinning and the pinned V2 native
-two-app composition test. No live serving or deployment; formal acceptance 0/11.
+See [HZ-241](HZ-241.md) for the current V2 placement and installed-host
+readback join. No live serving or deployment; formal acceptance 0/11.

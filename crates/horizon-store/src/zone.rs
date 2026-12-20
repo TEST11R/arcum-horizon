@@ -5,6 +5,7 @@ use super::{
     Error,
 };
 use horizon_core::catalogue::{Name, Zone, ZoneKey};
+use horizon_core::zonal_v2::HostPin;
 use libssdb::client::{decode_scalars, Operation, Outcome, Scalar, ScalarRef, Session};
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
@@ -57,6 +58,15 @@ impl ActivePlacement {
     pub fn revision(&self) -> i64 {
         self.placement.revision
     }
+}
+
+/// Independently read current installed-host metadata. The source must
+/// establish its own identity and freshness before returning this view.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstalledV2Observation {
+    pub zone: ZoneKey,
+    pub native_host_id: String,
+    pub installation_generation: NonZeroU64,
 }
 
 impl Registry {
@@ -185,6 +195,30 @@ impl Registry {
         match_active_placement(&expected.placement, &current)
     }
 
+    /// Compare a pinned zone and host against freshly read metadata. Uses
+    /// no writes, does not grant access, and is not an attestation or a lease.
+    /// The host callback is operator-wired to an independently trusted source.
+    pub fn check_installed_v2_while(
+        &self,
+        observe_ids: [[u8; 16]; 2],
+        confirm_ids: [[u8; 16]; 2],
+        pin: &HostPin<'_>,
+        installation_generation: NonZeroU64,
+        allowed: &dyn Fn() -> bool,
+        read_installed: impl FnMut() -> Result<Option<InstalledV2Observation>, Error>,
+    ) -> Result<(), Error> {
+        fresh_confirmation_ids(confirm_ids, observe_ids)?;
+        let observed = self.observe_active_while(observe_ids, pin.zone, allowed)?;
+        join_installed_v2(
+            &observed,
+            pin,
+            installation_generation,
+            allowed,
+            read_installed,
+            || self.confirm_active_while(confirm_ids, &observed, allowed),
+        )
+    }
+
     /// Terminal tombstone keeps all identities reserved. It cannot be used to
     /// enroll a replacement runtime. Unknown writes are reconciled by reading.
     pub fn retire(&self, id: [u8; 16], placement: &Placement) -> Result<u64, Error> {
@@ -203,6 +237,48 @@ impl Registry {
             },
         ))
     }
+}
+
+fn join_installed_v2(
+    placement: &ActivePlacement,
+    pin: &HostPin<'_>,
+    generation: NonZeroU64,
+    allowed: &dyn Fn() -> bool,
+    mut read_installed: impl FnMut() -> Result<Option<InstalledV2Observation>, Error>,
+    confirm: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let revision = u64::try_from(placement.revision())
+        .ok()
+        .and_then(NonZeroU64::new)
+        .ok_or(Error::Schema)?;
+    if !allowed()
+        || placement.placement.active_zone() != Some(pin.zone)
+        || revision != pin.placement_revision
+        || pin.native_host_id.is_empty()
+    {
+        return Err(Error::Rejected);
+    }
+    let mut check_host = || {
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        let current = read_installed()?;
+        if !allowed() {
+            return Err(Error::Rejected);
+        }
+        let current = current.ok_or(Error::Rejected)?;
+        if current.zone != pin.zone.key || current.installation_generation != generation {
+            return Err(Error::Rejected);
+        }
+        pin.compare(
+            Some((placement.zone(), revision)),
+            Some(&current.native_host_id),
+        )
+        .map_err(|_| Error::Rejected)
+    };
+    check_host()?;
+    confirm()?;
+    check_host()
 }
 
 fn fresh_confirmation_ids(ids: [[u8; 16]; 2], original: [[u8; 16]; 2]) -> Result<(), Error> {
@@ -286,6 +362,147 @@ mod tests {
             zero_id: name("zero-one"),
             mini_id: name("mini-one"),
         }
+    }
+
+    fn observation() -> ActivePlacement {
+        ActivePlacement {
+            placement: Placement {
+                zone: zone(),
+                row: NonZeroU64::MIN,
+                row_version: NonZeroU64::MIN,
+                revision: 1,
+                active: true,
+                origin: Arc::new(()),
+            },
+            ids: [[1; 16], [2; 16]],
+        }
+    }
+
+    fn installed(generation: NonZeroU64) -> InstalledV2Observation {
+        InstalledV2Observation {
+            zone: zone().key,
+            native_host_id: "fixture.native-one".into(),
+            installation_generation: generation,
+        }
+    }
+
+    #[test]
+    fn installed_v2_join_brackets_real_registry_confirmation_with_host_reads() {
+        use std::cell::Cell;
+        let observation = observation();
+        let pin = HostPin {
+            zone: observation.zone(),
+            placement_revision: NonZeroU64::MIN,
+            native_host_id: "fixture.native-one",
+        };
+        let calls = Cell::new(0);
+        let generation = NonZeroU64::new(5).unwrap();
+        let read = || {
+            let n = calls.get();
+            assert!(n == 0 || n == 2);
+            calls.set(n + 1);
+            Ok(Some(installed(generation)))
+        };
+        let confirm = || {
+            assert_eq!(calls.get(), 1);
+            calls.set(2);
+            let snapshot = &observation.placement;
+            match_active_placement(snapshot, snapshot)
+        };
+        assert_eq!(
+            join_installed_v2(&observation, &pin, generation, &|| true, read, confirm),
+            Ok(())
+        );
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn installed_v2_join_refuses_rotated_generation_or_loss_after_confirmation() {
+        let observation = observation();
+        let pin = HostPin {
+            zone: observation.zone(),
+            placement_revision: NonZeroU64::MIN,
+            native_host_id: "fixture.native-one",
+        };
+        let generation = NonZeroU64::new(5).unwrap();
+        let mut changed = installed(generation);
+        changed.native_host_id = "fixture.replacement".into();
+        let mut other_tenant = installed(generation);
+        other_tenant.zone.tenant = name("tenant-b");
+        for second in [
+            None,
+            Some(other_tenant),
+            Some(installed(NonZeroU64::new(6).unwrap())),
+            Some(changed),
+        ] {
+            let mut reads = [Some(installed(generation)), second].into_iter();
+            assert_eq!(
+                join_installed_v2(
+                    &observation,
+                    &pin,
+                    generation,
+                    &|| true,
+                    || Ok(reads.next().unwrap()),
+                    || Ok(())
+                ),
+                Err(Error::Rejected)
+            );
+            assert_eq!(reads.next(), None);
+        }
+    }
+
+    #[test]
+    fn installed_v2_join_does_not_read_when_stale_or_after_revocation() {
+        use std::cell::Cell;
+        let observation = observation();
+        let mut pin = HostPin {
+            zone: observation.zone(),
+            placement_revision: NonZeroU64::new(2).unwrap(),
+            native_host_id: "fixture.native-one",
+        };
+        assert_eq!(
+            join_installed_v2(
+                &observation,
+                &pin,
+                NonZeroU64::MIN,
+                &|| true,
+                || panic!("stale placement must not fetch host"),
+                || panic!("stale placement must not confirm"),
+            ),
+            Err(Error::Rejected)
+        );
+        pin.placement_revision = NonZeroU64::MIN;
+        let valid = Cell::new(true);
+        let reads = Cell::new(0);
+        assert_eq!(
+            join_installed_v2(
+                &observation,
+                &pin,
+                NonZeroU64::MIN,
+                &|| valid.get(),
+                || {
+                    reads.set(reads.get() + 1);
+                    Ok(Some(installed(NonZeroU64::MIN)))
+                },
+                || {
+                    valid.set(false);
+                    Ok(())
+                },
+            ),
+            Err(Error::Rejected)
+        );
+        assert_eq!(reads.get(), 1);
+        assert_eq!(
+            join_installed_v2(
+                &observation,
+                &pin,
+                NonZeroU64::MIN,
+                &|| true,
+                || Ok(Some(installed(NonZeroU64::MIN))),
+                || Err(Error::Unavailable),
+            ),
+            Err(Error::Unavailable)
+        );
     }
 
     #[test]
