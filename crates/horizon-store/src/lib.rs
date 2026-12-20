@@ -179,12 +179,23 @@ impl Store {
         selection: &NamedServices<'_>,
         ids: &[[[u8; 16]; 2]],
     ) -> Result<Vec<Option<Stored>>, Error> {
+        self.read_named_while(selection, ids, &|| true)
+    }
+
+    /// Carry the combined caller gate through every native lookup/read.
+    /// Stops on the first denial or native error and returns no partial list.
+    pub fn read_named_while(
+        &self,
+        selection: &NamedServices<'_>,
+        ids: &[[[u8; 16]; 2]],
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Vec<Option<Stored>>, Error> {
         validate_named_reads(&self.tenant, selection, ids)?;
         selection
             .keys()
             .iter()
             .zip(ids)
-            .map(|(key, [locate, read])| self.read(*locate, *read, key))
+            .map(|(key, [locate, read])| self.read_while(*locate, *read, key, allowed))
             .collect()
     }
 

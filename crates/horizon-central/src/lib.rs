@@ -239,9 +239,9 @@ impl Catalogue {
                     .map_err(auth_error)
             },
             |permit| permit.is_unexpired(),
-            || {
+            |allowed| {
                 self.store
-                    .read_named(&selection, &named_read_ids(requests.len())?)
+                    .read_named_while(&selection, &named_read_ids(requests.len())?, allowed)
                     .map_err(|_| ReadError::Unavailable)
             },
         )?;
@@ -387,7 +387,7 @@ fn gated_named<D, T>(
     selection: &NamedServices<'_>,
     authorize: impl Fn(usize, &ServiceKey) -> Result<D, ReadError>,
     live: impl Fn(&D) -> bool,
-    load: impl FnOnce() -> Result<T, ReadError>,
+    load: impl FnOnce(&dyn Fn() -> bool) -> Result<T, ReadError>,
 ) -> Result<T, ReadError> {
     if tenant != &selection.app().zone.tenant {
         return Err(ReadError::Denied);
@@ -398,11 +398,12 @@ fn gated_named<D, T>(
         .enumerate()
         .map(|(index, key)| authorize(index, key))
         .collect::<Result<Vec<_>, _>>()?;
-    if !permits.iter().all(&live) {
+    let allowed = || permits.iter().all(&live);
+    if !allowed() {
         return Err(ReadError::Denied);
     }
-    let result = load();
-    if !permits.iter().all(live) {
+    let result = load(&allowed);
+    if !allowed() {
         return Err(ReadError::Denied);
     }
     result
@@ -527,7 +528,7 @@ mod tests {
         let selected = NamedServices::new(&[&second, &first]).unwrap();
         let tenant = &first.app.zone.tenant;
         let reached = Cell::new(0);
-        let load = || -> Result<Vec<Option<i64>>, ReadError> {
+        let load = |_: &dyn Fn() -> bool| -> Result<Vec<Option<i64>>, ReadError> {
             panic!("no native read until all decisions are granted and unexpired");
         };
         assert_eq!(
@@ -570,8 +571,10 @@ mod tests {
                 &selected,
                 |i, _| Ok(i),
                 |i| *i == 0 || fresh.get(),
-                || {
+                |allowed| {
+                    assert!(allowed());
                     fresh.set(false);
+                    assert!(!allowed());
                     Ok(vec![Some(4), None])
                 }
             ),
@@ -583,7 +586,7 @@ mod tests {
                 &selected,
                 |_, _| Ok(()),
                 |_| true,
-                || -> Result<Vec<Option<i64>>, ReadError> { Err(ReadError::Unavailable) }
+                |_| -> Result<Vec<Option<i64>>, ReadError> { Err(ReadError::Unavailable) }
             ),
             Err(ReadError::Unavailable)
         );
@@ -593,7 +596,10 @@ mod tests {
                 &selected,
                 |_, _| Ok(()),
                 |_| true,
-                || Ok(vec![None, Some(4)])
+                |allowed| {
+                    assert!(allowed());
+                    Ok(vec![None, Some(4)])
+                }
             ),
             Ok(vec![None, Some(4)])
         );
