@@ -49,6 +49,43 @@ fn private_owner(metadata: &std::fs::Metadata) -> bool {
     metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o077 == 0
 }
 
+// Track metadata that changes when entries or directory custody change.
+// Ignore atime: scanning the directory can update it on its own.
+#[derive(Debug, PartialEq, Eq)]
+struct DirectoryStamp {
+    identity: (u64, u64),
+    layout: (u64, u64),
+    permissions: u32,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl DirectoryStamp {
+    fn capture(directory: &File) -> io::Result<Self> {
+        let md = directory.metadata()?;
+        if !md.is_dir() || !private_owner(&md) {
+            return Err(invalid());
+        }
+        Ok(Self {
+            identity: (md.dev(), md.ino()),
+            layout: (md.len(), md.nlink()),
+            permissions: md.mode(),
+            modified: (md.mtime(), md.mtime_nsec()),
+            changed: (md.ctime(), md.ctime_nsec()),
+        })
+    }
+
+    fn confirm(&self, directory: &File) -> io::Result<()> {
+        if *self != Self::capture(directory)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "private recovery inventory changed during scan",
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn name(nonce: NativeId) -> io::Result<String> {
     if nonce == [0; 16] {
         return Err(invalid());
@@ -144,14 +181,15 @@ impl IntentRecovery {
 
     /// Enumerate local recovery locators only. Pagination is lexicographic
     /// over nonce bytes, not chronological, and not a snapshot across pages.
-    /// The held private directory descriptor is used for listing and opens.
+    /// The held descriptor is used for listing and opens. A detectable
+    /// change to its directory metadata invalidates this page, not just
+    /// its continuation cursor. This is not protection against file-content
+    /// changes or a guarantee of a coherent snapshot.
     pub fn inventory(&self, after: Option<NativeId>, limit: usize) -> io::Result<RecoveryPage> {
-        if !(1..=MAX_INVENTORY_PAGE).contains(&limit)
-            || after == Some([0; 16])
-            || !private_owner(&self.directory.metadata()?)
-        {
+        if !(1..=MAX_INVENTORY_PAGE).contains(&limit) || after == Some([0; 16]) {
             return Err(invalid());
         }
+        let before = DirectoryStamp::capture(&self.directory)?;
         let mut selected = BTreeSet::new();
         for (index, entry) in Dir::read_from(&self.directory)?.enumerate() {
             if index >= MAX_DIRECTORY_SCAN {
@@ -184,6 +222,7 @@ impl IntentRecovery {
                 },
             })
             .collect();
+        before.confirm(&self.directory)?;
         Ok(RecoveryPage {
             entries,
             next_after,
@@ -230,6 +269,42 @@ impl IntentRecovery {
 mod tests {
     use super::*;
     use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn private_inventory_stamp_has_no_atime_dependency_and_refuses_changes() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(name(random).unwrap());
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        let recovery = IntentRecovery::open(&directory).unwrap();
+        let stamp = DirectoryStamp::capture(&recovery.directory).unwrap();
+        assert!(recovery.inventory(None, 1).unwrap().entries.is_empty());
+        stamp.confirm(&recovery.directory).unwrap();
+
+        std::fs::create_dir(directory.join("new-entry")).unwrap();
+        assert_eq!(
+            stamp.confirm(&recovery.directory).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let after_change = DirectoryStamp::capture(&recovery.directory).unwrap();
+        after_change.confirm(&recovery.directory).unwrap();
+
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            after_change
+                .confirm(&recovery.directory)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(recovery.inventory(None, 1).is_err());
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 
     #[test]
     fn reopen_preserves_exact_ids_and_never_replaces_reserved_attempt() {
