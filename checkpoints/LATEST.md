@@ -1,6 +1,5 @@
-# Current checkpoint: HZ-251
+# Current checkpoint: HZ-252
 
-See [HZ-251](HZ-251.md): Arcum’s read-only retirement check distinguishes
-an exact newer tombstone, unchanged active placement and inconclusive
-state. All 98 Store tests passed offline. This is not a retirement receipt
-or proof of live operation closure.
+See [HZ-252](HZ-252.md): Arcum preflight can verify an explicit subset
+of exact pinned source trees independently. Full preflight remains the
+default. Eleven disposable Git checks passed; no live gate closed.
