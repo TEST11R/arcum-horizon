@@ -1,0 +1,237 @@
+//! Offline composition of the published Mini Horizon V2 library. Authority
+//! and observation sources below are inert fixtures, not deployment adapters.
+
+use horizon_core::catalogue::{Name, Zone, ZoneKey};
+use horizon_core::zonal_v2::{HostPin, Mismatch};
+use mini_horizon_v2::bindings::{
+    BindRequest, BindingError, OperationAuthority, ProviderState, Scope,
+};
+use mini_horizon_v2::bootstrap::{AppVerifier, BootstrapError, Manifest, Requirement, VerifiedApp};
+use mini_horizon_v2::contracts::{
+    CapabilityDescriptor, CapabilityId, ClientDescriptor, ClientId, NativeHostId, OperationId,
+    ProviderDescriptor, ProviderId, PublisherId, SupportedVersions, TenantId, Version,
+};
+use mini_horizon_v2::host_request::CheckedAddRequest;
+use mini_horizon_v2::host_startup::HostStartupConfig;
+use mini_horizon_v2::local_runtime::LocalRuntime;
+use mini_horizon_v2::tasks::{CheckedAdd, Start, TaskState};
+use std::cell::Cell;
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::time::{Duration, Instant};
+
+struct Authority {
+    terminal_enabled: Cell<bool>,
+}
+
+impl AppVerifier for Authority {
+    fn verify(&self, evidence: &[u8], _: &Manifest) -> Result<VerifiedApp, BootstrapError> {
+        let id = match evidence {
+            b"terminal-synthetic" => "fixture.terminal",
+            b"second-app-synthetic" => "fixture.second",
+            _ => return Err(BootstrapError::Denied),
+        };
+        Ok(VerifiedApp {
+            tenant: TenantId::new("fixture.tenant").unwrap(),
+            client: ClientId::new(id).unwrap(),
+            publisher: PublisherId::new("fixture.publisher").unwrap(),
+        })
+    }
+}
+
+impl OperationAuthority for Authority {
+    fn grant_revision(&self, scope: &Scope) -> Result<NonZeroU64, BindingError> {
+        if scope.tenant.as_str() == "fixture.tenant"
+            && scope.operation.as_str() == "checked-add"
+            && matches!(scope.client.as_str(), "fixture.terminal" | "fixture.second")
+            && (scope.client.as_str() != "fixture.terminal" || self.terminal_enabled.get())
+        {
+            Ok(NonZeroU64::MIN)
+        } else {
+            Err(BindingError::Denied)
+        }
+    }
+}
+
+fn manifest(app: &str, version: Version) -> Manifest {
+    Manifest {
+        client: ClientDescriptor {
+            id: ClientId::new(app).unwrap(),
+            publisher: PublisherId::new("fixture.publisher").unwrap(),
+            manifest_version: version,
+        },
+        requirements: vec![Requirement {
+            capability: CapabilityId::new("arcum.host.arithmetic").unwrap(),
+            versions: SupportedVersions::new(NonZeroU32::MIN, 0, 0).unwrap(),
+            required: true,
+            operations: [OperationId::new("checked-add").unwrap()].into(),
+        }],
+    }
+}
+
+fn execute(
+    runtime: &mut LocalRuntime<'_>,
+    manifest: &Manifest,
+    evidence: &[u8],
+    request_id: u64,
+) -> Result<u64, String> {
+    let failure = |e: &dyn std::fmt::Debug| format!("{e:?}");
+    let wire = CheckedAddRequest {
+        request_id: NonZeroU64::new(request_id).unwrap(),
+        operands: CheckedAdd { left: 6, right: 7 },
+    }
+    .encode();
+    let request = CheckedAddRequest::decode(&wire).map_err(|e| failure(&e))?;
+    let requirement = &manifest.requirements[0];
+    let ticket = {
+        let mut app = runtime
+            .client(manifest, evidence)
+            .map_err(|e| failure(&e))?;
+        let binding = app
+            .bind(BindRequest {
+                capability: &requirement.capability,
+                operation: requirement.operations.first().unwrap(),
+            })
+            .map_err(|e| failure(&e))?;
+        app.submit(
+            binding,
+            request.request_id,
+            request.operands,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .map_err(|e| failure(&e))?
+    };
+    let Start::Started(attempt) = runtime
+        .start_native(manifest, evidence, &ticket)
+        .map_err(|e| failure(&e))?
+    else {
+        return Err("did not start".into());
+    };
+    runtime
+        .finish_native(manifest, evidence, &attempt)
+        .map_err(|e| failure(&e))?;
+    let mut app = runtime
+        .client(manifest, evidence)
+        .map_err(|e| failure(&e))?;
+    match app.observe(&ticket).map_err(|e| failure(&e))? {
+        (TaskState::Completed, Some(value)) => Ok(value),
+        other => Err(failure(&other)),
+    }
+}
+
+#[test]
+fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
+    let zone = Zone {
+        key: ZoneKey {
+            tenant: Name::parse("fixture.tenant").unwrap(),
+            zone: Name::parse("zone-a").unwrap(),
+        },
+        zero_id: Name::parse("fixture.zero").unwrap(),
+        mini_id: Name::parse("central-mini-record").unwrap(),
+    };
+    let revision = NonZeroU64::new(8).unwrap();
+    let pin = HostPin {
+        zone: &zone,
+        placement_revision: revision,
+        native_host_id: "fixture.v2-native",
+    };
+    let native = NativeHostId::new("fixture.v2-native").unwrap();
+    let replacement = NativeHostId::new("fixture.v2-replacement").unwrap();
+    assert_eq!(
+        pin.compare(None, Some(native.as_str())),
+        Err(Mismatch::InactivePlacement)
+    );
+    assert_eq!(
+        pin.compare(Some((&zone, revision)), None),
+        Err(Mismatch::HostUnobserved)
+    );
+    assert_eq!(
+        pin.compare(Some((&zone, NonZeroU64::MIN)), Some(native.as_str())),
+        Err(Mismatch::PlacementChanged)
+    );
+    assert_eq!(
+        pin.compare(Some((&zone, revision)), Some(replacement.as_str())),
+        Err(Mismatch::HostChanged)
+    );
+    let mut other_zone = zone.clone();
+    other_zone.key.zone = Name::parse("zone-b").unwrap();
+    assert_eq!(
+        pin.compare(Some((&other_zone, revision)), Some(native.as_str())),
+        Err(Mismatch::PlacementChanged)
+    );
+    pin.compare(Some((&zone, revision)), Some(native.as_str()))
+        .unwrap();
+
+    let config = b"mini-horizon-host/1\ncpu_slots=1\nmemory_bytes=1048576\nstorage_bytes=1048576\n";
+    let native_host = HostStartupConfig::read(config.as_slice())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let auth = Authority {
+        terminal_enabled: Cell::new(true),
+    };
+    let mut runtime =
+        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(4).unwrap());
+    let version = Version {
+        major: NonZeroU32::MIN,
+        minor: 0,
+        patch: 0,
+    };
+    let terminal = manifest("fixture.terminal", version);
+    let second = manifest("fixture.second", version);
+    let tenant = TenantId::new("fixture.tenant").unwrap();
+    let provider = ProviderId::new("arcum.host.native").unwrap();
+    let requirement = &terminal.requirements[0];
+    let (catalogue, state) = runtime.configure();
+    catalogue
+        .register_capability(
+            &tenant,
+            CapabilityDescriptor {
+                id: requirement.capability.clone(),
+                contract_version: version,
+                dependencies: Default::default(),
+            },
+        )
+        .unwrap();
+    catalogue
+        .register_provider(
+            &tenant,
+            ProviderDescriptor {
+                id: provider.clone(),
+                implementation_version: version,
+                capability: requirement.capability.clone(),
+                supports: requirement.versions,
+            },
+        )
+        .unwrap();
+    state
+        .register(&tenant, &provider, requirement.operations.clone())
+        .unwrap();
+    state
+        .observe(&tenant, &provider, NonZeroU64::MIN, true, true)
+        .unwrap();
+    state
+        .transition(&tenant, &provider, NonZeroU64::MIN, ProviderState::Enabled)
+        .unwrap();
+    runtime
+        .register_client(b"terminal-synthetic", terminal.clone())
+        .unwrap();
+    runtime
+        .register_client(b"second-app-synthetic", second.clone())
+        .unwrap();
+
+    assert_eq!(
+        execute(&mut runtime, &terminal, b"terminal-synthetic", 1),
+        Ok(13)
+    );
+    assert_eq!(
+        execute(&mut runtime, &second, b"second-app-synthetic", 1),
+        Ok(13)
+    );
+    assert!(execute(&mut runtime, &second, b"terminal-synthetic", 2).is_err());
+    auth.terminal_enabled.set(false);
+    assert!(execute(&mut runtime, &terminal, b"terminal-synthetic", 2).is_err());
+    assert_eq!(
+        execute(&mut runtime, &second, b"second-app-synthetic", 2),
+        Ok(13)
+    );
+}

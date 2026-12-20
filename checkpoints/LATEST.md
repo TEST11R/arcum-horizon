@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-239
+# Current checkpoint: HZ-240
 
-See [HZ-239](HZ-239.md) for the V2 zonal migration and exact offline checks.
-No deployment; formal acceptance 0/11.
+See [HZ-240](HZ-240.md) for Arcum zone pinning and the pinned V2 native
+two-app composition test. No live serving or deployment; formal acceptance 0/11.

@@ -8,3 +8,4 @@ pub mod gateway_fence;
 pub mod managed;
 pub mod policy;
 pub mod workforce;
+pub mod zonal_v2;
