@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-260
+# Current checkpoint: HZ-261
 
-See [HZ-260](HZ-260.md): pinned Mini Horizon V2 refuses result access after
-grant withdrawal; the trusted fixture driver releases the exact reservation
-so the second app can continue. Live integration and signed packages remain open.
+See [HZ-261](HZ-261.md): backup preflight holds the same cooperative state
+locks across catalogue verification and the artifact byte check. Native
+restore, live integration and signed packages remain open.

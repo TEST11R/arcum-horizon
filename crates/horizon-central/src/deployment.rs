@@ -680,7 +680,7 @@ pub struct OfflineCatalogueWitness {
     pub schema: horizon_store::CatalogueSchemaWitness,
 }
 
-impl NativeProvisioning<'_> {
+impl<'a> NativeProvisioning<'a> {
     pub fn check(self) -> Result<(), OpenError> {
         self.catalogue_witness().map(|_| ())
     }
@@ -688,14 +688,34 @@ impl NativeProvisioning<'_> {
     /// Inspect the admitted descriptor while both temporary scope locks
     /// are held. Does not contact SSDB or claim that any row was restored.
     pub fn catalogue_witness(self) -> Result<OfflineCatalogueWitness, OpenError> {
-        observe_native_scope(
-            self.ssdb,
-            self.auth,
-            self.auth_enrollment,
-            self.catalogue_enrollment,
-            self.tenant,
-            self.layout,
-        )
+        self.hold_catalogue()?.witness()
+    }
+
+    /// Hold both cooperative directory locks across an offline inspection.
+    pub(crate) fn hold_catalogue(self) -> Result<HeldCatalogue<'a>, OpenError> {
+        if self.ssdb.starts_with(self.auth)
+            || self.auth.starts_with(self.ssdb)
+            || self.catalogue_enrollment == self.auth_enrollment
+        {
+            return Err(OpenError::OverlappingState);
+        }
+        let scope = Scope::acquire(self.ssdb, self.auth)?;
+        Ok(HeldCatalogue {
+            provisioning: self,
+            scope,
+        })
+    }
+}
+
+pub(crate) struct HeldCatalogue<'a> {
+    provisioning: NativeProvisioning<'a>,
+    scope: Scope,
+}
+
+impl HeldCatalogue<'_> {
+    pub(crate) fn witness(&self) -> Result<OfflineCatalogueWitness, OpenError> {
+        self.scope.validate()?;
+        observe_held_native_scope(&self.provisioning, &self.scope)
     }
 }
 
@@ -738,32 +758,32 @@ pub fn offline_native_scope(
     tenant: Name,
     layout: NativeCatalogueLayout,
 ) -> Result<(), OpenError> {
-    observe_native_scope(
+    NativeProvisioning {
         ssdb,
         auth,
         auth_enrollment,
         catalogue_enrollment,
         tenant,
         layout,
-    )
-    .map(|_| ())
+    }
+    .check()
 }
 
-fn observe_native_scope(
-    ssdb: &Path,
-    auth: &Path,
-    auth_enrollment: &Path,
-    catalogue_enrollment: &Path,
-    tenant: Name,
-    layout: NativeCatalogueLayout,
+fn observe_held_native_scope(
+    provisioning: &NativeProvisioning<'_>,
+    scope: &Scope,
 ) -> Result<OfflineCatalogueWitness, OpenError> {
     use crate::components::{
         check_auth_enrollment, require_absent_endpoint, require_ssdb_endpoints_absent,
     };
-    if ssdb.starts_with(auth) || auth.starts_with(ssdb) || catalogue_enrollment == auth_enrollment {
-        return Err(OpenError::OverlappingState);
-    }
-    let scope = Scope::acquire(ssdb, auth)?;
+    let NativeProvisioning {
+        ssdb,
+        auth,
+        auth_enrollment,
+        catalogue_enrollment,
+        tenant,
+        layout,
+    } = provisioning;
     check_auth_enrollment(ssdb, auth_enrollment)?;
     check_auth_enrollment(ssdb, catalogue_enrollment)?;
     let store = match layout {
@@ -784,7 +804,10 @@ fn observe_native_scope(
         .bound_catalogue_schema()
         .map_err(|_| OpenError::InvalidPolicy)?;
     scope.validate()?;
-    Ok(OfflineCatalogueWitness { tenant, schema })
+    Ok(OfflineCatalogueWitness {
+        tenant: tenant.clone(),
+        schema,
+    })
 }
 
 /// Compare private staging bytes with independently recorded role digests
@@ -1128,6 +1151,60 @@ mod tests {
                 ShutdownAdvance::Observed(progress)
             );
         }
+    }
+
+    #[test]
+    fn offline_catalogue_lock_holds_during_real_backup_digest_verification() {
+        use crate::backup_preflight::{verify_private_backup, BackupPin};
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-backup-lock-{id:032x}"));
+        let ssdb = root.join("ssdb");
+        let auth = root.join("auth");
+        let old = root.join("ssdb-old");
+        for path in [&root, &ssdb, &auth] {
+            std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let auth_descriptor = ssdb.join("auth-descriptor");
+        let catalogue_descriptor = ssdb.join("catalogue-descriptor");
+        let bytes = b"disposable backup artifact bytes";
+        let backup = root.join("backup");
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&backup)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+        let held = NativeProvisioning {
+            ssdb: &ssdb,
+            auth: &auth,
+            auth_enrollment: &auth_descriptor,
+            catalogue_enrollment: &catalogue_descriptor,
+            tenant: Name::parse("fixture").unwrap(),
+            layout: NativeCatalogueLayout::Classic,
+        }
+        .hold_catalogue()
+        .unwrap();
+        assert!(Scope::acquire(&ssdb, &auth).is_err());
+        let pin = BackupPin {
+            bytes: bytes.len() as u64,
+            sha256: Sha256::digest(bytes).into(),
+        };
+        assert_eq!(verify_private_backup(&backup, pin).unwrap().pin(), pin);
+        assert!(Scope::acquire(&ssdb, &auth).is_err());
+        std::fs::rename(&ssdb, &old).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&ssdb)
+            .unwrap();
+        assert!(matches!(held.witness(), Err(OpenError::Io(_))));
+        drop(held);
+        drop(Scope::acquire(&ssdb, &auth).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

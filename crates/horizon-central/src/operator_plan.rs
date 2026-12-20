@@ -474,12 +474,12 @@ impl TrustedOperatorPlan {
             return Err(TrustedPlanError::BackupScope);
         }
         self.preflight()?;
-        let source = || {
-            self.0
-                .native()
-                .catalogue_witness()
-                .map_err(TrustedPlanError::Preflight)
-        };
+        let held = self
+            .0
+            .native()
+            .hold_catalogue()
+            .map_err(TrustedPlanError::Preflight)?;
+        let source = || held.witness().map_err(TrustedPlanError::Preflight);
         if !expected.matches_source(&source()?) {
             return Err(TrustedPlanError::BackupScope);
         }
