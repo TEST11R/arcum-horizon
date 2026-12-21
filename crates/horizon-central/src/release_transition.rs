@@ -491,13 +491,19 @@ impl SandboxSelector {
     }
 
     fn write(&self, next: Selection, first: bool) -> Result<Selection, SelectorError> {
-        self.write_with_parent_sync(next, first, std::fs::File::sync_all)
+        self.write_with_sync(
+            next,
+            first,
+            std::fs::File::sync_all,
+            std::fs::File::sync_all,
+        )
     }
 
-    fn write_with_parent_sync(
+    fn write_with_sync(
         &self,
         next: Selection,
         first: bool,
+        sync_record: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
         sync_parent: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
     ) -> Result<Selection, SelectorError> {
         use rustix::fs::{
@@ -518,9 +524,9 @@ impl SandboxSelector {
             .map_err(std::io::Error::from)
             .map_err(SelectorError::Io)?,
         );
-        let mut commit = || -> std::io::Result<()> {
+        let commit = || -> std::io::Result<()> {
             file.write_all(&next.encode())?;
-            file.sync_all()?;
+            sync_record(&file)?;
             if first {
                 renameat_with(
                     &self.root,
@@ -611,7 +617,7 @@ mod tests {
         let upgrade = compare(&first, &next, None).unwrap();
         let expected = previous.advance(1, &upgrade).unwrap();
 
-        let outcome = selector.write_with_parent_sync(expected, false, |_| {
+        let outcome = selector.write_with_sync(expected, false, std::fs::File::sync_all, |_| {
             assert_eq!(selector.inspect().unwrap(), expected);
             Err(std::io::Error::other("synthetic directory sync failure"))
         });
@@ -621,6 +627,40 @@ mod tests {
             selector.select(1, &upgrade),
             Err(SelectorError::Policy(SelectionError::Stale))
         ));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        drop(selector);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn staged_record_sync_failure_leaves_the_previous_selector_intact() {
+        use std::os::unix::fs::DirBuilderExt;
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-selector-stage-sync-{id:032x}"));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        let first = signed(7, 12, 2);
+        let previous = selector.initialize(&first).unwrap();
+        let upgrade = compare(&first, &signed(8, 12, 3), None).unwrap();
+        let expected = previous.advance(1, &upgrade).unwrap();
+        let before = std::fs::read(root.join(SELECTOR_NAME)).unwrap();
+        let outcome = selector.write_with_sync(
+            expected,
+            false,
+            |_| {
+                assert_eq!(selector.inspect().unwrap(), previous);
+                Err(std::io::Error::other(
+                    "synthetic staged record sync failure",
+                ))
+            },
+            |_| panic!("parent must not sync when the record was not published"),
+        );
+        assert!(matches!(outcome, Err(SelectorError::Io(_))));
+        assert_eq!(selector.inspect().unwrap(), previous);
+        assert_eq!(std::fs::read(root.join(SELECTOR_NAME)).unwrap(), before);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         drop(selector);
         std::fs::remove_dir_all(root).unwrap();

@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-307
+# Current checkpoint: HZ-308
 
-See [HZ-307](HZ-307.md): a directory sync error can leave the next
-sandbox selection visible; do not treat it as a failed write or replay.
+See [HZ-308](HZ-308.md): a failed staged selector sync before rename
+leaves the old release selection intact.
