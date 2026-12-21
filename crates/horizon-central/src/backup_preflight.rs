@@ -164,7 +164,36 @@ fn file_identity(md: &Metadata) -> (u64, u64, u64, i64, i64) {
     (md.dev(), md.ino(), md.len(), md.ctime(), md.ctime_nsec())
 }
 
+/// Hold the same artifact open through the surrounding source witness
+/// checks. Finishing rechecks the descriptor and its named path.
+pub(crate) struct CheckedBackupArtifact<'a> {
+    path: &'a Path,
+    file: std::fs::File,
+    identity: (u64, u64, u64, i64, i64),
+    pin: BackupPin,
+}
+
+impl CheckedBackupArtifact<'_> {
+    pub(crate) fn finish(self) -> Result<VerifiedBackup, Error> {
+        let after = file_identity(&self.file.metadata().map_err(Error::Io)?);
+        let current = crate::components::open_operator_staging(self.path).map_err(Error::Io)?;
+        if self.identity != after
+            || self.identity != file_identity(&current.metadata().map_err(Error::Io)?)
+        {
+            return Err(Error::Changed);
+        }
+        Ok(VerifiedBackup(self.pin))
+    }
+}
+
 pub fn verify_private_backup(path: &Path, expected: BackupPin) -> Result<VerifiedBackup, Error> {
+    read_private_backup(path, expected)?.finish()
+}
+
+pub(crate) fn read_private_backup(
+    path: &Path,
+    expected: BackupPin,
+) -> Result<CheckedBackupArtifact<'_>, Error> {
     if expected.bytes == 0 || expected.bytes == u64::MAX || expected.sha256 == [0; 32] {
         return Err(Error::InvalidPin);
     }
@@ -183,12 +212,15 @@ pub fn verify_private_backup(path: &Path, expected: BackupPin) -> Result<Verifie
     if actual != expected.sha256 {
         return Err(Error::Digest);
     }
-    let after = file_identity(&file.metadata().map_err(Error::Io)?);
-    let current = crate::components::open_operator_staging(path).map_err(Error::Io)?;
-    if before != after || before != file_identity(&current.metadata().map_err(Error::Io)?) {
+    if file_identity(&file.metadata().map_err(Error::Io)?) != before {
         return Err(Error::Changed);
     }
-    Ok(VerifiedBackup(expected))
+    Ok(CheckedBackupArtifact {
+        path,
+        file,
+        identity: before,
+        pin: expected,
+    })
 }
 
 #[cfg(test)]
@@ -264,6 +296,17 @@ mod tests {
             sha256: Sha256::digest(bytes).into(),
         };
         assert_eq!(verify_private_backup(&path, exact).unwrap().pin(), exact);
+        let checked = read_private_backup(&path, exact).unwrap();
+        assert_eq!(checked.finish().unwrap().pin(), exact);
+        let pending = read_private_backup(&path, exact).unwrap();
+        // A normal archive move between the proof steps invalidates the
+        // named observation; this test does not attach to the engine.
+        let moved = path.with_extension("moved");
+        fs::rename(&path, &moved).unwrap();
+        assert!(matches!(pending.finish(), Err(Error::Io(_))));
+        assert_eq!(fs::read(&moved).unwrap(), bytes);
+        fs::rename(&moved, &path).unwrap();
+
         assert!(matches!(
             verify_private_backup(
                 &path,

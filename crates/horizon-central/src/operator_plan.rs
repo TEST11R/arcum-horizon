@@ -551,12 +551,12 @@ pub(crate) fn verify_catalogue_backup_while_held(
     if !expected.matches_held_source(&before) {
         return Err(TrustedPlanError::BackupScope);
     }
-    let verified = crate::backup_preflight::verify_private_backup(&expected.artifact, expected.pin)
+    let artifact = crate::backup_preflight::read_private_backup(&expected.artifact, expected.pin)
         .map_err(TrustedPlanError::Backup)?;
     if source()? != before {
         return Err(TrustedPlanError::BackupScope);
     }
-    Ok(verified)
+    artifact.finish().map_err(TrustedPlanError::Backup)
 }
 
 fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), TrustedPlanError> {

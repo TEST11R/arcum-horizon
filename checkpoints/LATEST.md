@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-320
+# Current checkpoint: HZ-321
 
-See [HZ-320](HZ-320.md): the held-source backup check observed exact
-source identity and artifact bytes in the disposable fixture.
+See [HZ-321](HZ-321.md): backup observation retains the exact file
+descriptor until after native source readback.
