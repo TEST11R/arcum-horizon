@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-313
+# Current checkpoint: HZ-314
 
-See [HZ-313](HZ-313.md): optimized unsigned tools use fixed virtual
-source paths and still pass the official recovery inspector test.
+See [HZ-314](HZ-314.md): two clean offline builds produced six identical
+optimized unsigned Central tools. Signed packages and live V2 remain open.
