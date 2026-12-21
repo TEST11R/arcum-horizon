@@ -108,6 +108,7 @@ impl Selection {
         if state.generation == 0
             || state.current_sequence == 0
             || state.current_sequence > state.highest_sequence
+            || (state.generation == 1 && state.highest_sequence != state.current_sequence)
             || state.manifest == [0; 32]
             || state.authority == [0; 32]
         {
@@ -540,6 +541,38 @@ mod tests {
             seq,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn initial_selector_cannot_claim_a_preexisting_high_water_mark() {
+        let first = Selection::initial(&signed(7, 7, 2));
+        let advanced = signed(8, 7, 3);
+        let upgraded = first
+            .advance(1, &compare(&signed(7, 7, 2), &advanced, None).unwrap())
+            .unwrap();
+        let restored = upgraded
+            .advance(
+                2,
+                &compare(
+                    &advanced,
+                    &signed(7, 7, 2),
+                    Some(RollbackPin {
+                        current_manifest: advanced.manifest_digest(),
+                        target_manifest: first.manifest,
+                        minimum_sequence: 7,
+                    }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(restored.highest_sequence(), 8);
+        assert_eq!(Selection::parse(&restored.encode()), Ok(restored));
+        let inconsistent = Selection {
+            highest_sequence: 8,
+            ..first
+        }
+        .encode();
+        assert_eq!(Selection::parse(&inconsistent), Err(SelectionError::Record));
     }
 
     #[test]

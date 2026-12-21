@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-303
+# Current checkpoint: HZ-304
 
-See [HZ-303](HZ-303.md): sandbox selector readback can verify the
-independently expected historical release floor after rollback.
+See [HZ-304](HZ-304.md): reject impossible initial selector history
+while preserving valid post-rollback records.
