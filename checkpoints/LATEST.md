@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-311
+# Current checkpoint: HZ-312
 
-See [HZ-311](HZ-311.md): the official recovery CLI syncs only the
-exact selection that survived the simulated writer failure.
+See [HZ-312](HZ-312.md): the offline release gate checks selector fault
+recovery using the optimized official inspector as well as debug.

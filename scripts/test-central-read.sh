@@ -420,6 +420,11 @@ if [ "$release" = yes ]; then
         hash=$(sha256sum "$binary")
         printf 'LOCAL-RELEASE-BINARY %s %s\n' "$tool" "${hash%% *}"
     done
+    # Exercise fresh-process recovery through the actual optimized inspector,
+    # not just the debug CLI. The writer remains a test-only process.
+    HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/release/horizon-release-sandbox" \
+        cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
+        --ignored --exact release_transition::tests::fresh_cli_distinguishes_selector_fault_visibility
     echo "HZ-CENTRAL-OFFLINE-RELEASE-PASS (unsigned local diagnostics; no service)"
 fi
 if [ "$offline" = yes ]; then
