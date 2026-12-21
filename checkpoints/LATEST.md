@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-319
+# Current checkpoint: HZ-320
 
-See [HZ-319](HZ-319.md): catalogue backup preflight can require an
-independent pin for exact native storage identity and epoch.
+See [HZ-320](HZ-320.md): the held-source backup check observed exact
+source identity and artifact bytes in the disposable fixture.

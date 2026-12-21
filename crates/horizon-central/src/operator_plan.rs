@@ -481,7 +481,7 @@ impl TrustedOperatorPlan {
         pin_path: &Path,
         require_identity: bool,
     ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
-        use crate::backup_preflight::{verify_private_backup, BackupExpectation};
+        use crate::backup_preflight::BackupExpectation;
         let file = crate::components::open_controlled(pin_path).map_err(TrustedPlanError::Io)?;
         let expected = BackupExpectation::read(file).map_err(TrustedPlanError::Backup)?;
         if require_identity && !expected.has_storage_identity() {
@@ -500,17 +500,7 @@ impl TrustedOperatorPlan {
             .native()
             .hold_catalogue()
             .map_err(TrustedPlanError::Preflight)?;
-        let source = || held.witness().map_err(TrustedPlanError::Preflight);
-        let before = source()?;
-        if !expected.matches_held_source(&before) {
-            return Err(TrustedPlanError::BackupScope);
-        }
-        let verified = verify_private_backup(&expected.artifact, expected.pin)
-            .map_err(TrustedPlanError::Backup)?;
-        if source()? != before {
-            return Err(TrustedPlanError::BackupScope);
-        }
-        Ok(verified)
+        verify_catalogue_backup_while_held(&held, &expected)
     }
 
     /// Operator explicitly confirms exclusive empty custody. Nothing is
@@ -548,6 +538,25 @@ impl TrustedOperatorPlan {
         .map(|session| session.with_app_auth_profile(auth.profile))
         .map_err(TrustedPlanError::Preflight)
     }
+}
+
+/// Compare staged backup bytes while holding the native catalogue scope.
+/// The returned value is a point-in-time result, not restore authority.
+pub(crate) fn verify_catalogue_backup_while_held(
+    held: &crate::deployment::HeldCatalogue<'_>,
+    expected: &crate::backup_preflight::BackupExpectation,
+) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+    let source = || held.witness().map_err(TrustedPlanError::Preflight);
+    let before = source()?;
+    if !expected.matches_held_source(&before) {
+        return Err(TrustedPlanError::BackupScope);
+    }
+    let verified = crate::backup_preflight::verify_private_backup(&expected.artifact, expected.pin)
+        .map_err(TrustedPlanError::Backup)?;
+    if source()? != before {
+        return Err(TrustedPlanError::BackupScope);
+    }
+    Ok(verified)
 }
 
 fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), TrustedPlanError> {

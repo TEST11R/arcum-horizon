@@ -1257,13 +1257,39 @@ mod tests {
         assert!(prior_canary == canary_binding());
         let before = held.witness().unwrap();
         assert!(before == held.witness().unwrap());
+        use crate::operator_plan::{verify_catalogue_backup_while_held, TrustedPlanError};
+        use sha2::{Digest, Sha256};
+        let backup = root.join("candidate.backup");
+        let bytes = b"disposable opaque backup proof";
+        private_file(&backup, bytes);
+        let digest = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
         let plan = format!(
-            "HZBACK2\nmanifest_sha256={}\ntenant=fixture\nlayout=classic\ntable_id=7\nschema_revision=4\nsource_building={:032x}\nsource_flat={:032x}\nsource_epoch=1\nbackup=/tmp/candidate.backup\nbackup_bytes=9\nbackup_sha256={}\n",
-            "01".repeat(32), 5, 7, "02".repeat(32)
+            "HZBACK2\nmanifest_sha256={}\ntenant=fixture\nlayout=classic\ntable_id=7\nschema_revision=4\nsource_building={:032x}\nsource_flat={:032x}\nsource_epoch=1\nbackup={}\nbackup_bytes={}\nbackup_sha256={digest}\n",
+            "01".repeat(32), 5, 7, backup.display(), bytes.len()
         );
         let expectation =
             crate::backup_preflight::BackupExpectation::read(plan.as_bytes()).unwrap();
         assert!(expectation.matches_held_source(&before));
+        assert_eq!(
+            verify_catalogue_backup_while_held(&held, &expectation)
+                .unwrap()
+                .pin(),
+            expectation.pin
+        );
+        let wrong_bytes = plan.replace(&digest, &"09".repeat(32));
+        let wrong_bytes =
+            crate::backup_preflight::BackupExpectation::read(wrong_bytes.as_bytes()).unwrap();
+        assert!(matches!(
+            verify_catalogue_backup_while_held(&held, &wrong_bytes),
+            Err(TrustedPlanError::Backup(
+                crate::backup_preflight::Error::Digest
+            ))
+        ));
+        assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+
         for wrong in [
             plan.replace(
                 &format!("source_building={:032x}", 5),
@@ -1278,6 +1304,10 @@ mod tests {
             let wrong = crate::backup_preflight::BackupExpectation::read(wrong.as_bytes()).unwrap();
             assert!(wrong.matches_source(&before.source));
             assert!(!wrong.matches_held_source(&before));
+            assert!(matches!(
+                verify_catalogue_backup_while_held(&held, &wrong),
+                Err(TrustedPlanError::BackupScope)
+            ));
         }
         for invalid in [
             plan.replace(&format!("source_flat={:032x}", 7), "source_flat=00"),
