@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-301
+# Current checkpoint: HZ-302
 
-See [HZ-301](HZ-301.md): public selector inspection refuses a valid
-record held under a detached sandbox directory.
+See [HZ-302](HZ-302.md): read back an exact anticipated sandbox selection
+without changing the selector or replaying a transition.

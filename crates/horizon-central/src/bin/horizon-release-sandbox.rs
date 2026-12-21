@@ -111,6 +111,7 @@ mod linux {
             );
             eprintln!("       horizon-release-sandbox rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE");
             eprintln!("       horizon-release-sandbox inspect ROOT SIGNER");
+            eprintln!("       horizon-release-sandbox inspect-exact ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION");
             ExitCode::from(2)
         };
         let [action, root, signer, tail @ ..] = args.as_slice() else {
@@ -167,6 +168,26 @@ mod linux {
                 release_staging::verify_sandbox_slot(root, &signer, sequence, manifest),
                 signer,
             ),
+            (Some("inspect-exact"), [generation]) => {
+                let Some(generation) = positive(generation) else {
+                    return usage();
+                };
+                let observed = SandboxSelector::open(root)
+                    .and_then(|selector| selector.observe_selected_for(&signer));
+                match observed {
+                    Ok((state, base))
+                        if state.generation() == generation
+                            && base.release().sequence() == sequence
+                            && base.release().manifest_digest() == manifest =>
+                    {
+                        show_base(base, signer, Some(generation))
+                    }
+                    _ => {
+                        eprintln!("SANDBOX_SELECTION_INDETERMINATE; exact expected selection not verified");
+                        ExitCode::from(4)
+                    }
+                }
+            }
             (Some("initialize"), []) => {
                 selection(SandboxSelector::open(root).and_then(|mut x| x.initialize_installed(pin)))
             }

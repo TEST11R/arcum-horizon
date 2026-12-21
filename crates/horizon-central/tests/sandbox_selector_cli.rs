@@ -147,6 +147,25 @@ fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
     assert!(success(cli("inspect", root, &signer, &[]))
         .contains(&format!("manifest={first} generation=3")));
     let rolled_back = fs::read(&selected).unwrap();
+    assert!(
+        success(cli("inspect-exact", root, &signer, &["7", &first, "3"]))
+            .contains(&format!("manifest={first} generation=3"))
+    );
+    for (pin, sequence, digest, generation) in [
+        (signer.as_str(), "7", first.as_str(), "1"),
+        (signer.as_str(), "8", next.as_str(), "3"),
+        (&"11".repeat(32), "7", first.as_str(), "3"),
+    ] {
+        let out = cli("inspect-exact", root, pin, &[sequence, digest, generation]);
+        assert_eq!(out.status.code(), Some(4));
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            out.stderr,
+            b"SANDBOX_SELECTION_INDETERMINATE; exact expected selection not verified\n"
+        );
+        assert_eq!(fs::read(&selected).unwrap(), rolled_back);
+    }
+
     // A previously selected sequence stays below the independent high-water
     // rule after rollback, even with the correct current selector generation.
     refused(cli("select", root, &signer, &["8", &next, "3"]));
