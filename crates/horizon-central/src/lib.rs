@@ -61,6 +61,8 @@ pub mod release_staging;
 pub mod release_transition;
 pub mod supervisor;
 #[cfg(target_os = "linux")]
+pub mod v2_readback;
+#[cfg(target_os = "linux")]
 pub mod zone_catalogue;
 #[cfg(target_os = "linux")]
 pub mod zone_policy;
