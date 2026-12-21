@@ -334,7 +334,10 @@ fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool, json: b
                 pin.bytes
             );
             print_digest(pin.sha256);
-            if verified.binding() == CatalogueBackupBinding::NativeStorageIdentity {
+            if matches!(
+                verified.binding(),
+                CatalogueBackupBinding::NativeStorageIdentity { .. }
+            ) {
                 print!(" binding=storage_identity");
             }
             println!("; NO RESTORE, STARTUP OR ROW TEST");

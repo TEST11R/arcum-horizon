@@ -1278,7 +1278,11 @@ mod tests {
         assert_eq!(strict.pin(), expectation.pin);
         assert_eq!(
             strict.binding(),
-            CatalogueBackupBinding::NativeStorageIdentity
+            CatalogueBackupBinding::NativeStorageIdentity {
+                building: 5_u128.to_be_bytes(),
+                flat: 7_u128.to_be_bytes(),
+                epoch: 1,
+            }
         );
         let legacy = plan
             .lines()
@@ -1291,17 +1295,21 @@ mod tests {
         let weaker = verify_catalogue_backup_while_held(&held, &legacy).unwrap();
         assert_eq!(weaker.pin(), strict.pin());
         assert_eq!(weaker.binding(), CatalogueBackupBinding::TenantAndSchema);
-        let expected_report = |binding| {
+        let expected_report = |binding: &str, storage_identity: &str| {
             format!(
-                r#"{{"format":"horizon.catalogue-backup.v1","bytes":"{}","sha256":"{digest}","binding":"{binding}","observation":"visible_only"}}"#,
+                r#"{{"format":"horizon.catalogue-backup.v1","bytes":"{}","sha256":"{digest}","binding":"{binding}","observation":"visible_only","storage_identity":{storage_identity}}}"#,
                 bytes.len()
             ) + "\n"
         };
+        let identity = format!(
+            r#"{{"building":"{:032x}","flat":"{:032x}","epoch":"1"}}"#,
+            5, 7
+        );
         assert_eq!(
             strict.json_line(),
-            expected_report("native_storage_identity")
+            expected_report("native_storage_identity", &identity)
         );
-        assert_eq!(weaker.json_line(), expected_report("tenant_schema"));
+        assert_eq!(weaker.json_line(), expected_report("tenant_schema", "null"));
 
         let wrong_bytes = plan.replace(&digest, &"09".repeat(32));
         let wrong_bytes =

@@ -164,7 +164,11 @@ impl VerifiedBackup {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogueBackupBinding {
     TenantAndSchema,
-    NativeStorageIdentity,
+    NativeStorageIdentity {
+        building: [u8; 16],
+        flat: [u8; 16],
+        epoch: u64,
+    },
 }
 
 /// An observation only. Neither binding permits a restore or startup.
@@ -176,10 +180,13 @@ pub struct CatalogueBackupObservation {
 
 impl CatalogueBackupObservation {
     pub(crate) fn observed(artifact: VerifiedBackup, expected: &BackupExpectation) -> Self {
-        let binding = if expected.has_storage_identity() {
-            CatalogueBackupBinding::NativeStorageIdentity
-        } else {
-            CatalogueBackupBinding::TenantAndSchema
+        let binding = match &expected.storage_identity {
+            Some(pin) => CatalogueBackupBinding::NativeStorageIdentity {
+                building: pin.building,
+                flat: pin.flat,
+                epoch: pin.epoch,
+            },
+            None => CatalogueBackupBinding::TenantAndSchema,
         };
         Self { artifact, binding }
     }
@@ -201,12 +208,27 @@ impl CatalogueBackupObservation {
         for byte in pin.sha256 {
             write!(digest, "{byte:02x}").expect("writing into a string cannot fail");
         }
-        let binding = match self.binding {
-            CatalogueBackupBinding::TenantAndSchema => "tenant_schema",
-            CatalogueBackupBinding::NativeStorageIdentity => "native_storage_identity",
+        let (binding, storage_identity) = match self.binding {
+            CatalogueBackupBinding::TenantAndSchema => ("tenant_schema", String::from("null")),
+            CatalogueBackupBinding::NativeStorageIdentity {
+                building,
+                flat,
+                epoch,
+            } => {
+                let hex =
+                    |bytes: [u8; 16]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                (
+                    "native_storage_identity",
+                    format!(
+                        r#"{{"building":"{}","flat":"{}","epoch":"{epoch}"}}"#,
+                        hex(building),
+                        hex(flat)
+                    ),
+                )
+            }
         };
         format!(
-            r#"{{"format":"horizon.catalogue-backup.v1","bytes":"{}","sha256":"{digest}","binding":"{binding}","observation":"visible_only"}}"#,
+            r#"{{"format":"horizon.catalogue-backup.v1","bytes":"{}","sha256":"{digest}","binding":"{binding}","observation":"visible_only","storage_identity":{storage_identity}}}"#,
             pin.bytes
         ) + "\n"
     }

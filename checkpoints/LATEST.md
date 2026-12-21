@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-323
+# Current checkpoint: HZ-324
 
-See [HZ-323](HZ-323.md): strict catalogue backup readback can emit
-a versioned JSON observation without authorizing any restore.
+See [HZ-324](HZ-324.md): strict backup observations carry the verified
+storage identity and epoch, while legacy observations do not.
