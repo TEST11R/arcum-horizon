@@ -78,6 +78,11 @@ impl Selection {
     pub fn generation(self) -> u64 {
         self.generation
     }
+    /// Highest release sequence observed by this selector, including
+    /// releases superseded by an authorized rollback.
+    pub fn highest_sequence(self) -> u64 {
+        self.highest_sequence
+    }
     pub fn encode(self) -> [u8; SELECTION_LEN] {
         let mut out = [0; SELECTION_LEN];
         out[..8].copy_from_slice(SELECTION_DOMAIN);

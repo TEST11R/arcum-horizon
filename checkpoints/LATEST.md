@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-302
+# Current checkpoint: HZ-303
 
-See [HZ-302](HZ-302.md): read back an exact anticipated sandbox selection
-without changing the selector or replaying a transition.
+See [HZ-303](HZ-303.md): sandbox selector readback can verify the
+independently expected historical release floor after rollback.

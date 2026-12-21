@@ -111,7 +111,7 @@ mod linux {
             );
             eprintln!("       horizon-release-sandbox rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE");
             eprintln!("       horizon-release-sandbox inspect ROOT SIGNER");
-            eprintln!("       horizon-release-sandbox inspect-exact ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION");
+            eprintln!("       horizon-release-sandbox inspect-exact ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION [EXPECTED_HIGH_WATER]");
             ExitCode::from(2)
         };
         let [action, root, signer, tail @ ..] = args.as_slice() else {
@@ -168,15 +168,27 @@ mod linux {
                 release_staging::verify_sandbox_slot(root, &signer, sequence, manifest),
                 signer,
             ),
-            (Some("inspect-exact"), [generation]) => {
+            (Some("inspect-exact"), [generation, high_water @ ..]) if high_water.len() <= 1 => {
                 let Some(generation) = positive(generation) else {
                     return usage();
+                };
+                let high_water = match high_water {
+                    [] => None,
+                    [expected] => {
+                        let Some(value) = positive(expected) else {
+                            return usage();
+                        };
+                        Some(value)
+                    }
+                    _ => return usage(),
                 };
                 let observed = SandboxSelector::open(root)
                     .and_then(|selector| selector.observe_selected_for(&signer));
                 match observed {
                     Ok((state, base))
                         if state.generation() == generation
+                            && high_water
+                                .is_none_or(|expected| state.highest_sequence() == expected)
                             && base.release().sequence() == sequence
                             && base.release().manifest_digest() == manifest =>
                     {

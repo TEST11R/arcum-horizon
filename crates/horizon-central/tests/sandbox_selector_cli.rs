@@ -166,6 +166,17 @@ fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
         assert_eq!(fs::read(&selected).unwrap(), rolled_back);
     }
 
+    assert!(success(cli(
+        "inspect-exact",
+        root,
+        &signer,
+        &["7", &first, "3", "8"]
+    ))
+    .contains(&format!("manifest={first} generation=3")));
+    let floor_mismatch = cli("inspect-exact", root, &signer, &["7", &first, "3", "7"]);
+    assert_eq!(floor_mismatch.status.code(), Some(4));
+    assert!(floor_mismatch.stdout.is_empty());
+    assert_eq!(fs::read(&selected).unwrap(), rolled_back);
     // A previously selected sequence stays below the independent high-water
     // rule after rollback, even with the correct current selector generation.
     refused(cli("select", root, &signer, &["8", &next, "3"]));
