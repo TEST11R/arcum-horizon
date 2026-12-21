@@ -191,6 +191,25 @@ impl CatalogueBackupObservation {
     pub fn binding(self) -> CatalogueBackupBinding {
         self.binding
     }
+
+    /// Versioned observation for a consumer that has its own backup pin.
+    /// This is not a restore instruction or a custody token.
+    pub fn json_line(self) -> String {
+        use std::fmt::Write;
+        let pin = self.pin();
+        let mut digest = String::with_capacity(64);
+        for byte in pin.sha256 {
+            write!(digest, "{byte:02x}").expect("writing into a string cannot fail");
+        }
+        let binding = match self.binding {
+            CatalogueBackupBinding::TenantAndSchema => "tenant_schema",
+            CatalogueBackupBinding::NativeStorageIdentity => "native_storage_identity",
+        };
+        format!(
+            r#"{{"format":"horizon.catalogue-backup.v1","bytes":"{}","sha256":"{digest}","binding":"{binding}","observation":"visible_only"}}"#,
+            pin.bytes
+        ) + "\n"
+    }
 }
 
 fn file_identity(md: &Metadata) -> (u64, u64, u64, i64, i64) {

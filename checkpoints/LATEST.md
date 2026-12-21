@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-322
+# Current checkpoint: HZ-323
 
-See [HZ-322](HZ-322.md): catalogue backup readback reports legacy
-tenant/schema scope separately from native storage identity.
+See [HZ-323](HZ-323.md): strict catalogue backup readback can emit
+a versioned JSON observation without authorizing any restore.

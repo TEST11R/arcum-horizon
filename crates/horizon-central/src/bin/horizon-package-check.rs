@@ -305,14 +305,14 @@ fn application_submission_config(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool) -> ExitCode {
+fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool, json: bool) -> ExitCode {
     use horizon_central::{
         backup_preflight::CatalogueBackupBinding, operator_plan::TrustedOperatorPlan,
     };
     use std::path::Path;
     let [plan, expected] = args else {
         eprintln!(
-            "usage: horizon-package-check --catalogue-backup-check[-identity] PLAN BACKUP_PIN"
+            "usage: horizon-package-check --catalogue-backup-check[-identity[-json]] PLAN BACKUP_PIN"
         );
         return ExitCode::from(2);
     };
@@ -324,6 +324,10 @@ fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool) -> Exit
         }
     }) {
         Ok(verified) => {
+            if json {
+                print!("{}", verified.json_line());
+                return ExitCode::SUCCESS;
+            }
             let pin = verified.pin();
             print!(
                 "CATALOGUE_BACKUP_PREFLIGHT_ONLY bytes={} sha256=",
@@ -350,13 +354,19 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|arg| arg == "--catalogue-backup-check")
     {
-        return catalogue_backup(&args[1..], false);
+        return catalogue_backup(&args[1..], false, false);
     }
     if args
         .first()
         .is_some_and(|arg| arg == "--catalogue-backup-check-identity")
     {
-        return catalogue_backup(&args[1..], true);
+        return catalogue_backup(&args[1..], true, false);
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--catalogue-backup-check-identity-json")
+    {
+        return catalogue_backup(&args[1..], true, true);
     }
     if args
         .first()

@@ -1291,6 +1291,18 @@ mod tests {
         let weaker = verify_catalogue_backup_while_held(&held, &legacy).unwrap();
         assert_eq!(weaker.pin(), strict.pin());
         assert_eq!(weaker.binding(), CatalogueBackupBinding::TenantAndSchema);
+        let expected_report = |binding| {
+            format!(
+                r#"{{"format":"horizon.catalogue-backup.v1","bytes":"{}","sha256":"{digest}","binding":"{binding}","observation":"visible_only"}}"#,
+                bytes.len()
+            ) + "\n"
+        };
+        assert_eq!(
+            strict.json_line(),
+            expected_report("native_storage_identity")
+        );
+        assert_eq!(weaker.json_line(), expected_report("tenant_schema"));
+
         let wrong_bytes = plan.replace(&digest, &"09".repeat(32));
         let wrong_bytes =
             crate::backup_preflight::BackupExpectation::read(wrong_bytes.as_bytes()).unwrap();
