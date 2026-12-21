@@ -127,6 +127,10 @@ impl BackupExpectation {
         })
     }
 
+    pub(crate) fn has_storage_identity(&self) -> bool {
+        self.storage_identity.is_some()
+    }
+
     pub(crate) fn matches_source(
         &self,
         source: &crate::deployment::OfflineCatalogueWitness,
@@ -198,6 +202,27 @@ mod tests {
         use horizon_core::catalogue::Name;
         let text = format!("HZBACK1\nmanifest_sha256={}\ntenant=lab\nlayout=classic\ntable_id=7\nschema_revision=4\nbackup=/srv/catalogue.native\nbackup_bytes=9\nbackup_sha256={}\n", "01".repeat(32), "02".repeat(32));
         let exact = BackupExpectation::read(text.as_bytes()).unwrap();
+        assert!(!exact.has_storage_identity());
+        let native = text.replace("HZBACK1", "HZBACK2").replace(
+            "backup=/srv/",
+            &format!(
+                "source_building={}\nsource_flat={}\nsource_epoch=8\nbackup=/srv/",
+                "11".repeat(16),
+                "22".repeat(16)
+            ),
+        );
+        assert!(BackupExpectation::read(native.as_bytes())
+            .unwrap()
+            .has_storage_identity());
+        assert!(matches!(
+            BackupExpectation::read(
+                native
+                    .replace("source_epoch=8", "source_epoch=0")
+                    .as_bytes()
+            ),
+            Err(Error::InvalidPin)
+        ));
+
         let mut observed = OfflineCatalogueWitness {
             tenant: Name::parse("lab").unwrap(),
             schema: exact.schema,

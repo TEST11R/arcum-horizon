@@ -305,16 +305,22 @@ fn application_submission_config(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn catalogue_backup(args: &[std::ffi::OsString]) -> ExitCode {
+fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool) -> ExitCode {
     use horizon_central::operator_plan::TrustedOperatorPlan;
     use std::path::Path;
     let [plan, expected] = args else {
-        eprintln!("usage: horizon-package-check --catalogue-backup-check PLAN BACKUP_PIN");
+        eprintln!(
+            "usage: horizon-package-check --catalogue-backup-check[-identity] PLAN BACKUP_PIN"
+        );
         return ExitCode::from(2);
     };
-    match TrustedOperatorPlan::open(Path::new(plan))
-        .and_then(|plan| plan.backup_preflight(Path::new(expected)))
-    {
+    match TrustedOperatorPlan::open(Path::new(plan)).and_then(|plan| {
+        if require_identity {
+            plan.identity_bound_backup_preflight(Path::new(expected))
+        } else {
+            plan.backup_preflight(Path::new(expected))
+        }
+    }) {
         Ok(verified) => {
             let pin = verified.pin();
             print!(
@@ -322,6 +328,9 @@ fn catalogue_backup(args: &[std::ffi::OsString]) -> ExitCode {
                 pin.bytes
             );
             print_digest(pin.sha256);
+            if require_identity {
+                print!(" binding=storage_identity");
+            }
             println!("; NO RESTORE, STARTUP OR ROW TEST");
             ExitCode::SUCCESS
         }
@@ -339,7 +348,13 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|arg| arg == "--catalogue-backup-check")
     {
-        return catalogue_backup(&args[1..]);
+        return catalogue_backup(&args[1..], false);
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--catalogue-backup-check-identity")
+    {
+        return catalogue_backup(&args[1..], true);
     }
     if args
         .first()

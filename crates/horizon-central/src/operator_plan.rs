@@ -463,9 +463,30 @@ impl TrustedOperatorPlan {
         &self,
         pin_path: &Path,
     ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+        self.backup_preflight_with_scope(pin_path, false)
+    }
+
+    /// Require the independent backup pin to bind native storage identity
+    /// and epoch. Legacy tenant/schema-only pins cannot pass this check.
+    /// A successful result is still an observation, not restore authority.
+    pub fn identity_bound_backup_preflight(
+        &self,
+        pin_path: &Path,
+    ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+        self.backup_preflight_with_scope(pin_path, true)
+    }
+
+    fn backup_preflight_with_scope(
+        &self,
+        pin_path: &Path,
+        require_identity: bool,
+    ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
         use crate::backup_preflight::{verify_private_backup, BackupExpectation};
         let file = crate::components::open_controlled(pin_path).map_err(TrustedPlanError::Io)?;
         let expected = BackupExpectation::read(file).map_err(TrustedPlanError::Backup)?;
+        if require_identity && !expected.has_storage_identity() {
+            return Err(TrustedPlanError::BackupScope);
+        }
         let membership = self.0.layout == NativeCatalogueLayout::Membership;
         if expected.tenant != self.0.tenant
             || expected.manifest != self.0.manifest_digest

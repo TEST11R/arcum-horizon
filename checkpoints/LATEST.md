@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-318
+# Current checkpoint: HZ-319
 
-See [HZ-318](HZ-318.md): an independent reader verified the exact
-maximum-width sequence in package-check JSON.
+See [HZ-319](HZ-319.md): catalogue backup preflight can require an
+independent pin for exact native storage identity and epoch.
