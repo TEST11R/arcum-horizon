@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-314
+# Current checkpoint: HZ-315
 
-See [HZ-314](HZ-314.md): two clean offline builds produced six identical
-optimized unsigned Central tools. Signed packages and live V2 remain open.
+See [HZ-315](HZ-315.md): package readback distinguishes two sandbox
+preparations of the same release, with no selection or activation.

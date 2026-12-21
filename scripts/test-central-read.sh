@@ -127,6 +127,9 @@ cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin
 HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/debug/horizon-release-sandbox" \
     cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
     --ignored --exact release_transition::tests::fresh_cli_distinguishes_selector_fault_visibility
+HZ_PREPARATION_CHECK_BIN="$CARGO_TARGET_DIR/debug/horizon-package-check" \
+    cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
+    --exact release_staging::tests::stages_matching_signed_bytes_without_activation_and_refuses_wrong_pin
 
 # Exercise the real executable. Invalid credentials must fail before any connection.
 status=0
@@ -440,6 +443,9 @@ CHECK_RELEASE_PATHS
     HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/release/horizon-release-sandbox" \
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
         --ignored --exact release_transition::tests::fresh_cli_distinguishes_selector_fault_visibility
+    HZ_PREPARATION_CHECK_BIN="$CARGO_TARGET_DIR/release/horizon-package-check" \
+        cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
+        --exact release_staging::tests::stages_matching_signed_bytes_without_activation_and_refuses_wrong_pin
     echo "HZ-CENTRAL-OFFLINE-RELEASE-PASS (unsigned local diagnostics; no service)"
 fi
 if [ "$offline" = yes ]; then
