@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-293
+# Current checkpoint: HZ-294
 
-See [HZ-293](HZ-293.md): withdrawal of provider qualification cancels old
-local work, releases its reservations, and refuses stale health evidence.
+See [HZ-294](HZ-294.md): require the zonal placement to match both before
+and after reading the independently observed installed host.

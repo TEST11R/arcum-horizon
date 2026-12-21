@@ -26,13 +26,31 @@ impl HostPin<'_> {
         placement: Option<(&Zone, NonZeroU64)>,
         installed_native_host: Option<&str>,
     ) -> Result<(), Mismatch> {
-        let (observed, revision) = placement.ok_or(Mismatch::InactivePlacement)?;
-        if observed != self.zone || revision != self.placement_revision {
-            return Err(Mismatch::PlacementChanged);
-        }
+        self.compare_placement(placement)?;
         let host = installed_native_host.ok_or(Mismatch::HostUnobserved)?;
         if host.is_empty() || host != self.native_host_id {
             return Err(Mismatch::HostChanged);
+        }
+        Ok(())
+    }
+    /// Check placement before and after asking the separate host reader.
+    /// Readers must provide fresh observations; this is not a lease and
+    /// does not authorize use after either source changes again.
+    pub fn observe<'zone, 'host>(
+        &self,
+        mut placement: impl FnMut() -> Option<(&'zone Zone, NonZeroU64)>,
+        host: impl FnOnce() -> Option<&'host str>,
+    ) -> Result<(), Mismatch> {
+        let before = placement();
+        self.compare_placement(before)?;
+        self.compare(before, host())?;
+        self.compare_placement(placement())
+    }
+
+    fn compare_placement(&self, placement: Option<(&Zone, NonZeroU64)>) -> Result<(), Mismatch> {
+        let (observed, revision) = placement.ok_or(Mismatch::InactivePlacement)?;
+        if observed != self.zone || revision != self.placement_revision {
+            return Err(Mismatch::PlacementChanged);
         }
         Ok(())
     }

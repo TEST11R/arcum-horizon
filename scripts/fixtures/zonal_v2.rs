@@ -170,6 +170,38 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     pin.compare(Some((&zone, revision)), Some(native.as_str()))
         .unwrap();
 
+    let placement = Cell::new(Some((&zone, revision)));
+    assert_eq!(
+        pin.observe(
+            || placement.get(),
+            || {
+                placement.set(None);
+                Some(native.as_str())
+            }
+        ),
+        Err(Mismatch::InactivePlacement)
+    );
+    assert_eq!(
+        pin.observe(
+            || placement.get(),
+            || panic!("unplaced zone must not read its host")
+        ),
+        Err(Mismatch::InactivePlacement)
+    );
+    placement.set(Some((&zone, revision)));
+    assert_eq!(
+        pin.observe(
+            || placement.get(),
+            || {
+                placement.set(Some((&other_zone, revision)));
+                Some(native.as_str())
+            }
+        ),
+        Err(Mismatch::PlacementChanged)
+    );
+    pin.observe(|| Some((&zone, revision)), || Some(native.as_str()))
+        .unwrap();
+
     let config = b"mini-horizon-host/1\ncpu_slots=1\nmemory_bytes=1048576\nstorage_bytes=1048576\n";
     let native_host = HostStartupConfig::read(config.as_slice())
         .unwrap()
