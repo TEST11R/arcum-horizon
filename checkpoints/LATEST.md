@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-300
+# Current checkpoint: HZ-301
 
-See [HZ-300](HZ-300.md): the built sandbox selector requires installed-slot
-verification and independent signer pins; shortcuts exist only in tests.
+See [HZ-301](HZ-301.md): public selector inspection refuses a valid
+record held under a detached sandbox directory.

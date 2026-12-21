@@ -273,6 +273,13 @@ impl SandboxSelector {
     }
 
     pub fn inspect(&self) -> Result<Selection, SelectorError> {
+        self.require_original_directory()?;
+        let record = self.read_held_record()?;
+        self.require_original_directory()?;
+        Ok(record)
+    }
+
+    fn read_held_record(&self) -> Result<Selection, SelectorError> {
         use rustix::fs::{openat, Mode, OFlags};
         use std::os::unix::fs::MetadataExt;
         let file = std::fs::File::from(
@@ -574,6 +581,34 @@ mod tests {
         ));
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(&retired).unwrap().count(), 0);
+        drop(selector);
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn inspect_does_not_report_a_valid_record_from_a_detached_root() {
+        use std::os::unix::fs::DirBuilderExt;
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let parent = std::env::temp_dir().join(format!("hz-selector-read-detached-{id:032x}"));
+        let active = parent.join("active");
+        let detached = parent.join("detached");
+        let mut dirs = std::fs::DirBuilder::new();
+        dirs.mode(0o700);
+        dirs.create(&parent).unwrap();
+        dirs.create(&active).unwrap();
+        let mut selector = SandboxSelector::open(&active).unwrap();
+        let expected = selector.initialize(&signed(1, 7, 2)).unwrap();
+        assert_eq!(selector.inspect().unwrap(), expected);
+        std::fs::rename(&active, &detached).unwrap();
+        dirs.create(&active).unwrap();
+
+        assert_eq!(selector.read_held_record().unwrap(), expected);
+        assert!(matches!(
+            selector.inspect(),
+            Err(SelectorError::Policy(SelectionError::Stale))
+        ));
+        assert!(!active.join(SELECTOR_NAME).exists());
+        assert!(detached.join(SELECTOR_NAME).exists());
         drop(selector);
         std::fs::remove_dir_all(parent).unwrap();
     }
