@@ -52,12 +52,27 @@ if [ -n "${SENTINEL_PACKAGE_BIN:-}" ]; then
     standalone_sentinel="$work/sentinel-package"
     stage_package Sentinel "$SENTINEL_PACKAGE_BIN" "${SENTINEL_PACKAGE_SHA256:-}" "$standalone_sentinel"
 fi
+check_distinct_role_copies() {
+    left=$1 right=$2 roles=$3
+    [ -n "$left" ] && [ -n "$right" ] || return 0
+    status=0
+    cmp -s -- "$left" "$right" || status=$?
+    case "$status" in
+        0) echo "$roles must be distinct package bytes; no fixture started" >&2; exit 2 ;;
+        1) return 0 ;;
+        *) echo "Could not compare $roles package copies; no fixture started" >&2; exit 2 ;;
+    esac
+}
+check_distinct_role_copies "$engine" "$auth_package" 'SSDB and Auth'
+check_distinct_role_copies "$engine" "$standalone_sentinel" 'SSDB and Sentinel'
+check_distinct_role_copies "$auth_package" "$standalone_sentinel" 'Auth and Sentinel'
 if [ "$package_only" = yes ]; then
     [ -n "$engine" ] && [ -n "$auth_package" ] ||
         { echo "package preflight requires both pinned SSDB and Auth executables" >&2; exit 2; }
     echo 'PRIVATE PACKAGE COPIES MATCH SHA-256 PINS; SIGNATURE AND SERVICE NOT CHECKED'
     exit 0
 fi
+python3 "$root/scripts/fixtures/package-preflight-roles.py" "$root/scripts/test-central-read.sh"
 ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
 case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$ssdb" "$work/verified"

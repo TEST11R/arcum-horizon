@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-279
+# Current checkpoint: HZ-280
 
-See [HZ-279](HZ-279.md): the sandbox CLI preserves the release high
-water across rollback and still permits a genuinely newer release.
-Live release qualification remains open.
+See [HZ-280](HZ-280.md): local package preflight requires different
+bytes for SSDB, Auth and Sentinel. Signed package custody and real
+service startup remain unqualified.
