@@ -618,6 +618,27 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     else {
         panic!("the original install must hold the slot");
     };
+    let wrong_revision = old_install.deployment_revision.checked_add(1).unwrap();
+    assert!(
+        runtime
+            .replace_client_with_receipt(second.clone(), b"second-app-synthetic", wrong_revision)
+            .is_err()
+    );
+    assert!(
+        runtime
+            .replace_client_with_receipt(
+                second.clone(),
+                b"terminal-synthetic",
+                old_install.deployment_revision
+            )
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert!(
+        runtime
+            .client_for_pinned_deployment(&second, b"second-app-synthetic", &old_install)
+            .is_ok()
+    );
     let (new_install, cutover) = runtime
         .replace_client_with_receipt(
             second.clone(),
@@ -665,6 +686,16 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     else {
         panic!("a freshly pinned install must admit fresh work");
     };
+    assert!(
+        runtime
+            .retire_client(
+                &second,
+                b"second-app-synthetic",
+                old_install.deployment_revision
+            )
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 1);
     assert_eq!(
         runtime.finish_native_for_resource(
             &second,

@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-298
+# Current checkpoint: HZ-299
 
-See [HZ-298](HZ-298.md): the zonal fixture refuses the old deployment
-pin even when the replacement uses the identical manifest.
+See [HZ-299](HZ-299.md): rejected replacement or retirement attempts do
+not alter current deployment custody or release active work.
