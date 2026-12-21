@@ -146,5 +146,14 @@ fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
     .contains("generation=3"));
     assert!(success(cli("inspect", root, &signer, &[]))
         .contains(&format!("manifest={first} generation=3")));
+    let rolled_back = fs::read(&selected).unwrap();
+    // A previously selected sequence stays below the independent high-water
+    // rule after rollback, even with the correct current selector generation.
+    refused(cli("select", root, &signer, &["8", &next, "3"]));
+    assert_eq!(fs::read(&selected).unwrap(), rolled_back);
+    let later = place(9, 5);
+    assert!(success(cli("select", root, &signer, &["9", &later, "3"])).contains("generation=4"));
+    assert!(success(cli("inspect", root, &signer, &[]))
+        .contains(&format!("manifest={later} generation=4")));
     assert!(!root.join("current").exists());
 }
