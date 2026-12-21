@@ -2,13 +2,24 @@
 # Verify combined Rust clients at their pinned revisions, without an engine listener.
 set -eu
 package_only=no
+build_only=no
 case "$#:${1-}" in
     0:) offline=no; release=no ;;
     1:--offline-only) offline=yes; release=no ;;
     1:--offline-release-only) offline=yes; release=yes ;;
+    1:--build-release-only) offline=yes; release=yes; build_only=yes ;;
     1:--package-preflight-only) offline=yes; release=no; package_only=yes ;;
-    *) echo "usage: $0 [--offline-only|--offline-release-only|--package-preflight-only]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--offline-only|--offline-release-only|--build-release-only|--package-preflight-only]" >&2; exit 2 ;;
 esac
+if [ "$build_only" = yes ]; then
+    case "${CARGO_TARGET_DIR:-}" in
+        /*) ;;
+        *) echo "build-only requires an absolute CARGO_TARGET_DIR" >&2; exit 2 ;;
+    esac
+    if [ -n "${SSDB_BIN:-}${AUTH_PACKAGE_BIN:-}${SENTINEL_PACKAGE_BIN:-}" ]; then
+        echo "build-only accepts pinned sources, not service binaries" >&2; exit 2
+    fi
+fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 engine=
 auth_package=
@@ -81,7 +92,9 @@ if [ "$package_only" = yes ]; then
     echo 'PRIVATE PACKAGE COPIES MATCH SHA-256 PINS; SIGNATURE AND SERVICE NOT CHECKED'
     exit 0
 fi
-python3 "$root/scripts/fixtures/package-preflight-roles.py" "$root/scripts/test-central-read.sh"
+if [ "$build_only" = no ]; then
+    python3 "$root/scripts/fixtures/package-preflight-roles.py" "$root/scripts/test-central-read.sh"
+fi
 ssdb=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
 case "$ssdb$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$ssdb" "$work/verified"
@@ -121,6 +134,39 @@ lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid
 (work/'Cargo.lock').write_text(lock)
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
+release_tools() {
+    # Pin the staged sources in artifact metadata without activation.
+    remap_flags=$(printf '%s\037%s' "--remap-path-prefix=$work=/horizon/verified" "--remap-path-prefix=$root=/horizon/source")
+    args=
+    for tool do
+        args="$args --bin $tool"
+    done
+    # All tool names are fixed by this script.
+    # shellcheck disable=SC2086
+    CARGO_ENCODED_RUSTFLAGS="$remap_flags" cargo build --manifest-path "$work/Cargo.toml" --locked --offline --release $args
+    for tool do
+        binary="$CARGO_TARGET_DIR/release/$tool"
+        [ -f "$binary" ] && [ -x "$binary" ]
+        hash=$(sha256sum "$binary")
+        printf 'LOCAL-RELEASE-BINARY %s %s\n' "$tool" "${hash%% *}"
+    done
+    python3 - "$CARGO_TARGET_DIR/release" "$work" "$root" "$@" <<'CHECK_RELEASE_PATHS'
+from pathlib import Path
+import sys
+release = Path(sys.argv[1])
+markers = [value.encode() + b"/" for value in sys.argv[2:4]]
+for name in sys.argv[4:]:
+    if any(marker in (release / name).read_bytes() for marker in markers):
+        raise SystemExit(f"Unmapped source path in {name}")
+print("HZ-RELEASE-SOURCE-PATHS-REMAPPED")
+CHECK_RELEASE_PATHS
+}
+if [ "$build_only" = yes ]; then
+    release_tools horizon-package-check horizon-catalogue horizon-commission \
+        horizon-release-sandbox horizon-intent-prepare horizon-intent-reconcile horizon-signing-payload
+    echo "HZ-CENTRAL-RELEASE-BUILT (unsigned local tools; qualification not run)"
+    exit 0
+fi
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
 cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --bin horizon-intent-prepare --bin horizon-intent-reconcile --locked --offline
 # Start a fresh official CLI only after the test-only writer process exits.
@@ -414,32 +460,8 @@ fi
 cargo clippy --manifest-path "$work/Cargo.toml" --all-targets --locked --offline -- -D warnings
 cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --offline
 if [ "$release" = yes ]; then
-    # Build the six diagnostics from the same verified source/lock used above.
-    # This is not installation, qualification or a signed release.
-    # Keep checkout and per-run staging paths out of release debug metadata.
-    remap_flags=$(printf '%s\037%s' "--remap-path-prefix=$work=/horizon/verified" "--remap-path-prefix=$root=/horizon/source")
-    CARGO_ENCODED_RUSTFLAGS="$remap_flags" \
-    cargo build --manifest-path "$work/Cargo.toml" --locked --offline --release \
-        --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission \
-        --bin horizon-release-sandbox --bin horizon-intent-prepare --bin horizon-intent-reconcile
-    for tool in horizon-package-check horizon-catalogue horizon-commission horizon-release-sandbox horizon-intent-prepare horizon-intent-reconcile; do
-        binary="$CARGO_TARGET_DIR/release/$tool"
-        [ -f "$binary" ] && [ -x "$binary" ]
-        hash=$(sha256sum "$binary")
-        printf 'LOCAL-RELEASE-BINARY %s %s\n' "$tool" "${hash%% *}"
-    done
-    python3 - "$CARGO_TARGET_DIR/release" "$work" "$root" <<'CHECK_RELEASE_PATHS'
-from pathlib import Path
-import sys
-release = Path(sys.argv[1])
-markers = [value.encode() + b"/" for value in sys.argv[2:]]
-for name in ("horizon-package-check", "horizon-catalogue", "horizon-commission",
-             "horizon-release-sandbox", "horizon-intent-prepare", "horizon-intent-reconcile"):
-    data = (release / name).read_bytes()
-    if any(marker in data for marker in markers):
-        raise SystemExit(f"Unmapped source path in {name}")
-print("HZ-RELEASE-SOURCE-PATHS-REMAPPED")
-CHECK_RELEASE_PATHS
+    release_tools horizon-package-check horizon-catalogue horizon-commission \
+        horizon-release-sandbox horizon-intent-prepare horizon-intent-reconcile
     # Exercise fresh-process recovery through the actual optimized inspector,
     # not just the debug CLI. The writer remains a test-only process.
     HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/release/horizon-release-sandbox" \
