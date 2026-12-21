@@ -491,6 +491,15 @@ impl SandboxSelector {
     }
 
     fn write(&self, next: Selection, first: bool) -> Result<Selection, SelectorError> {
+        self.write_with_parent_sync(next, first, std::fs::File::sync_all)
+    }
+
+    fn write_with_parent_sync(
+        &self,
+        next: Selection,
+        first: bool,
+        sync_parent: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+    ) -> Result<Selection, SelectorError> {
         use rustix::fs::{
             openat, renameat, renameat_with, unlinkat, AtFlags, Mode, OFlags, RenameFlags,
         };
@@ -529,7 +538,7 @@ impl SandboxSelector {
             let _ = unlinkat(&self.root, &temp, AtFlags::empty());
             return Err(SelectorError::Io(error));
         }
-        self.root.sync_all().map_err(SelectorError::SyncUnknown)?;
+        sync_parent(&self.root).map_err(SelectorError::SyncUnknown)?;
         self.require_original_directory()
             .map_err(|_| SelectorError::ObservationUnknown)?;
         Ok(next)
@@ -584,6 +593,37 @@ mod tests {
         }
         .encode();
         assert_eq!(Selection::parse(&inconsistent), Err(SelectionError::Record));
+    }
+
+    #[test]
+    fn selector_reports_unknown_when_parent_sync_fails_after_rename() {
+        use std::os::unix::fs::DirBuilderExt;
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-selector-sync-{id:032x}"));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        let first = signed(7, 11, 2);
+        let previous = selector.initialize(&first).unwrap();
+        let next = signed(8, 11, 3);
+        let upgrade = compare(&first, &next, None).unwrap();
+        let expected = previous.advance(1, &upgrade).unwrap();
+
+        let outcome = selector.write_with_parent_sync(expected, false, |_| {
+            assert_eq!(selector.inspect().unwrap(), expected);
+            Err(std::io::Error::other("synthetic directory sync failure"))
+        });
+        assert!(matches!(outcome, Err(SelectorError::SyncUnknown(_))));
+        assert_eq!(selector.inspect().unwrap(), expected);
+        assert!(matches!(
+            selector.select(1, &upgrade),
+            Err(SelectorError::Policy(SelectionError::Stale))
+        ));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        drop(selector);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-306
+# Current checkpoint: HZ-307
 
-See [HZ-306](HZ-306.md): preview a pinned sandbox rollback using the
-same transition checks as the write, without changing selection.
+See [HZ-307](HZ-307.md): a directory sync error can leave the next
+sandbox selection visible; do not treat it as a failed write or replay.
