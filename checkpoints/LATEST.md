@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-285
+# Current checkpoint: HZ-286
 
-See [HZ-285](HZ-285.md): stock SSDB restore refuses an old archive
-after restoring to a new epoch, even at the same logical identity
-and generation.
+See [HZ-286](HZ-286.md): two successive stock backup/restore/reconnect
+cycles retained native data and indexes while rotating enrollment
+and storage custody in a disposable fixture.

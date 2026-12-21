@@ -278,6 +278,31 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     )
     .unwrap();
 
+    // Independently reconnect the second restore, then prove its actual
+    // records and indexes are still the expected generation and scope.
+    reconnect(&db, "zones-current-epoch", "zones-second-copy").unwrap();
+    let second = load_app(&db, "zones-second-copy").unwrap();
+    let second_scope = second.data_scope(&engine).unwrap();
+    let second_key = secret_key(&second.dir(&db).join("flat.key")).unwrap();
+    assert_eq!(second_scope.identity, scope.identity);
+    assert_eq!(second_scope.epoch.get(), rotated_scope.epoch.get() + 1);
+    assert_ne!(second.principal, rotated.principal);
+    assert!(TableTransaction::open(second.flat_dir(&db), second_scope, &rotated_key).is_err());
+    let second_tx =
+        TableTransaction::open(second.flat_dir(&db), second_scope, &second_key).unwrap();
+    let second_row = second_tx.get(table, row).unwrap().unwrap();
+    assert_eq!(second_row.values, retired);
+    assert_eq!(second_row.version, retirement);
+    second_tx.verify_indexes(table).unwrap();
+    drop(second_tx);
+    assert_eq!(
+        Rack::open_scoped(second.flat_dir(&db), second_scope, &second_key)
+            .unwrap()
+            .generation(),
+        baseline_generation
+    );
+    assert_eq!(rotated_state(), baseline_generation);
+
     // The stock deployment path selects the *current* source point,
     // unlike the explicit recovery point passed to the storage API.
     let post_backup = nonzero(103).unwrap();
