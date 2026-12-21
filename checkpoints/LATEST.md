@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-328
+# Current checkpoint: HZ-329
 
-See [HZ-328](HZ-328.md): timed V2 metadata must still be fresh
-after the final placement observation.
+See [HZ-329](HZ-329.md): exact source built six optimized Central
+tools from an empty target directory, and ran the rebuilt inspectors.
