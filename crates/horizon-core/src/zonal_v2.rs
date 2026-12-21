@@ -2,12 +2,19 @@
 //! metadata decision never supplies app identity, an operation grant, or a route.
 
 use crate::catalogue::Zone;
-use std::num::NonZeroU64;
+use std::{num::NonZeroU64, time::Duration};
 
 pub struct HostPin<'a> {
     pub zone: &'a Zone,
     pub placement_revision: NonZeroU64,
     pub native_host_id: &'a str,
+}
+
+/// The trusted reader supplies its own observation time, not a value
+/// reported by the host under inspection.
+pub struct TimedHostObservation<'a> {
+    pub native_host_id: &'a str,
+    pub observed_at: Duration,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -16,6 +23,7 @@ pub enum Mismatch {
     PlacementChanged,
     HostUnobserved,
     HostChanged,
+    HostOutsideWindow,
 }
 
 impl HostPin<'_> {
@@ -60,6 +68,34 @@ impl HostPin<'_> {
             let observed = placement();
             self.compare_placement(observed)?;
             self.compare(observed, host())?;
+        }
+        self.compare_placement(placement())
+    }
+
+    /// Check the same pins and also bound each readback's age with the
+    /// reader's clock domain. A future observation or backward sample
+    /// cannot qualify. This does not establish service readiness.
+    pub fn observe_confirmed_fresh<'zone, 'host>(
+        &self,
+        mut placement: impl FnMut() -> Option<(&'zone Zone, NonZeroU64)>,
+        mut host: impl FnMut() -> Option<TimedHostObservation<'host>>,
+        mut clock: impl FnMut() -> Duration,
+        max_age: Duration,
+    ) -> Result<(), Mismatch> {
+        let mut last = None;
+        for _ in 0..2 {
+            let zone = placement();
+            self.compare_placement(zone)?;
+            let observation = host().ok_or(Mismatch::HostUnobserved)?;
+            self.compare(zone, Some(observation.native_host_id))?;
+            if last.is_some_and(|at| observation.observed_at < at)
+                || clock()
+                    .checked_sub(observation.observed_at)
+                    .is_none_or(|age| age > max_age)
+            {
+                return Err(Mismatch::HostOutsideWindow);
+            }
+            last = Some(observation.observed_at);
         }
         self.compare_placement(placement())
     }

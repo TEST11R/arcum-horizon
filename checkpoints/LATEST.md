@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-326
+# Current checkpoint: HZ-327
 
-See [HZ-326](HZ-326.md): confirm independent placement and installed
-V2 host observations without treating them as an operation grant.
+See [HZ-327](HZ-327.md): confirmed V2 host readbacks can enforce
+an independent freshness bound without granting operations.

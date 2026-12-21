@@ -2,7 +2,7 @@
 //! and observation sources below are inert fixtures, not deployment adapters.
 
 use horizon_core::catalogue::{Name, Zone, ZoneKey};
-use horizon_core::zonal_v2::{HostPin, Mismatch};
+use horizon_core::zonal_v2::{HostPin, Mismatch, TimedHostObservation};
 use mini_horizon_v2::bindings::{
     BindRequest, BindingError, OperationAuthority, ProviderState, ResourceScope, Scope,
 };
@@ -239,6 +239,31 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         pin.observe_confirmed(|| placement_reads.next().unwrap(), || Some(native.as_str())),
         Err(Mismatch::PlacementChanged)
     );
+
+    use std::time::Duration;
+    let d = Duration::from_secs;
+    let check_fresh = |times: [Duration; 2]| {
+        let mut readback = times.into_iter();
+        pin.observe_confirmed_fresh(
+            || Some((&zone, revision)),
+            || {
+                Some(TimedHostObservation {
+                    native_host_id: native.as_str(),
+                    observed_at: readback.next().unwrap(),
+                })
+            },
+            || d(100),
+            d(5),
+        )
+    };
+    assert_eq!(check_fresh([d(95), d(100)]), Ok(()));
+    for times in [
+        [d(95) - Duration::from_nanos(1), d(99)],
+        [d(96), d(101)],
+        [d(99), d(98)],
+    ] {
+        assert_eq!(check_fresh(times), Err(Mismatch::HostOutsideWindow));
+    }
 
     let config = b"mini-horizon-host/1\ncpu_slots=1\nmemory_bytes=1048576\nstorage_bytes=1048576\n";
     let native_host = HostStartupConfig::read(config.as_slice())
