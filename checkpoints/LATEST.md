@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-316
+# Current checkpoint: HZ-317
 
-See [HZ-316](HZ-316.md): the checker reports verified preparation facts
-and refuses incomplete copies without touching intact ones.
+See [HZ-317](HZ-317.md): the package checker can now emit a machine-readable
+observation of a verified sandbox preparation without activating it.

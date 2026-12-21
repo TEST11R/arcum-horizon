@@ -805,9 +805,9 @@ mod tests {
                 .unwrap();
             let key_hex = hex(signer);
             let digest_hex = hex(&exact);
-            let run = |candidate: &str, digest: &str| {
+            let run = |mode: &str, candidate: &str, digest: &str| {
                 std::process::Command::new(&checker)
-                    .arg("--sandbox-preparation-check")
+                    .arg(mode)
                     .arg(&root)
                     .args([candidate, "3", &key_hex, digest])
                     .output()
@@ -816,21 +816,35 @@ mod tests {
             let first_id = format!("{id:032x}");
             assert_ne!(first_id, second_id);
             for candidate in [first_id.as_str(), second_id] {
-                let checked = run(candidate, &digest_hex);
+                let checked = run("--sandbox-preparation-check", candidate, &digest_hex);
                 assert_eq!(checked.status.code(), Some(0));
                 assert!(checked.stderr.is_empty());
                 assert_eq!(checked.stdout, format!(
                     "SANDBOX_PREPARATION_VISIBLE sequence=3 manifest_sha256={digest_hex} preparation_id={candidate}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM\n"
                 ).as_bytes());
+                let json = run("--sandbox-preparation-check-json", candidate, &digest_hex);
+                assert_eq!(json.status.code(), Some(0));
+                assert!(json.stderr.is_empty());
+                assert_eq!(json.stdout, format!(
+                    "{{\"format\":\"horizon.sandbox-preparation.v1\",\"sequence\":\"3\",\"manifest_sha256\":\"{digest_hex}\",\"preparation_id\":\"{candidate}\",\"observation\":\"visible_only\"}}\n"
+                ).as_bytes());
             }
-            let refused = run(&first_id, &"5a".repeat(32));
+            let refused = run(
+                "--sandbox-preparation-check-json",
+                &first_id,
+                &"5a".repeat(32),
+            );
             assert_eq!(refused.status.code(), Some(1));
             assert!(refused.stdout.is_empty());
             fs::remove_file(second.directory().join("auth.elf")).unwrap();
-            let incomplete = run(second_id, &digest_hex);
+            let incomplete = run("--sandbox-preparation-check-json", second_id, &digest_hex);
             assert_eq!(incomplete.status.code(), Some(1));
             assert!(incomplete.stdout.is_empty());
-            assert!(run(&first_id, &digest_hex).status.success());
+            assert!(
+                run("--sandbox-preparation-check-json", &first_id, &digest_hex)
+                    .status
+                    .success()
+            );
             assert!(!root.join("sandbox-selection.record").exists());
         }
         let extra = installed.directory().join("partial.payload");

@@ -35,11 +35,11 @@ fn sequence_value(seq: &std::ffi::OsString) -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-fn inspect_preparation(args: &[std::ffi::OsString]) -> ExitCode {
+fn inspect_preparation(args: &[std::ffi::OsString], json: bool) -> ExitCode {
     use horizon_central::release_staging::inspect_sandbox_preparation;
     use std::path::Path;
     let usage = || {
-        eprintln!("usage: horizon-package-check --sandbox-preparation-check ROOT ID SEQUENCE KEY MANIFEST_SHA256");
+        eprintln!("usage: horizon-package-check --sandbox-preparation-check[-json] ROOT ID SEQUENCE KEY MANIFEST_SHA256");
         ExitCode::from(2)
     };
     let [root, id, sequence, key, manifest] = args else {
@@ -64,15 +64,30 @@ fn inspect_preparation(args: &[std::ffi::OsString]) -> ExitCode {
     };
     match inspect_sandbox_preparation(Path::new(root), id, &key, sequence, manifest) {
         Ok(verified) => {
-            print!(
-                "SANDBOX_PREPARATION_VISIBLE sequence={} manifest_sha256=",
-                verified.sequence
-            );
-            print_digest(verified.manifest);
-            println!(
-                " preparation_id={:032x}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM",
-                verified.id
-            );
+            if json {
+                // All interpolated values have fixed decimal/hex alphabets.
+                // Keep the sequence as a string to preserve the full u64 in
+                // readers whose JSON numbers are IEEE-754 doubles.
+                print!(
+                    "{{\"format\":\"horizon.sandbox-preparation.v1\",\"sequence\":\"{}\",\"manifest_sha256\":\"",
+                    verified.sequence
+                );
+                print_digest(verified.manifest);
+                println!(
+                    "\",\"preparation_id\":\"{:032x}\",\"observation\":\"visible_only\"}}",
+                    verified.id
+                );
+            } else {
+                print!(
+                    "SANDBOX_PREPARATION_VISIBLE sequence={} manifest_sha256=",
+                    verified.sequence
+                );
+                print_digest(verified.manifest);
+                println!(
+                    " preparation_id={:032x}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM",
+                    verified.id
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(_) => {
@@ -360,7 +375,13 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|arg| arg == "--sandbox-preparation-check")
     {
-        return inspect_preparation(&args[1..]);
+        return inspect_preparation(&args[1..], false);
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--sandbox-preparation-check-json")
+    {
+        return inspect_preparation(&args[1..], true);
     }
     let staging = args.first().is_some_and(|arg| arg == "--staging");
     let Some((key, sequence, paths)) = arguments(&args[usize::from(staging)..]) else {
