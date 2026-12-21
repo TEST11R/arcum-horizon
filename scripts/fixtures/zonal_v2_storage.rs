@@ -116,7 +116,33 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     assert!(!bad.join("flat").exists());
     assert_eq!(source_generation(), baseline_generation);
 
-    restore(&db, name, &artifact, "zones-restore").unwrap();
+    let restored = restore(&db, name, &artifact, "zones-restore").unwrap();
+    let restored_scope = Scope {
+        identity: scope.identity,
+        epoch: nonzero(scope.epoch.get() + 1).unwrap(),
+    };
+    let restored_key = secret_key(&restored.join("flat.key")).unwrap();
+    let marker_id = nonzero(209).unwrap();
+    let destination_only = [
+        Value::Text("tenant-restored|EU9"),
+        Value::Text("zero-restored"),
+        Value::Text("mini-restored"),
+        Value::Integer(1),
+        Value::Boolean(true),
+    ];
+    let mut held_restore =
+        TableTransaction::open(restored.join("flat"), restored_scope, &restored_key).unwrap();
+    held_restore
+        .put(table, marker_id, None, &destination_only)
+        .unwrap();
+    let marker_version = held_restore.commit().unwrap();
+    assert_eq!(
+        restore(&db, name, &artifact, "zones-restore")
+            .unwrap_err()
+            .to_string(),
+        "restore destination already exists"
+    );
+    assert!(open().get(table, marker_id).unwrap().is_none());
     reconnect(&db, "zones-restore", "zones-copy").unwrap();
     let copy = load_app(&db, "zones-copy").unwrap();
     let copy_scope = copy.data_scope(&engine).unwrap();
@@ -135,6 +161,9 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     let row_after = checked.get(table, row).unwrap().unwrap();
     assert_eq!(row_after.values, retired);
     assert_eq!(row_after.version, retirement);
+    let restored_marker = checked.get(table, marker_id).unwrap().unwrap();
+    assert_eq!(restored_marker.values, destination_only);
+    assert_eq!(restored_marker.version, marker_version);
     checked.verify_indexes(table).unwrap();
     drop(checked);
 
