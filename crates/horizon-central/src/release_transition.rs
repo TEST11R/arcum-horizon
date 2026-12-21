@@ -368,10 +368,25 @@ impl SandboxSelector {
         let expected = previous
             .advance(previous.generation, transition)
             .map_err(SelectorError::Policy)?;
-        Ok(match self.observe_selected() {
-            Ok((observed, _)) if observed == expected => SelectionObservation::ExpectedVisible,
-            Ok((observed, _)) if observed == previous => SelectionObservation::PreviousVisible,
-            _ => SelectionObservation::Indeterminate,
+        let observed = match self
+            .require_original_directory()
+            .and_then(|()| self.inspect())
+        {
+            Ok(record) if record == previous || record == expected => record,
+            _ => return Ok(SelectionObservation::Indeterminate),
+        };
+        if self
+            .observe_selected_for(&previous.authority)
+            .map(|(record, _)| record)
+            .ok()
+            != Some(observed)
+        {
+            return Ok(SelectionObservation::Indeterminate);
+        }
+        Ok(if observed == expected {
+            SelectionObservation::ExpectedVisible
+        } else {
+            SelectionObservation::PreviousVisible
         })
     }
 
