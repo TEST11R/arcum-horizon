@@ -310,7 +310,8 @@ impl SandboxSelector {
 
     /// A selector pathname alone is not an installed package. Reopen the
     /// exact slot while the selector's cooperative lock is held.
-    pub fn observe_selected_base(
+    #[cfg(test)]
+    pub(crate) fn observe_selected_base(
         &self,
     ) -> Result<crate::release_staging::SandboxInstalledBase, SelectorError> {
         self.observe_selected().map(|(_, base)| base)
@@ -318,10 +319,12 @@ impl SandboxSelector {
 
     /// Read one selector generation and the exact package it names.
     /// The pair is returned only after rechecking the selected record.
-    pub fn observe_selected(
+    #[cfg(test)]
+    pub(crate) fn observe_selected(
         &self,
     ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
-        self.observe_selected_with_authority(None)
+        let signer = self.inspect()?.authority;
+        self.observe_selected_for(&signer)
     }
 
     /// Require an independent caller pin before resolving the slot. The
@@ -330,21 +333,14 @@ impl SandboxSelector {
         &self,
         signer: &[u8; 32],
     ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
-        self.observe_selected_with_authority(Some(signer))
-    }
-
-    fn observe_selected_with_authority(
-        &self,
-        signer: Option<&[u8; 32]>,
-    ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
         self.require_original_directory()?;
         let selection = self.inspect()?;
-        if signer.is_some_and(|expected| expected != &selection.authority) {
+        if signer != &selection.authority {
             return Err(SelectorError::Policy(SelectionError::Record));
         }
         let base = crate::release_staging::verify_sandbox_slot(
             &self.path,
-            signer.unwrap_or(&selection.authority),
+            signer,
             selection.current_sequence,
             selection.manifest,
         )
@@ -404,7 +400,7 @@ impl SandboxSelector {
         )
         .map_err(SelectorError::Installed)?;
         self.require_original_directory()?;
-        let written = self.initialize(target.release())?;
+        let written = self.write(Selection::initial(target.release()), true)?;
         self.confirm_written(written)
     }
 
@@ -452,11 +448,13 @@ impl SandboxSelector {
         Ok(written)
     }
 
-    pub fn initialize(&mut self, release: &VerifiedRelease) -> Result<Selection, SelectorError> {
+    #[cfg(test)]
+    fn initialize(&mut self, release: &VerifiedRelease) -> Result<Selection, SelectorError> {
         self.write(Selection::initial(release), true)
     }
 
-    pub fn select(
+    #[cfg(test)]
+    fn select(
         &mut self,
         generation: u64,
         transition: &Transition,

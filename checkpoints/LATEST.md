@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-299
+# Current checkpoint: HZ-300
 
-See [HZ-299](HZ-299.md): rejected replacement or retirement attempts do
-not alter current deployment custody or release active work.
+See [HZ-300](HZ-300.md): the built sandbox selector requires installed-slot
+verification and independent signer pins; shortcuts exist only in tests.
