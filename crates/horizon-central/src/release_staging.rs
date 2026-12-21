@@ -741,10 +741,15 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hz-staging-{id:032x}"));
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
         let p = FILES.map(|name| root.join(name));
+        let sequence = u64::MAX;
         let ssdb = b"\x7fELFtest-ssdb";
         let auth = b"\x7fELFtest-auth";
-        let payload =
-            unsigned_manifest(3, Sha256::digest(ssdb).into(), Sha256::digest(auth).into()).unwrap();
+        let payload = unsigned_manifest(
+            sequence,
+            Sha256::digest(ssdb).into(),
+            Sha256::digest(auth).into(),
+        )
+        .unwrap();
         let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
         let signer: &[u8; 32] = key.public_key().as_ref().try_into().unwrap();
         for (f, bytes) in
@@ -764,12 +769,12 @@ mod tests {
             fs::set_permissions(binary, fs::Permissions::from_mode(0o700)).unwrap();
         }
         assert!(matches!(
-            stage_base(paths(&p), &root, signer, 3, [1; 32]),
+            stage_base(paths(&p), &root, signer, sequence, [1; 32]),
             Err(Error::Manifest)
         ));
         assert_eq!(fs::read_dir(&root).unwrap().count(), 4);
         let exact = Sha256::digest(payload).into();
-        let staged = stage_base(paths(&p), &root, signer, 3, exact).unwrap();
+        let staged = stage_base(paths(&p), &root, signer, sequence, exact).unwrap();
         assert_eq!(staged.manifest_digest(), exact);
         for (original, name) in p.iter().zip(FILES) {
             let copy = staged.directory().join(name);
@@ -778,24 +783,25 @@ mod tests {
         }
         assert!(!root.join("current").exists());
         let installed =
-            materialize_sandbox_base(staged.directory(), &root, signer, 3, exact).unwrap();
+            materialize_sandbox_base(staged.directory(), &root, signer, sequence, exact).unwrap();
         assert_eq!(installed.release().manifest_digest(), exact);
         let name = installed.directory().file_name().unwrap().to_str().unwrap();
         let id = u128::from_str_radix(name.strip_prefix("install-").unwrap(), 16).unwrap();
         assert_eq!(
-            inspect_sandbox_preparation(&root, id, signer, 3, exact).unwrap(),
+            inspect_sandbox_preparation(&root, id, signer, sequence, exact).unwrap(),
             SandboxPreparationObservation {
                 id,
-                sequence: 3,
+                sequence,
                 manifest: exact
             }
         );
-        assert!(inspect_sandbox_preparation(&root, id, signer, 3, [9; 32]).is_err());
-        assert!(inspect_sandbox_preparation(&root, id ^ 1, signer, 3, exact).is_err());
+        assert!(inspect_sandbox_preparation(&root, id, signer, sequence, [9; 32]).is_err());
+        assert!(inspect_sandbox_preparation(&root, id ^ 1, signer, sequence, exact).is_err());
         if let Some(checker) = std::env::var_os("HZ_PREPARATION_CHECK_BIN") {
             let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
             let second =
-                materialize_sandbox_base(staged.directory(), &root, signer, 3, exact).unwrap();
+                materialize_sandbox_base(staged.directory(), &root, signer, sequence, exact)
+                    .unwrap();
             let second_id = second
                 .directory()
                 .file_name()
@@ -809,7 +815,7 @@ mod tests {
                 std::process::Command::new(&checker)
                     .arg(mode)
                     .arg(&root)
-                    .args([candidate, "3", &key_hex, digest])
+                    .args([candidate, &sequence.to_string(), &key_hex, digest])
                     .output()
                     .unwrap()
             };
@@ -820,14 +826,48 @@ mod tests {
                 assert_eq!(checked.status.code(), Some(0));
                 assert!(checked.stderr.is_empty());
                 assert_eq!(checked.stdout, format!(
-                    "SANDBOX_PREPARATION_VISIBLE sequence=3 manifest_sha256={digest_hex} preparation_id={candidate}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM\n"
+                    "SANDBOX_PREPARATION_VISIBLE sequence={sequence} manifest_sha256={digest_hex} preparation_id={candidate}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM\n"
                 ).as_bytes());
                 let json = run("--sandbox-preparation-check-json", candidate, &digest_hex);
                 assert_eq!(json.status.code(), Some(0));
                 assert!(json.stderr.is_empty());
                 assert_eq!(json.stdout, format!(
-                    "{{\"format\":\"horizon.sandbox-preparation.v1\",\"sequence\":\"3\",\"manifest_sha256\":\"{digest_hex}\",\"preparation_id\":\"{candidate}\",\"observation\":\"visible_only\"}}\n"
+                    "{{\"format\":\"horizon.sandbox-preparation.v1\",\"sequence\":\"{sequence}\",\"manifest_sha256\":\"{digest_hex}\",\"preparation_id\":\"{candidate}\",\"observation\":\"visible_only\"}}\n"
                 ).as_bytes());
+                // Validate interoperability independently of Rust's format
+                // string. The expected fields come from the fixture pins,
+                // not from any field returned by the checker.
+                use std::process::{Command, Stdio};
+                let mut consumer = Command::new("python3")
+                    .args([
+                        "-c",
+                        r#"
+import json, sys
+expected_id, expected_sequence, expected_digest = sys.argv[1:]
+data = json.load(sys.stdin)
+assert data == {
+    'format': 'horizon.sandbox-preparation.v1',
+    'sequence': expected_sequence,
+    'manifest_sha256': expected_digest,
+    'preparation_id': expected_id,
+    'observation': 'visible_only',
+}
+assert int(data['sequence']) == (1 << 64) - 1
+"#,
+                        candidate,
+                        &sequence.to_string(),
+                        &digest_hex,
+                    ])
+                    .stdin(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                consumer
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(&json.stdout)
+                    .unwrap();
+                assert!(consumer.wait().unwrap().success());
             }
             let refused = run(
                 "--sandbox-preparation-check-json",
@@ -850,7 +890,7 @@ mod tests {
         let extra = installed.directory().join("partial.payload");
         fs::write(&extra, b"unexpected bytes").unwrap();
         assert!(matches!(
-            inspect_sandbox_preparation(&root, id, signer, 3, exact),
+            inspect_sandbox_preparation(&root, id, signer, sequence, exact),
             Err(Error::Manifest)
         ));
         assert_eq!(fs::read(&extra).unwrap(), b"unexpected bytes");
@@ -871,23 +911,28 @@ mod tests {
         );
         fs::remove_file(installed.directory().join("auth.elf")).unwrap();
         assert!(matches!(
-            inspect_sandbox_preparation(&root, id, signer, 3, exact),
+            inspect_sandbox_preparation(&root, id, signer, sequence, exact),
             Err(Error::Manifest)
         ));
         assert!(installed.directory().exists());
         assert!(!root.join("sandbox-selection.record").exists());
-        let attempt =
-            match place_sandbox_slot_and_sync(staged.directory(), &root, signer, 3, exact, |_| {
-                Err(io::Error::other("injected after real rename"))
-            }) {
-                Err(Error::SyncUnknown { attempt, .. }) => attempt,
-                _ => panic!("lost sync observation must be unknown"),
-            };
+        let attempt = match place_sandbox_slot_and_sync(
+            staged.directory(),
+            &root,
+            signer,
+            sequence,
+            exact,
+            |_| Err(io::Error::other("injected after real rename")),
+        ) {
+            Err(Error::SyncUnknown { attempt, .. }) => attempt,
+            _ => panic!("lost sync observation must be unknown"),
+        };
         assert!(observe_sandbox_placement(&root, &attempt).is_ok());
-        let placed = verify_sandbox_slot(&root, signer, 3, exact).unwrap();
+        let placed = verify_sandbox_slot(&root, signer, sequence, exact).unwrap();
         let retired = root.join("first-placement");
         fs::rename(placed.directory(), &retired).unwrap();
-        let placed = place_sandbox_slot(staged.directory(), &root, signer, 3, exact).unwrap();
+        let placed =
+            place_sandbox_slot(staged.directory(), &root, signer, sequence, exact).unwrap();
         assert!(matches!(
             observe_sandbox_placement(&root, &attempt),
             Err(Error::Manifest)
@@ -898,17 +943,24 @@ mod tests {
             sandbox_slot_name(&exact)
         );
         let before = fs::metadata(placed.directory()).unwrap().ino();
-        assert!(place_sandbox_slot(staged.directory(), &root, signer, 3, exact).is_err());
+        assert!(place_sandbox_slot(staged.directory(), &root, signer, sequence, exact).is_err());
         assert_eq!(fs::metadata(placed.directory()).unwrap().ino(), before);
         assert!(!root.join("sandbox-selection.record").exists());
-        assert!(verify_sandbox_slot(&root, signer, 3, exact).is_ok());
+        assert!(verify_sandbox_slot(&root, signer, sequence, exact).is_ok());
         let second_retired = root.join("second-placement");
         fs::rename(placed.directory(), &second_retired).unwrap();
         let auth = root.join(sandbox_slot_name(&exact)).join("auth.elf");
-        match place_sandbox_slot_and_sync(staged.directory(), &root, signer, 3, exact, |parent| {
-            parent.sync_all()?;
-            fs::set_permissions(&auth, fs::Permissions::from_mode(0o700))
-        }) {
+        match place_sandbox_slot_and_sync(
+            staged.directory(),
+            &root,
+            signer,
+            sequence,
+            exact,
+            |parent| {
+                parent.sync_all()?;
+                fs::set_permissions(&auth, fs::Permissions::from_mode(0o700))
+            },
+        ) {
             Err(Error::ObservationUnknown { attempt }) => {
                 assert!(observe_sandbox_placement(&root, &attempt).is_err());
                 fs::set_permissions(&auth, fs::Permissions::from_mode(0o500)).unwrap();
@@ -919,30 +971,30 @@ mod tests {
         let installed_auth = auth;
         fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(
-            verify_sandbox_slot(&root, signer, 3, exact),
+            verify_sandbox_slot(&root, signer, sequence, exact),
             Err(Error::Manifest)
         ));
         fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o500)).unwrap();
-        let received = verify_staged_base(staged.directory(), signer, 3, exact).unwrap();
+        let received = verify_staged_base(staged.directory(), signer, sequence, exact).unwrap();
         assert_eq!(received.manifest_digest(), exact);
         let extra = staged.directory().join("untracked");
         fs::write(&extra, b"untracked staging data").unwrap();
         assert!(matches!(
-            verify_staged_base(staged.directory(), signer, 3, exact),
+            verify_staged_base(staged.directory(), signer, sequence, exact),
             Err(Error::Manifest)
         ));
         fs::remove_file(extra).unwrap();
         let signature_link = root.join("staged-signature-link");
         fs::hard_link(staged.directory().join("base.sig"), &signature_link).unwrap();
         assert!(matches!(
-            verify_staged_base(staged.directory(), signer, 3, exact),
+            verify_staged_base(staged.directory(), signer, sequence, exact),
             Err(Error::Manifest)
         ));
         fs::remove_file(signature_link).unwrap();
-        assert!(verify_staged_base(staged.directory(), signer, 3, exact).is_ok());
+        assert!(verify_staged_base(staged.directory(), signer, sequence, exact).is_ok());
         fs::write(staged.directory().join("auth.elf"), b"\x7fELFchanged").unwrap();
         assert!(matches!(
-            verify_staged_base(staged.directory(), signer, 3, exact),
+            verify_staged_base(staged.directory(), signer, sequence, exact),
             Err(Error::Manifest)
         ));
 
