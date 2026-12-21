@@ -179,7 +179,7 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         terminal_enabled: Cell::new(true),
     };
     let mut runtime =
-        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(8).unwrap());
+        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(10).unwrap());
     let version = Version {
         major: NonZeroU32::MIN,
         minor: 0,
@@ -334,6 +334,59 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     assert_eq!(runtime.native_usage().active_reservations, 0);
     assert_eq!(
         execute(&mut runtime, &second, b"second-app-synthetic", 4),
+        Ok(13)
+    );
+    // Trusted qualification withdrawal fences both running and queued work.
+    let running = submit(&mut runtime, &second, b"second-app-synthetic", 5).unwrap();
+    let Start::Started(withdrawn_attempt) = runtime
+        .start_native(&second, b"second-app-synthetic", &running)
+        .unwrap()
+    else {
+        panic!("the successor must serve before qualification is withdrawn");
+    };
+    let queued = submit(&mut runtime, &second, b"second-app-synthetic", 6).unwrap();
+    assert_eq!(runtime.native_usage().cpu_reserved, 1);
+    let result = runtime
+        .observe_provider_health(&tenant, &provider, successor, false, false)
+        .unwrap();
+    assert!(result.disabled_by_observation);
+    assert!(result.provider_generation > successor);
+    // Includes the older queued ticket that was refused at start above.
+    assert_eq!(result.native_cleanup.cancelled, 3);
+    assert_eq!(result.native_cleanup.pending, 0);
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    assert_eq!(runtime.native_usage().cpu_reserved, 0);
+
+    assert!(
+        runtime
+            .observe_provider_health(&tenant, &provider, successor, true, true)
+            .is_err()
+    );
+    runtime
+        .observe_provider_health(&tenant, &provider, result.provider_generation, true, true)
+        .unwrap();
+    let (_, state) = runtime.configure();
+    state
+        .transition(
+            &tenant,
+            &provider,
+            result.provider_generation,
+            ProviderState::Enabled,
+        )
+        .unwrap();
+    assert!(
+        runtime
+            .start_native(&second, b"second-app-synthetic", &queued)
+            .is_err()
+    );
+    assert!(
+        runtime
+            .finish_native(&second, b"second-app-synthetic", &withdrawn_attempt)
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    assert_eq!(
+        execute(&mut runtime, &second, b"second-app-synthetic", 7),
         Ok(13)
     );
 }

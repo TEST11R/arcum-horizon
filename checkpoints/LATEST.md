@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-292
+# Current checkpoint: HZ-293
 
-See [HZ-292](HZ-292.md): a restarted provider generation does not
-admit a queued ticket bound to the prior generation.
+See [HZ-293](HZ-293.md): withdrawal of provider qualification cancels old
+local work, releases its reservations, and refuses stale health evidence.
