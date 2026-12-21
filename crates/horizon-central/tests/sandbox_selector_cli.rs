@@ -134,6 +134,13 @@ fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
     refused(cli("inspect", root, &"11".repeat(32), &[]));
     refused(cli("select", root, &signer, &["8", &next, "2"]));
     assert_eq!(fs::read(&selected).unwrap(), before);
+    refused(cli("preview-select", root, &signer, &["8", &next, "2"]));
+    let preview = success(cli("preview-select", root, &signer, &["8", &next, "1"]));
+    assert_eq!(
+        preview,
+        "SANDBOX_SELECTION_PREVIEW next_generation=2; NO WRITE OR DEPLOYMENT\n"
+    );
+    assert_eq!(fs::read(&selected).unwrap(), before);
     assert!(success(cli("select", root, &signer, &["8", &next, "1"])).contains("generation=2"));
     assert!(success(cli("inspect", root, &signer, &[]))
         .contains(&format!("manifest={next} generation=2")));
@@ -180,6 +187,8 @@ fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
     // A previously selected sequence stays below the independent high-water
     // rule after rollback, even with the correct current selector generation.
     refused(cli("select", root, &signer, &["8", &next, "3"]));
+    assert_eq!(fs::read(&selected).unwrap(), rolled_back);
+    refused(cli("preview-select", root, &signer, &["8", &next, "3"]));
     assert_eq!(fs::read(&selected).unwrap(), rolled_back);
     let later = place(9, 5);
     assert!(success(cli("select", root, &signer, &["9", &later, "3"])).contains("generation=4"));

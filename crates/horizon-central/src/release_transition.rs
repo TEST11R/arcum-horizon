@@ -425,6 +425,19 @@ impl SandboxSelector {
         target: BasePin<'_>,
         rollback: Option<RollbackPin>,
     ) -> Result<Selection, SelectorError> {
+        let next = self.preview_installed_transition(expected_generation, target, rollback)?;
+        let written = self.write(next, false)?;
+        self.confirm_written(written)
+    }
+
+    /// Compare independently pinned installed slots without writing
+    /// the proposed selection. A later write must repeat the checks.
+    pub fn preview_installed_transition(
+        &self,
+        expected_generation: u64,
+        target: BasePin<'_>,
+        rollback: Option<RollbackPin>,
+    ) -> Result<Selection, SelectorError> {
         let (observed, current) = self.observe_selected_for(target.signer)?;
         if observed.generation != expected_generation {
             return Err(SelectorError::Policy(SelectionError::Stale));
@@ -442,11 +455,9 @@ impl SandboxSelector {
         if self.inspect()? != observed {
             return Err(SelectorError::Policy(SelectionError::Stale));
         }
-        let next = observed
+        observed
             .advance(expected_generation, &transition)
-            .map_err(SelectorError::Policy)?;
-        let written = self.write(next, false)?;
-        self.confirm_written(written)
+            .map_err(SelectorError::Policy)
     }
 
     fn confirm_written(&self, written: Selection) -> Result<Selection, SelectorError> {

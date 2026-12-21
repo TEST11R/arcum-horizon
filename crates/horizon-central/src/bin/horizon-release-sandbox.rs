@@ -107,7 +107,7 @@ mod linux {
                 "       horizon-release-sandbox verify-slot|initialize ROOT SIGNER SEQ DIGEST"
             );
             eprintln!(
-                "       horizon-release-sandbox select ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION"
+                "       horizon-release-sandbox select|preview-select ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION"
             );
             eprintln!("       horizon-release-sandbox rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE");
             eprintln!("       horizon-release-sandbox inspect ROOT SIGNER");
@@ -202,6 +202,23 @@ mod linux {
             }
             (Some("initialize"), []) => {
                 selection(SandboxSelector::open(root).and_then(|mut x| x.initialize_installed(pin)))
+            }
+            (Some("preview-select"), [generation]) => {
+                let Some(generation) = positive(generation) else {
+                    return usage();
+                };
+                match SandboxSelector::open(root).and_then(|selector| {
+                    selector.preview_installed_transition(generation, pin, None)
+                }) {
+                    Ok(next) => {
+                        println!(
+                            "SANDBOX_SELECTION_PREVIEW next_generation={}; NO WRITE OR DEPLOYMENT",
+                            next.generation()
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(_) => refused(),
+                }
             }
             (Some("select"), [generation]) => {
                 let Some(generation) = positive(generation) else {

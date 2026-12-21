@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-304
+# Current checkpoint: HZ-305
 
-See [HZ-304](HZ-304.md): reject impossible initial selector history
-while preserving valid post-rollback records.
+See [HZ-305](HZ-305.md): preview the same protected sandbox upgrade
+checks as selection without modifying the record.
