@@ -660,6 +660,18 @@ mod tests {
             SelectionObservation::PreviousVisible
         );
         assert_eq!(selector.inspect().unwrap(), previous);
+        let unplaced = BasePin {
+            sequence: 55,
+            manifest: [55; 32],
+            ..next
+        };
+        assert!(matches!(
+            selector.select_installed(42, unplaced, None),
+            Err(SelectorError::Policy(
+                crate::release_transition::SelectionError::Stale
+            ))
+        ));
+        assert_eq!(selector.inspect().unwrap(), previous);
         assert_eq!(
             selector
                 .select_installed(1, next, None)

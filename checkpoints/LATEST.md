@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-275
+# Current checkpoint: HZ-276
 
-See [HZ-275](HZ-275.md): sandbox release inspection and selection
-check the independent signer pin before resolving a slot. Live
-service qualification remains open.
+See [HZ-276](HZ-276.md): a stale sandbox selection is refused
+before looking up the proposed next slot. Live release qualification
+remains open.

@@ -401,7 +401,10 @@ impl SandboxSelector {
         target: BasePin<'_>,
         rollback: Option<RollbackPin>,
     ) -> Result<Selection, SelectorError> {
-        let (_, current) = self.observe_selected_for(target.signer)?;
+        let (observed, current) = self.observe_selected_for(target.signer)?;
+        if observed.generation != expected_generation {
+            return Err(SelectorError::Policy(SelectionError::Stale));
+        }
         let next = crate::release_staging::verify_sandbox_slot(
             &self.path,
             target.signer,
@@ -412,12 +415,23 @@ impl SandboxSelector {
         let transition = compare(current.release(), next.release(), rollback)
             .map_err(SelectorError::Transition)?;
         self.require_original_directory()?;
-        let written = self.select(expected_generation, &transition)?;
+        if self.inspect()? != observed {
+            return Err(SelectorError::Policy(SelectionError::Stale));
+        }
+        let next = observed
+            .advance(expected_generation, &transition)
+            .map_err(SelectorError::Policy)?;
+        let written = self.write(next, false)?;
         self.confirm_written(written)
     }
 
     fn confirm_written(&self, written: Selection) -> Result<Selection, SelectorError> {
-        if self.observe_selected().map(|(record, _)| record).ok() != Some(written) {
+        if self
+            .observe_selected_for(&written.authority)
+            .map(|(record, _)| record)
+            .ok()
+            != Some(written)
+        {
             return Err(SelectorError::ObservationUnknown);
         }
         Ok(written)
