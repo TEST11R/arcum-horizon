@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-273
+# Current checkpoint: HZ-274
 
-See [HZ-273](HZ-273.md): sandbox release selection checks that its
-locked directory still has the original path before returning a write
-as current. Real service release qualification remains open.
+See [HZ-274](HZ-274.md): rebuilt all six optimized Central diagnostics
+from HZ-273 offline and recorded their SHA-256 values. They are unsigned
+build evidence, not a production service release.
