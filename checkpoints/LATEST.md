@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-310
+# Current checkpoint: HZ-311
 
-See [HZ-310](HZ-310.md): explicitly sync the independently pinned
-visible sandbox selector without replaying or changing selection.
+See [HZ-311](HZ-311.md): the official recovery CLI syncs only the
+exact selection that survived the simulated writer failure.

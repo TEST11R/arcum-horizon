@@ -890,13 +890,37 @@ mod tests {
             assert_eq!(fs::read(root.join(SELECTOR_NAME)).unwrap(), before);
             out.status.code()
         };
+        let sync = |floor: &str| {
+            let before = fs::read(root.join(SELECTOR_NAME)).unwrap();
+            let out = Command::new(Path::new(&inspector))
+                .env_clear()
+                .arg("sync-exact")
+                .arg(&root)
+                .arg(hex(&signer))
+                .args(["7", &hex(&target), "3", floor])
+                .output()
+                .unwrap();
+            assert_eq!(fs::read(root.join(SELECTOR_NAME)).unwrap(), before);
+            out
+        };
         run_fault("record");
         assert_eq!(inspect("8", &prior, "2", "8"), Some(0));
         assert_eq!(inspect("7", &target, "3", "8"), Some(4));
+        let missing = sync("8");
+        assert_eq!(missing.status.code(), Some(1));
+        assert!(missing.stdout.is_empty());
         run_fault("parent");
         assert_eq!(inspect("8", &prior, "2", "8"), Some(4));
         assert_eq!(inspect("7", &target, "3", "8"), Some(0));
         assert_eq!(inspect("7", &target, "3", "7"), Some(4));
+        assert_eq!(sync("7").status.code(), Some(1));
+        let ack = sync("8");
+        assert!(ack.status.success(), "{ack:?}");
+        assert_eq!(
+            ack.stdout,
+            b"SANDBOX_SELECTOR_SYNC_ACKNOWLEDGED generation=3; COLD DURABILITY NOT TESTED\n"
+        );
+        assert_eq!(inspect("7", &target, "3", "8"), Some(0));
     }
 
     #[test]
