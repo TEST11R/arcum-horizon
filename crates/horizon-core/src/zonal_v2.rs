@@ -47,6 +47,23 @@ impl HostPin<'_> {
         self.compare_placement(placement())
     }
 
+    /// Confirm separate placement and installed-host readbacks twice.
+    /// The final placement is checked after the second host observation.
+    /// This fences a changed observation, but is not a lease, an atomic
+    /// snapshot, or a claim that the installed host is serving requests.
+    pub fn observe_confirmed<'zone, 'host>(
+        &self,
+        mut placement: impl FnMut() -> Option<(&'zone Zone, NonZeroU64)>,
+        mut host: impl FnMut() -> Option<&'host str>,
+    ) -> Result<(), Mismatch> {
+        for _ in 0..2 {
+            let observed = placement();
+            self.compare_placement(observed)?;
+            self.compare(observed, host())?;
+        }
+        self.compare_placement(placement())
+    }
+
     fn compare_placement(&self, placement: Option<(&Zone, NonZeroU64)>) -> Result<(), Mismatch> {
         let (observed, revision) = placement.ok_or(Mismatch::InactivePlacement)?;
         if observed != self.zone || revision != self.placement_revision {

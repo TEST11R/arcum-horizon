@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-325
+# Current checkpoint: HZ-326
 
-See [HZ-325](HZ-325.md): an independent reader checks backup JSON
-against the exact native identity and rejects weaker or different evidence.
+See [HZ-326](HZ-326.md): confirm independent placement and installed
+V2 host observations without treating them as an operation grant.

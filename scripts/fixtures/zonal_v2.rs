@@ -215,6 +215,31 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     pin.observe(|| Some((&zone, revision)), || Some(native.as_str()))
         .unwrap();
 
+    let mut stable = [Some(native.as_str()), Some(native.as_str())].into_iter();
+    pin.observe_confirmed(|| Some((&zone, revision)), || stable.next().unwrap())
+        .unwrap();
+    assert!(stable.next().is_none());
+    for (second, mismatch) in [
+        (Some(replacement.as_str()), Mismatch::HostChanged),
+        (None, Mismatch::HostUnobserved),
+    ] {
+        let mut readback = [Some(native.as_str()), second].into_iter();
+        assert_eq!(
+            pin.observe_confirmed(|| Some((&zone, revision)), || readback.next().unwrap()),
+            Err(mismatch)
+        );
+    }
+    let mut placement_reads = [
+        Some((&zone, revision)),
+        Some((&zone, revision)),
+        Some((&zone, NonZeroU64::MIN)),
+    ]
+    .into_iter();
+    assert_eq!(
+        pin.observe_confirmed(|| placement_reads.next().unwrap(), || Some(native.as_str())),
+        Err(Mismatch::PlacementChanged)
+    );
+
     let config = b"mini-horizon-host/1\ncpu_slots=1\nmemory_bytes=1048576\nstorage_bytes=1048576\n";
     let native_host = HostStartupConfig::read(config.as_slice())
         .unwrap()
