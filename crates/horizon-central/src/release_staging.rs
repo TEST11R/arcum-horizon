@@ -393,22 +393,17 @@ fn verify_sandbox_package(
     }
     check_package_entries(&directory)?;
     let files = FILES.map(|name| directory.join(name));
-    for (file, expected_mode) in files.iter().zip([0o400, 0o400, 0o500, 0o500]) {
-        let opened = components::open_operator_staging(file).map_err(Error::Io)?;
-        let md = opened.metadata().map_err(Error::Io)?;
-        if md.mode() & 0o7777 != expected_mode || md.nlink() != 1 {
-            return Err(Error::Manifest);
-        }
-    }
-    let paths = ReleasePaths {
-        manifest: &files[0],
-        signature: &files[1],
-        ssdb_binary: &files[2],
-        auth_binary: &files[3],
-    };
-    let release = paths
-        .verify_private_staging(signer, sequence)
-        .map_err(Error::Verify)?;
+    let release = with_sandbox_artifacts(&files, || {
+        let paths = ReleasePaths {
+            manifest: &files[0],
+            signature: &files[1],
+            ssdb_binary: &files[2],
+            auth_binary: &files[3],
+        };
+        paths
+            .verify_private_staging(signer, sequence)
+            .map_err(Error::Verify)
+    })?;
     if release.manifest_digest() != manifest {
         return Err(Error::Manifest);
     }
@@ -422,6 +417,53 @@ fn verify_sandbox_package(
         }
     }
     Ok(SandboxInstalledBase { directory, release })
+}
+
+fn with_sandbox_artifacts<T>(
+    files: &[PathBuf; 4],
+    verify: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut held = Vec::with_capacity(files.len());
+    for (path, expected_mode) in files.iter().zip([0o400, 0o400, 0o500, 0o500]) {
+        let file = components::open_operator_staging(path).map_err(Error::Io)?;
+        let before = file.metadata().map_err(Error::Io)?;
+        if before.mode() & 0o7777 != expected_mode || before.nlink() != 1 {
+            return Err(Error::Manifest);
+        }
+        held.push((file, before));
+    }
+    let result = verify()?;
+    for (path, (file, before)) in files.iter().zip(held) {
+        let after = file.metadata().map_err(Error::Io)?;
+        let current = components::open_operator_staging(path).map_err(Error::Io)?;
+        let current = current.metadata().map_err(Error::Io)?;
+        if !same_sandbox_artifact(&before, &after) || !same_sandbox_artifact(&before, &current) {
+            return Err(Error::Manifest);
+        }
+    }
+    Ok(result)
+}
+
+fn same_sandbox_artifact(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    (
+        a.dev(),
+        a.ino(),
+        a.uid(),
+        a.mode(),
+        a.nlink(),
+        a.len(),
+        a.ctime(),
+        a.ctime_nsec(),
+    ) == (
+        b.dev(),
+        b.ino(),
+        b.uid(),
+        b.mode(),
+        b.nlink(),
+        b.len(),
+        b.ctime(),
+        b.ctime_nsec(),
+    )
 }
 
 fn check_package_entries(directory: &Path) -> Result<(), Error> {
@@ -483,6 +525,44 @@ mod tests {
             ssdb_binary: &p[2],
             auth_binary: &p[3],
         }
+    }
+
+    #[test]
+    fn sandbox_custody_refuses_a_byte_identical_replacement_during_verification() {
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-package-custody-{id:032x}"));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let files = FILES.map(|name| root.join(name));
+        for (path, mode) in files.iter().zip([0o400, 0o400, 0o500, 0o500]) {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(path)
+                .unwrap()
+                .write_all(b"opaque sandbox evidence")
+                .unwrap();
+        }
+        assert_eq!(with_sandbox_artifacts(&files, || Ok(17)).unwrap(), 17);
+        let before = fs::read(&files[2]).unwrap();
+        let replacement = root.join("replacement");
+        assert!(matches!(
+            with_sandbox_artifacts(&files, || {
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o500)
+                    .open(&replacement)
+                    .unwrap()
+                    .write_all(&before)
+                    .unwrap();
+                fs::rename(&replacement, &files[2]).unwrap();
+                Ok(())
+            }),
+            Err(Error::Manifest)
+        ));
+        assert_eq!(fs::read(&files[2]).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
