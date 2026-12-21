@@ -14,6 +14,7 @@ use mini_horizon_v2::contracts::{
 use mini_horizon_v2::host_request::CheckedAddRequest;
 use mini_horizon_v2::host_startup::HostStartupConfig;
 use mini_horizon_v2::local_runtime::LocalRuntime;
+use mini_horizon_v2::native_host::ReservationError;
 use mini_horizon_v2::tasks::{CheckedAdd, Start, TaskError, TaskState, Ticket};
 use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
@@ -260,14 +261,30 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     }
     // A refusal is not a completed task or automatic reservation cleanup.
     assert_eq!(runtime.native_usage().active_reservations, 1);
+    let waiting = submit(&mut runtime, &second, b"second-app-synthetic", 2).unwrap();
+    assert!(matches!(
+        runtime.start_native(&second, b"second-app-synthetic", &waiting),
+        Err(TaskError::Native(ReservationError::Saturated))
+    ));
+    assert_eq!(runtime.native_usage().active_reservations, 1);
     runtime.abandon_native(&attempt).unwrap();
     assert_eq!(runtime.native_usage().active_reservations, 0);
     assert_eq!(runtime.native_usage().cpu_reserved, 0);
 
     assert!(execute(&mut runtime, &terminal, b"terminal-synthetic", 3).is_err());
+    let Start::Started(next) = runtime
+        .start_native(&second, b"second-app-synthetic", &waiting)
+        .unwrap()
+    else {
+        panic!("existing waiting ticket must become runnable");
+    };
+    runtime
+        .finish_native(&second, b"second-app-synthetic", &next)
+        .unwrap();
+    let mut observer = runtime.client(&second, b"second-app-synthetic").unwrap();
     assert_eq!(
-        execute(&mut runtime, &second, b"second-app-synthetic", 2),
-        Ok(13)
+        observer.observe(&waiting).unwrap(),
+        (TaskState::Completed, Some(13))
     );
     assert_eq!(runtime.native_usage().active_reservations, 0);
 }

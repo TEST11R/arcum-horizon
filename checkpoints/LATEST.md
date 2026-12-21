@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-287
+# Current checkpoint: HZ-288
 
-See [HZ-287](HZ-287.md): native uniqueness reservations survive two
-successive restores of the disposable catalogue.
+See [HZ-288](HZ-288.md): a second app's existing queued ticket becomes
+runnable after trusted cleanup of the revoked first app's slot.
