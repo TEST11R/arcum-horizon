@@ -411,6 +411,9 @@ cargo build --manifest-path "$work/Cargo.toml" --example lab_probe --locked --of
 if [ "$release" = yes ]; then
     # Build the six diagnostics from the same verified source/lock used above.
     # This is not installation, qualification or a signed release.
+    # Keep checkout and per-run staging paths out of release debug metadata.
+    remap_flags=$(printf '%s\037%s' "--remap-path-prefix=$work=/horizon/verified" "--remap-path-prefix=$root=/horizon/source")
+    CARGO_ENCODED_RUSTFLAGS="$remap_flags" \
     cargo build --manifest-path "$work/Cargo.toml" --locked --offline --release \
         --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission \
         --bin horizon-release-sandbox --bin horizon-intent-prepare --bin horizon-intent-reconcile
@@ -420,6 +423,18 @@ if [ "$release" = yes ]; then
         hash=$(sha256sum "$binary")
         printf 'LOCAL-RELEASE-BINARY %s %s\n' "$tool" "${hash%% *}"
     done
+    python3 - "$CARGO_TARGET_DIR/release" "$work" "$root" <<'CHECK_RELEASE_PATHS'
+from pathlib import Path
+import sys
+release = Path(sys.argv[1])
+markers = [value.encode() + b"/" for value in sys.argv[2:]]
+for name in ("horizon-package-check", "horizon-catalogue", "horizon-commission",
+             "horizon-release-sandbox", "horizon-intent-prepare", "horizon-intent-reconcile"):
+    data = (release / name).read_bytes()
+    if any(marker in data for marker in markers):
+        raise SystemExit(f"Unmapped source path in {name}")
+print("HZ-RELEASE-SOURCE-PATHS-REMAPPED")
+CHECK_RELEASE_PATHS
     # Exercise fresh-process recovery through the actual optimized inspector,
     # not just the debug CLI. The writer remains a test-only process.
     HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/release/horizon-release-sandbox" \

@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-312
+# Current checkpoint: HZ-313
 
-See [HZ-312](HZ-312.md): the offline release gate checks selector fault
-recovery using the optimized official inspector as well as debug.
+See [HZ-313](HZ-313.md): optimized unsigned tools use fixed virtual
+source paths and still pass the official recovery inspector test.
