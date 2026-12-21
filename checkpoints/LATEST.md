@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-297
+# Current checkpoint: HZ-298
 
-See [HZ-297](HZ-297.md): an active request for a replaced resource cannot
-finish or release a successor's reservation.
+See [HZ-298](HZ-298.md): the zonal fixture refuses the old deployment
+pin even when the replacement uses the identical manifest.

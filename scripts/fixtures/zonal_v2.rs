@@ -605,4 +605,74 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         Ok(TaskState::Completed)
     );
     assert_eq!(runtime.native_usage().active_reservations, 0);
+    // Identical app code at a new deployment revision has a different pin.
+    let old_install = runtime
+        .client(&second, b"second-app-synthetic")
+        .unwrap()
+        .registration()
+        .unwrap();
+    let old_ticket = scoped_submit(&mut runtime, &old_or_other, 12);
+    let Start::Started(old_install_attempt) = runtime
+        .start_native_for_resource(&second, b"second-app-synthetic", &old_or_other, &old_ticket)
+        .unwrap()
+    else {
+        panic!("the original install must hold the slot");
+    };
+    let (new_install, cutover) = runtime
+        .replace_client_with_receipt(
+            second.clone(),
+            b"second-app-synthetic",
+            old_install.deployment_revision,
+        )
+        .unwrap();
+    assert!(new_install.deployment_revision > old_install.deployment_revision);
+    assert_eq!(cutover.native_cleanup.cancelled, 1);
+    assert_eq!(cutover.native_cleanup.pending, 0);
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    assert!(
+        runtime
+            .client_for_pinned_deployment(&second, b"second-app-synthetic", &old_install)
+            .is_err()
+    );
+    assert!(
+        runtime
+            .finish_native_for_resource(
+                &second,
+                b"second-app-synthetic",
+                &old_or_other,
+                &old_install_attempt
+            )
+            .is_err()
+    );
+    let mut successor = runtime
+        .client_for_pinned_deployment(&second, b"second-app-synthetic", &new_install)
+        .unwrap();
+    let binding = successor
+        .bind_resource(request(), old_or_other.clone())
+        .unwrap();
+    let fresh = successor
+        .submit_for_resource(
+            &old_or_other,
+            binding,
+            NonZeroU64::new(13).unwrap(),
+            input,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+    let Start::Started(fresh_attempt) = runtime
+        .start_native_for_resource(&second, b"second-app-synthetic", &old_or_other, &fresh)
+        .unwrap()
+    else {
+        panic!("a freshly pinned install must admit fresh work");
+    };
+    assert_eq!(
+        runtime.finish_native_for_resource(
+            &second,
+            b"second-app-synthetic",
+            &old_or_other,
+            &fresh_attempt
+        ),
+        Ok(TaskState::Completed)
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
 }
