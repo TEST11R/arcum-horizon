@@ -88,16 +88,23 @@ impl HostPin<'_> {
             self.compare_placement(zone)?;
             let observation = host().ok_or(Mismatch::HostUnobserved)?;
             self.compare(zone, Some(observation.native_host_id))?;
-            if last.is_some_and(|at| observation.observed_at < at)
-                || clock()
+            let sampled = clock();
+            if last.is_some_and(|(at, prior)| observation.observed_at < at || sampled < prior)
+                || sampled
                     .checked_sub(observation.observed_at)
                     .is_none_or(|age| age > max_age)
             {
                 return Err(Mismatch::HostOutsideWindow);
             }
-            last = Some(observation.observed_at);
+            last = Some((observation.observed_at, sampled));
         }
-        self.compare_placement(placement())
+        self.compare_placement(placement())?;
+        let (read_at, sampled) = last.ok_or(Mismatch::HostUnobserved)?;
+        let now = clock();
+        if now < sampled || now.checked_sub(read_at).is_none_or(|age| age > max_age) {
+            return Err(Mismatch::HostOutsideWindow);
+        }
+        Ok(())
     }
 
     fn compare_placement(&self, placement: Option<(&Zone, NonZeroU64)>) -> Result<(), Mismatch> {

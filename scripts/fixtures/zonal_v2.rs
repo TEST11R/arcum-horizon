@@ -265,6 +265,29 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         assert_eq!(check_fresh(times), Err(Mismatch::HostOutsideWindow));
     }
 
+    for (times, expected) in [
+        ([d(100), d(100), d(105)], Ok(())),
+        (
+            [d(100), d(100), d(105) + Duration::from_nanos(1)],
+            Err(Mismatch::HostOutsideWindow),
+        ),
+        ([d(100), d(104), d(103)], Err(Mismatch::HostOutsideWindow)),
+    ] {
+        let mut clock = times.into_iter();
+        assert_eq!(
+            pin.observe_confirmed_fresh(
+                || Some((&zone, revision)),
+                || Some(TimedHostObservation {
+                    native_host_id: native.as_str(),
+                    observed_at: d(100)
+                }),
+                || clock.next().unwrap(),
+                d(5),
+            ),
+            expected
+        );
+    }
+
     let config = b"mini-horizon-host/1\ncpu_slots=1\nmemory_bytes=1048576\nstorage_bytes=1048576\n";
     let native_host = HostStartupConfig::read(config.as_slice())
         .unwrap()

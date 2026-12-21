@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-327
+# Current checkpoint: HZ-328
 
-See [HZ-327](HZ-327.md): confirmed V2 host readbacks can enforce
-an independent freshness bound without granting operations.
+See [HZ-328](HZ-328.md): timed V2 metadata must still be fresh
+after the final placement observation.
