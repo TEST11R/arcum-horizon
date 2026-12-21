@@ -247,6 +247,37 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     assert_eq!(open().get(table, row).unwrap().unwrap().values, retired);
     assert_eq!(source_generation(), baseline_generation);
 
+    // Reconnect a separate, unmodified point from the original archive.
+    // Its generation and logical data identity match the source; only
+    // the native epoch/key are rotated by restore.
+    restore(&db, name, &artifact, "zones-rotated-point").unwrap();
+    reconnect(&db, "zones-rotated-point", "zones-rotated").unwrap();
+    let rotated = load_app(&db, "zones-rotated").unwrap();
+    let rotated_scope = rotated.data_scope(&engine).unwrap();
+    let rotated_key = secret_key(&rotated.dir(&db).join("flat.key")).unwrap();
+    let rotated_state = || {
+        Rack::open_scoped(rotated.flat_dir(&db), rotated_scope, &rotated_key)
+            .unwrap()
+            .generation()
+    };
+    assert_eq!(rotated_scope.identity, scope.identity);
+    assert_eq!(rotated_scope.epoch.get(), scope.epoch.get() + 1);
+    assert_eq!(rotated_state(), baseline_generation);
+    assert!(restore(&db, "zones-rotated", &artifact, "zones-old-epoch").is_err());
+    assert!(!db.join("restores/zones-old-epoch/flat").exists());
+    assert!(reconnect(&db, "zones-old-epoch", "zones-old-epoch-copy").is_err());
+    assert_eq!(rotated_state(), baseline_generation);
+    assert_eq!(source_generation(), baseline_generation);
+    let rotated_archive = temp.path().join("rotated.backup");
+    backup(&db, "zones-rotated", &rotated_archive).unwrap();
+    restore(
+        &db,
+        "zones-rotated",
+        &rotated_archive,
+        "zones-current-epoch",
+    )
+    .unwrap();
+
     // The stock deployment path selects the *current* source point,
     // unlike the explicit recovery point passed to the storage API.
     let post_backup = nonzero(103).unwrap();
