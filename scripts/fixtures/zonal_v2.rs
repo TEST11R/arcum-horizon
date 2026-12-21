@@ -247,6 +247,23 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     assert_eq!(runtime.native_usage().active_reservations, 1);
     assert_eq!(runtime.native_usage().cpu_reserved, 1);
 
+    // Isolate ownership while both applications still have their own grant.
+    assert!(
+        runtime
+            .finish_native(&second, b"second-app-synthetic", &attempt)
+            .is_err()
+    );
+    {
+        let mut other = runtime.client(&second, b"second-app-synthetic").unwrap();
+        assert!(other.observe(&ticket).is_err());
+    }
+    {
+        let mut owner = runtime.client(&terminal, b"terminal-synthetic").unwrap();
+        assert_eq!(owner.observe(&ticket).unwrap(), (TaskState::Running, None));
+    }
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert_eq!(runtime.native_usage().cpu_reserved, 1);
+
     auth.terminal_enabled.set(false);
     assert!(matches!(
         runtime.finish_native(&terminal, b"terminal-synthetic", &attempt),
