@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-296
+# Current checkpoint: HZ-297
 
-See [HZ-296](HZ-296.md): the offline zonal fixture verifies that a prior
-app-wide grant cannot substitute for an exact resource binding.
+See [HZ-297](HZ-297.md): an active request for a replaced resource cannot
+finish or release a successor's reservation.

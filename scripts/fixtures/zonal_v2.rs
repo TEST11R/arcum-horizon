@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 struct Authority {
     terminal_enabled: Cell<bool>,
+    counter_generation: Cell<NonZeroU64>,
 }
 
 impl AppVerifier for Authority {
@@ -55,7 +56,8 @@ impl OperationAuthority for Authority {
     fn resource_grant_revision(&self, scope: &Scope) -> Result<NonZeroU64, BindingError> {
         if scope.client.as_str() != "fixture.second"
             || !scope.resource.as_ref().is_some_and(|resource| {
-                resource.id.as_str() == "fixture.counter" && resource.generation == NonZeroU64::MIN
+                resource.id.as_str() == "fixture.counter"
+                    && resource.generation == self.counter_generation.get()
             })
         {
             return Err(BindingError::Denied);
@@ -220,9 +222,10 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         .unwrap();
     let auth = Authority {
         terminal_enabled: Cell::new(true),
+        counter_generation: Cell::new(NonZeroU64::MIN),
     };
     let mut runtime =
-        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(12).unwrap());
+        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(16).unwrap());
     let version = Version {
         major: NonZeroU32::MIN,
         minor: 0,
@@ -537,6 +540,67 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
             b"second-app-synthetic",
             &exact,
             &scoped_attempt
+        ),
+        Ok(TaskState::Completed)
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    let scoped_submit = |runtime: &mut LocalRuntime<'_>, resource: &ResourceScope, id| {
+        let mut client = runtime.client(&second, b"second-app-synthetic").unwrap();
+        let binding = client.bind_resource(request(), resource.clone()).unwrap();
+        client
+            .submit_for_resource(
+                resource,
+                binding,
+                NonZeroU64::new(id).unwrap(),
+                input,
+                Instant::now() + Duration::from_secs(5),
+            )
+            .unwrap()
+    };
+    let pending = scoped_submit(&mut runtime, &exact, 10);
+    let Start::Started(pending_attempt) = runtime
+        .start_native_for_resource(&second, b"second-app-synthetic", &exact, &pending)
+        .unwrap()
+    else {
+        panic!("the original resource must start before replacement");
+    };
+    auth.counter_generation.set(old_or_other.generation);
+
+    assert!(
+        runtime
+            .finish_native_for_resource(&second, b"second-app-synthetic", &exact, &pending_attempt)
+            .is_err()
+    );
+    let successor_ticket = scoped_submit(&mut runtime, &old_or_other, 11);
+    assert!(matches!(
+        runtime.start_native_for_resource(
+            &second,
+            b"second-app-synthetic",
+            &old_or_other,
+            &successor_ticket
+        ),
+        Err(TaskError::Native(ReservationError::Saturated))
+    ));
+    runtime.abandon_native(&pending_attempt).unwrap();
+    let Start::Started(successor_attempt) = runtime
+        .start_native_for_resource(
+            &second,
+            b"second-app-synthetic",
+            &old_or_other,
+            &successor_ticket,
+        )
+        .unwrap()
+    else {
+        panic!("trusted cleanup must free the slot for the replacement");
+    };
+    assert!(runtime.abandon_native(&pending_attempt).is_err());
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert_eq!(
+        runtime.finish_native_for_resource(
+            &second,
+            b"second-app-synthetic",
+            &old_or_other,
+            &successor_attempt
         ),
         Ok(TaskState::Completed)
     );
