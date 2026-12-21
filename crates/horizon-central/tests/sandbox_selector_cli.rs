@@ -1,0 +1,150 @@
+#![cfg(target_os = "linux")]
+
+use horizon_central::release::unsigned_manifest;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+struct Fixture(PathBuf);
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn cli(action: &str, root: &Path, signer: &str, tail: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_horizon-release-sandbox"))
+        .arg(action)
+        .arg(root)
+        .arg(signer)
+        .args(tail)
+        .env_clear()
+        .output()
+        .unwrap()
+}
+
+fn success(out: Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn refused(out: Output) {
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"SANDBOX_RELEASE_REFUSED\n");
+}
+
+#[test]
+fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
+    let ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("hz-selector-cli-{}-{ns}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let fixture = Fixture(root);
+    let root = &fixture.0;
+    let key = Ed25519KeyPair::from_seed_unchecked(&[37; 32]).unwrap();
+    let signer = hex(key.public_key().as_ref());
+    let place = |sequence: u64, suffix: u8| {
+        let source = root.join(format!("source-{sequence}"));
+        fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+        let ssdb = [0x7f, b'E', b'L', b'F', suffix];
+        let auth = [0x7f, b'E', b'L', b'F', suffix + 1];
+        let manifest = unsigned_manifest(
+            sequence,
+            Sha256::digest(ssdb).into(),
+            Sha256::digest(auth).into(),
+        )
+        .unwrap();
+        let signature = key.sign(&manifest);
+        let digest = hex(&Sha256::digest(manifest));
+        let paths = ["manifest", "sig", "ssdb", "auth"].map(|name| source.join(name));
+        for (i, (path, data)) in paths
+            .iter()
+            .zip([manifest.as_slice(), signature.as_ref(), &ssdb, &auth])
+            .enumerate()
+        {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(if i >= 2 { 0o700 } else { 0o600 })
+                .open(path)
+                .unwrap()
+                .write_all(data)
+                .unwrap();
+        }
+        let seq = sequence.to_string();
+        let status = success(cli(
+            "stage",
+            root,
+            &signer,
+            &[
+                &seq,
+                &digest,
+                paths[0].to_str().unwrap(),
+                paths[1].to_str().unwrap(),
+                paths[2].to_str().unwrap(),
+                paths[3].to_str().unwrap(),
+            ],
+        ));
+        assert!(status.ends_with("; NOT SELECTED\n"));
+        let stage = fs::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("base-")
+            })
+            .unwrap();
+        assert!(success(cli(
+            "place",
+            root,
+            &signer,
+            &[&seq, &digest, stage.to_str().unwrap()]
+        ))
+        .contains(&digest));
+        fs::remove_dir_all(stage).unwrap();
+        digest
+    };
+    let first = place(7, 1);
+    let next = place(8, 3);
+    assert!(success(cli("initialize", root, &signer, &["7", &first])).contains("generation=1"));
+    let selected = root.join("sandbox-selection.record");
+    let before = fs::read(&selected).unwrap();
+    refused(cli("inspect", root, &"11".repeat(32), &[]));
+    refused(cli("select", root, &signer, &["8", &next, "2"]));
+    assert_eq!(fs::read(&selected).unwrap(), before);
+    assert!(success(cli("select", root, &signer, &["8", &next, "1"])).contains("generation=2"));
+    assert!(success(cli("inspect", root, &signer, &[]))
+        .contains(&format!("manifest={next} generation=2")));
+    assert!(success(cli(
+        "rollback",
+        root,
+        &signer,
+        &["7", &first, "2", &next, "7"]
+    ))
+    .contains("generation=3"));
+    assert!(success(cli("inspect", root, &signer, &[]))
+        .contains(&format!("manifest={first} generation=3")));
+    assert!(!root.join("current").exists());
+}

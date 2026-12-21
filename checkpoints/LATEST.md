@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-277
+# Current checkpoint: HZ-278
 
-See [HZ-277](HZ-277.md): sandbox recovery only resolves the exact
-previous or expected successor record. Live release qualification
-remains open.
+See [HZ-278](HZ-278.md): the real sandbox CLI passed an isolated,
+test-signed package upgrade and rollback. This does not qualify live
+service startup or production package custody.
