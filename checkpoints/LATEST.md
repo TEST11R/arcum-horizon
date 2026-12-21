@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-332
+# Current checkpoint: HZ-333
 
-See [HZ-332](HZ-332.md): pinned Auth and native SSDB compiled and
-passed unsigned package staging. Signing and service checks are open.
+See [HZ-333](HZ-333.md): the exact rebuilt native pair passed the
+official disposable package and storage gate with a test-only signer.
