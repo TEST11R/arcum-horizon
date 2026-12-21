@@ -1,4 +1,5 @@
-# Current checkpoint: HZ-294
+# Current checkpoint: HZ-295
 
-See [HZ-294](HZ-294.md): require the zonal placement to match both before
-and after reading the independently observed installed host.
+See [HZ-295](HZ-295.md): a provider's own healthy report cannot resume
+waiting work. Trusted health confirmation can restore a qualified
+provider without rotating its generation.

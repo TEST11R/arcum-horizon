@@ -15,6 +15,7 @@ use mini_horizon_v2::host_request::CheckedAddRequest;
 use mini_horizon_v2::host_startup::HostStartupConfig;
 use mini_horizon_v2::local_runtime::LocalRuntime;
 use mini_horizon_v2::native_host::ReservationError;
+use mini_horizon_v2::provider_wire::Health;
 use mini_horizon_v2::tasks::{CheckedAdd, Start, TaskError, TaskState, Ticket};
 use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
@@ -398,7 +399,7 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         .observe_provider_health(&tenant, &provider, result.provider_generation, true, true)
         .unwrap();
     let (_, state) = runtime.configure();
-    state
+    let reenabled = state
         .transition(
             &tenant,
             &provider,
@@ -420,5 +421,42 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     assert_eq!(
         execute(&mut runtime, &second, b"second-app-synthetic", 7),
         Ok(13)
+    );
+    // A transient provider report can withhold availability, not restore it.
+    let paused = submit(&mut runtime, &second, b"second-app-synthetic", 8).unwrap();
+    assert!(
+        runtime
+            .observe_reported_provider_status(&tenant, &provider, reenabled, Health::Unhealthy)
+            .unwrap()
+    );
+    assert!(
+        !runtime
+            .observe_reported_provider_status(&tenant, &provider, reenabled, Health::Healthy)
+            .unwrap()
+    );
+    assert!(
+        runtime
+            .start_native(&second, b"second-app-synthetic", &paused)
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    let restored = runtime
+        .observe_provider_health(&tenant, &provider, reenabled, true, true)
+        .unwrap();
+    assert_eq!(restored.provider_generation, reenabled);
+    assert!(!restored.disabled_by_observation);
+    let Start::Started(resumed) = runtime
+        .start_native(&second, b"second-app-synthetic", &paused)
+        .unwrap()
+    else {
+        panic!("independent health confirmation must restore a qualified provider");
+    };
+    runtime
+        .finish_native(&second, b"second-app-synthetic", &resumed)
+        .unwrap();
+    let mut app = runtime.client(&second, b"second-app-synthetic").unwrap();
+    assert_eq!(
+        app.observe(&paused).unwrap(),
+        (TaskState::Completed, Some(13))
     );
 }
