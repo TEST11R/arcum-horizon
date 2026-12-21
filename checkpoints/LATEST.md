@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-324
+# Current checkpoint: HZ-325
 
-See [HZ-324](HZ-324.md): strict backup observations carry the verified
-storage identity and epoch, while legacy observations do not.
+See [HZ-325](HZ-325.md): an independent reader checks backup JSON
+against the exact native identity and rejects weaker or different evidence.

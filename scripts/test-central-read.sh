@@ -130,6 +130,8 @@ HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/debug/horizon-release-sandbox" \
 HZ_PREPARATION_CHECK_BIN="$CARGO_TARGET_DIR/debug/horizon-package-check" \
     cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
     --exact release_staging::tests::stages_matching_signed_bytes_without_activation_and_refuses_wrong_pin
+HZ_VERIFY_BACKUP_REPORT=1 cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
+    --exact deployment::tests::held_catalogue_detects_reenrollment_with_identical_schema_offline
 
 # Exercise the real executable. Invalid credentials must fail before any connection.
 status=0

@@ -1310,6 +1310,42 @@ mod tests {
             expected_report("native_storage_identity", &identity)
         );
         assert_eq!(weaker.json_line(), expected_report("tenant_schema", "null"));
+        if std::env::var_os("HZ_VERIFY_BACKUP_REPORT").is_some() {
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+            let mut reader = Command::new("python3")
+                .args([
+                    "-c",
+                    r#"
+import json, sys
+expected_bytes, digest, building, flat, epoch = sys.argv[1:]
+expected_identity = dict(building=building, flat=flat, epoch=epoch)
+def accepts(report, expected):
+    return report == dict(format="horizon.catalogue-backup.v1",
+                          bytes=expected_bytes, sha256=digest,
+                          binding="native_storage_identity",
+                          observation="visible_only", storage_identity=expected)
+strict, legacy = map(json.loads, sys.stdin)
+assert accepts(strict, expected_identity)
+assert not accepts(legacy, expected_identity)
+assert not accepts(strict, dict(expected_identity, epoch=str(int(epoch) + 1)))
+assert not accepts(strict, dict(expected_identity, flat="ff" * 16))
+"#,
+                    &bytes.len().to_string(),
+                    &digest,
+                    &format!("{:032x}", 5),
+                    &format!("{:032x}", 7),
+                    "1",
+                ])
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = reader.stdin.take().unwrap();
+            input.write_all(strict.json_line().as_bytes()).unwrap();
+            input.write_all(weaker.json_line().as_bytes()).unwrap();
+            drop(input);
+            assert!(reader.wait().unwrap().success());
+        }
 
         let wrong_bytes = plan.replace(&digest, &"09".repeat(32));
         let wrong_bytes =
