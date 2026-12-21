@@ -354,6 +354,14 @@ pub fn verify_sandbox_slot(
     )
 }
 
+/// A read-only report of the exact package preparation observed.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SandboxPreparationObservation {
+    pub id: u128,
+    pub sequence: u64,
+    pub manifest: [u8; 32],
+}
+
 /// Inspect a specific interrupted preparation under its original private
 /// root and an independent package pin. This neither adopts nor removes it.
 pub fn inspect_sandbox_preparation(
@@ -362,15 +370,19 @@ pub fn inspect_sandbox_preparation(
     signer: &[u8; 32],
     sequence: u64,
     manifest: [u8; 32],
-) -> Result<(), Error> {
-    verify_sandbox_package(
+) -> Result<SandboxPreparationObservation, Error> {
+    let package = verify_sandbox_package(
         root,
         &format!("install-{preparation_id:032x}"),
         signer,
         sequence,
         manifest,
-    )
-    .map(|_| ())
+    )?;
+    Ok(SandboxPreparationObservation {
+        id: preparation_id,
+        sequence: package.release().sequence(),
+        manifest: package.release().manifest_digest(),
+    })
 }
 
 fn verify_sandbox_package(
@@ -770,7 +782,14 @@ mod tests {
         assert_eq!(installed.release().manifest_digest(), exact);
         let name = installed.directory().file_name().unwrap().to_str().unwrap();
         let id = u128::from_str_radix(name.strip_prefix("install-").unwrap(), 16).unwrap();
-        assert!(inspect_sandbox_preparation(&root, id, signer, 3, exact).is_ok());
+        assert_eq!(
+            inspect_sandbox_preparation(&root, id, signer, 3, exact).unwrap(),
+            SandboxPreparationObservation {
+                id,
+                sequence: 3,
+                manifest: exact
+            }
+        );
         assert!(inspect_sandbox_preparation(&root, id, signer, 3, [9; 32]).is_err());
         assert!(inspect_sandbox_preparation(&root, id ^ 1, signer, 3, exact).is_err());
         if let Some(checker) = std::env::var_os("HZ_PREPARATION_CHECK_BIN") {
@@ -807,6 +826,11 @@ mod tests {
             let refused = run(&first_id, &"5a".repeat(32));
             assert_eq!(refused.status.code(), Some(1));
             assert!(refused.stdout.is_empty());
+            fs::remove_file(second.directory().join("auth.elf")).unwrap();
+            let incomplete = run(second_id, &digest_hex);
+            assert_eq!(incomplete.status.code(), Some(1));
+            assert!(incomplete.stdout.is_empty());
+            assert!(run(&first_id, &digest_hex).status.success());
             assert!(!root.join("sandbox-selection.record").exists());
         }
         let extra = installed.directory().join("partial.payload");

@@ -63,10 +63,16 @@ fn inspect_preparation(args: &[std::ffi::OsString]) -> ExitCode {
         return usage();
     };
     match inspect_sandbox_preparation(Path::new(root), id, &key, sequence, manifest) {
-        Ok(()) => {
-            print!("SANDBOX_PREPARATION_VISIBLE sequence={sequence} manifest_sha256=");
-            print_digest(manifest);
-            println!(" preparation_id={id:032x}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM");
+        Ok(verified) => {
+            print!(
+                "SANDBOX_PREPARATION_VISIBLE sequence={} manifest_sha256=",
+                verified.sequence
+            );
+            print_digest(verified.manifest);
+            println!(
+                " preparation_id={:032x}; NO ADOPTION, ACTIVATION OR DURABILITY CLAIM",
+                verified.id
+            );
             ExitCode::SUCCESS
         }
         Err(_) => {

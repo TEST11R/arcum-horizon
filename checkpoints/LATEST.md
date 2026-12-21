@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-315
+# Current checkpoint: HZ-316
 
-See [HZ-315](HZ-315.md): package readback distinguishes two sandbox
-preparations of the same release, with no selection or activation.
+See [HZ-316](HZ-316.md): the checker reports verified preparation facts
+and refuses incomplete copies without touching intact ones.
