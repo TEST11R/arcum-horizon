@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-288
+# Current checkpoint: HZ-289
 
-See [HZ-288](HZ-288.md): a second app's existing queued ticket becomes
-runnable after trusted cleanup of the revoked first app's slot.
+See [HZ-289](HZ-289.md): a stale cleanup cannot release the next
+app's V2 native reservation.

@@ -278,6 +278,10 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     else {
         panic!("existing waiting ticket must become runnable");
     };
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert!(runtime.abandon_native(&attempt).is_err());
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert_eq!(runtime.native_usage().cpu_reserved, 1);
     runtime
         .finish_native(&second, b"second-app-synthetic", &next)
         .unwrap();
