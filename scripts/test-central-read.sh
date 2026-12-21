@@ -123,6 +123,11 @@ PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 cargo test --manifest-path "$work/Cargo.toml" --locked --offline
 cargo build --manifest-path "$work/Cargo.toml" --bin horizon-package-check --bin horizon-catalogue --bin horizon-commission --bin horizon-release-sandbox --bin horizon-intent-prepare --bin horizon-intent-reconcile --locked --offline
+# Start a fresh official CLI only after the test-only writer process exits.
+HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/debug/horizon-release-sandbox" \
+    cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
+    --ignored --exact release_transition::tests::fresh_cli_distinguishes_selector_fault_visibility
+
 # Exercise the real executable. Invalid credentials must fail before any connection.
 status=0
 printf 'placeholder\nidentical\nidentical\n' |

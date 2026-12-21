@@ -667,6 +667,191 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the newly built official sandbox release CLI"]
+    fn fresh_cli_distinguishes_selector_fault_visibility() {
+        use crate::deployment::ReleasePaths;
+        use crate::release_staging::{place_sandbox_slot, stage_base};
+        use sha2::{Digest, Sha256};
+        use std::{
+            env, fs,
+            io::Write,
+            os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+            path::{Path, PathBuf},
+            process::Command,
+        };
+        const TEST: &str =
+            "release_transition::tests::fresh_cli_distinguishes_selector_fault_visibility";
+        let hex = |bytes: &[u8]| -> String {
+            use std::fmt::Write;
+            bytes.iter().fold(String::new(), |mut out, byte| {
+                write!(out, "{byte:02x}").unwrap();
+                out
+            })
+        };
+        let key = Ed25519KeyPair::from_seed_unchecked(&[61; 32]).unwrap();
+        let signer: [u8; 32] = key.public_key().as_ref().try_into().unwrap();
+
+        if let Some(dir) = env::var_os("HZ_SELECTOR_FIXTURE_CHILD") {
+            let root = PathBuf::from(dir);
+            assert!(root.parent() == Some(env::temp_dir().as_path()));
+            assert!(root
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("hz-selector-fault-cli-"));
+            let target =
+                crate::intent_input::hex::<32>(&env::var("HZ_SELECTOR_FIXTURE_TARGET").unwrap())
+                    .unwrap();
+            let selector = SandboxSelector::open(&root).unwrap();
+            let (prior, prior_slot) = selector.observe_selected_for(&signer).unwrap();
+            assert_eq!(prior.generation(), 2);
+            assert_eq!(prior.highest_sequence(), 8);
+            let expected = selector
+                .preview_installed_transition(
+                    2,
+                    BasePin {
+                        signer: &signer,
+                        sequence: 7,
+                        manifest: target,
+                    },
+                    Some(RollbackPin {
+                        current_manifest: prior_slot.release().manifest_digest(),
+                        target_manifest: target,
+                        minimum_sequence: 7,
+                    }),
+                )
+                .unwrap();
+            let failure = |_: &fs::File| Err(std::io::Error::other("synthetic sync fault"));
+            let mode = env::var("HZ_SELECTOR_FIXTURE_FAULT").unwrap();
+            let result = match mode.as_str() {
+                "record" => selector.write_with_sync(expected, false, failure, |_| {
+                    panic!("no parent sync after a staged-record fault")
+                }),
+                "parent" => selector.write_with_sync(expected, false, fs::File::sync_all, failure),
+                _ => panic!("unknown fixture fault"),
+            };
+            assert!(match mode.as_str() {
+                "record" => matches!(result, Err(SelectorError::Io(_))),
+                "parent" => matches!(result, Err(SelectorError::SyncUnknown(_))),
+                _ => false,
+            });
+            return;
+        }
+
+        let inspector = env::var_os("HZ_SANDBOX_RELEASE_INSPECTOR").unwrap();
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = env::temp_dir().join(format!("hz-selector-fault-cli-{id:032x}"));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let install = |sequence, marker: u8| {
+            let source = root.join(format!("source-{sequence}"));
+            fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+            let paths = ["manifest", "sig", "ssdb", "auth"].map(|name| source.join(name));
+            let ssdb = [0x7f, b'E', b'L', b'F', marker];
+            let auth = [0x7f, b'E', b'L', b'F', marker + 1];
+            let manifest = unsigned_manifest(
+                sequence,
+                Sha256::digest(ssdb).into(),
+                Sha256::digest(auth).into(),
+            )
+            .unwrap();
+            let signature = key.sign(&manifest);
+            for ((path, bytes), mode) in paths
+                .iter()
+                .zip([manifest.as_slice(), signature.as_ref(), &ssdb, &auth])
+                .zip([0o600, 0o600, 0o700, 0o700])
+            {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(mode)
+                    .open(path)
+                    .unwrap()
+                    .write_all(bytes)
+                    .unwrap();
+            }
+            let digest = Sha256::digest(manifest).into();
+            let staged = stage_base(
+                ReleasePaths {
+                    manifest: &paths[0],
+                    signature: &paths[1],
+                    ssdb_binary: &paths[2],
+                    auth_binary: &paths[3],
+                },
+                &root,
+                &signer,
+                sequence,
+                digest,
+            )
+            .unwrap();
+            place_sandbox_slot(staged.directory(), &root, &signer, sequence, digest).unwrap();
+            digest
+        };
+        let target = install(7, 1);
+        let prior = install(8, 3);
+        {
+            let mut selector = SandboxSelector::open(&root).unwrap();
+            selector
+                .initialize_installed(BasePin {
+                    signer: &signer,
+                    sequence: 7,
+                    manifest: target,
+                })
+                .unwrap();
+            selector
+                .select_installed(
+                    1,
+                    BasePin {
+                        signer: &signer,
+                        sequence: 8,
+                        manifest: prior,
+                    },
+                    None,
+                )
+                .unwrap();
+        }
+
+        let run_fault = |mode| {
+            let out = Command::new(env::current_exe().unwrap())
+                .args(["--ignored", "--exact", TEST])
+                .env_clear()
+                .env("HZ_SELECTOR_FIXTURE_CHILD", &root)
+                .env("HZ_SELECTOR_FIXTURE_TARGET", hex(&target))
+                .env("HZ_SELECTOR_FIXTURE_FAULT", mode)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        let inspect = |sequence: &str, manifest: &[u8; 32], generation: &str, floor: &str| {
+            let before = fs::read(root.join(SELECTOR_NAME)).unwrap();
+            let out = Command::new(Path::new(&inspector))
+                .env_clear()
+                .arg("inspect-exact")
+                .arg(&root)
+                .arg(hex(&signer))
+                .args([sequence, &hex(manifest), generation, floor])
+                .output()
+                .unwrap();
+            assert_eq!(fs::read(root.join(SELECTOR_NAME)).unwrap(), before);
+            out.status.code()
+        };
+        run_fault("record");
+        assert_eq!(inspect("8", &prior, "2", "8"), Some(0));
+        assert_eq!(inspect("7", &target, "3", "8"), Some(4));
+        run_fault("parent");
+        assert_eq!(inspect("8", &prior, "2", "8"), Some(4));
+        assert_eq!(inspect("7", &target, "3", "8"), Some(0));
+        assert_eq!(inspect("7", &target, "3", "7"), Some(4));
+    }
+
+    #[test]
     fn pinned_observation_rejects_a_mismatched_record_before_slot_lookup() {
         use std::os::unix::fs::DirBuilderExt;
         let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);

@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-308
+# Current checkpoint: HZ-309
 
-See [HZ-308](HZ-308.md): a failed staged selector sync before rename
-leaves the old release selection intact.
+See [HZ-309](HZ-309.md): after a simulated selector write fault and
+writer exit, a fresh official inspector classifies visibility only.
