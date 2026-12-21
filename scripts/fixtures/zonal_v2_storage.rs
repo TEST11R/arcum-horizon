@@ -301,6 +301,27 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
             .generation(),
         baseline_generation
     );
+    // A repeat restore must preserve uniqueness reservations, not just bytes.
+    for column in 0..3 {
+        let mut duplicate = [
+            Value::Text("tenant-second|EU7"),
+            Value::Text("zero-second"),
+            Value::Text("mini-second"),
+            Value::Integer(1),
+            Value::Boolean(true),
+        ];
+        duplicate[column] = active[column];
+        let mut candidate =
+            TableTransaction::open(second.flat_dir(&db), second_scope, &second_key).unwrap();
+        assert!(matches!(
+            candidate.put(table, replacement, None, &duplicate),
+            Err(TableError::Unique)
+        ));
+    }
+    let unchanged =
+        TableTransaction::open(second.flat_dir(&db), second_scope, &second_key).unwrap();
+    assert!(unchanged.get(table, replacement).unwrap().is_none());
+    drop(unchanged);
     assert_eq!(rotated_state(), baseline_generation);
 
     // The stock deployment path selects the *current* source point,

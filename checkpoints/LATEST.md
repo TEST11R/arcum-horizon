@@ -1,5 +1,4 @@
-# Current checkpoint: HZ-286
+# Current checkpoint: HZ-287
 
-See [HZ-286](HZ-286.md): two successive stock backup/restore/reconnect
-cycles retained native data and indexes while rotating enrollment
-and storage custody in a disposable fixture.
+See [HZ-287](HZ-287.md): native uniqueness reservations survive two
+successive restores of the disposable catalogue.
