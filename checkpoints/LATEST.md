@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-289
+# Current checkpoint: HZ-290
 
-See [HZ-289](HZ-289.md): a stale cleanup cannot release the next
-app's V2 native reservation.
+See [HZ-290](HZ-290.md): the revoked first client cannot finish
+the second client's active attempt.

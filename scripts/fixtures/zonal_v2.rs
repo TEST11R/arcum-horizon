@@ -282,6 +282,12 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     assert!(runtime.abandon_native(&attempt).is_err());
     assert_eq!(runtime.native_usage().active_reservations, 1);
     assert_eq!(runtime.native_usage().cpu_reserved, 1);
+    assert!(
+        runtime
+            .finish_native(&terminal, b"terminal-synthetic", &next)
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 1);
     runtime
         .finish_native(&second, b"second-app-synthetic", &next)
         .unwrap();
