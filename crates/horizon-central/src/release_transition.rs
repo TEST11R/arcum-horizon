@@ -285,7 +285,7 @@ impl SandboxSelector {
         Ok(record)
     }
 
-    fn read_held_record(&self) -> Result<Selection, SelectorError> {
+    fn open_held_record(&self) -> Result<std::fs::File, SelectorError> {
         use rustix::fs::{openat, Mode, OFlags};
         use std::os::unix::fs::MetadataExt;
         let file = std::fs::File::from(
@@ -306,8 +306,56 @@ impl SandboxSelector {
         {
             return Err(SelectorError::Policy(SelectionError::Record));
         }
+        Ok(file)
+    }
+
+    fn read_record(file: std::fs::File) -> Result<Selection, SelectorError> {
         let record = crate::deployment::record::<SELECTION_LEN>(file).map_err(SelectorError::Io)?;
         Selection::parse(&record).map_err(SelectorError::Policy)
+    }
+
+    fn read_held_record(&self) -> Result<Selection, SelectorError> {
+        Self::read_record(self.open_held_record()?)
+    }
+
+    /// Explicitly sync the exact currently visible selection and its parent
+    /// directory. This does not replay selection, start a package, sync all
+    /// payload data, or establish cold-restart or power-loss durability.
+    pub fn sync_exact_selection(
+        &self,
+        expected: BasePin<'_>,
+        generation: u64,
+        highest_sequence: u64,
+    ) -> Result<Selection, SelectorError> {
+        use std::os::unix::fs::MetadataExt;
+        let (selected, base) = self.observe_selected_for(expected.signer)?;
+        if selected.generation() != generation
+            || selected.highest_sequence() != highest_sequence
+            || base.release().sequence() != expected.sequence
+            || base.release().manifest_digest() != expected.manifest
+        {
+            return Err(SelectorError::Policy(SelectionError::Stale));
+        }
+        let file = self.open_held_record()?;
+        if Self::read_record(file.try_clone().map_err(SelectorError::Io)?)? != selected {
+            return Err(SelectorError::Policy(SelectionError::Stale));
+        }
+        let md = file.metadata().map_err(SelectorError::Io)?;
+        self.require_original_directory()?;
+        file.sync_all().map_err(SelectorError::SyncUnknown)?;
+        self.root.sync_all().map_err(SelectorError::SyncUnknown)?;
+        let verified = self.confirm_written(selected)?;
+        let named = self
+            .open_held_record()
+            .and_then(|record| record.metadata().map_err(SelectorError::Io))
+            .map_err(|_| SelectorError::ObservationUnknown)?;
+        if (named.dev(), named.ino(), named.ctime(), named.ctime_nsec())
+            != (md.dev(), md.ino(), md.ctime(), md.ctime_nsec())
+            || self.inspect().ok() != Some(verified)
+        {
+            return Err(SelectorError::ObservationUnknown);
+        }
+        Ok(verified)
     }
 
     fn require_original_directory(&self) -> Result<(), SelectorError> {

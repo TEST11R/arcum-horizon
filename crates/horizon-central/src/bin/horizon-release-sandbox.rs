@@ -125,6 +125,7 @@ mod linux {
             eprintln!("       horizon-release-sandbox rollback|preview-rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE");
             eprintln!("       horizon-release-sandbox inspect ROOT SIGNER");
             eprintln!("       horizon-release-sandbox inspect-exact ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION [EXPECTED_HIGH_WATER]");
+            eprintln!("       horizon-release-sandbox sync-exact ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION EXPECTED_HIGH_WATER");
             ExitCode::from(2)
         };
         let [action, root, signer, tail @ ..] = args.as_slice() else {
@@ -211,6 +212,25 @@ mod linux {
                         eprintln!("SANDBOX_SELECTION_INDETERMINATE; exact expected selection not verified");
                         ExitCode::from(4)
                     }
+                }
+            }
+            (Some("sync-exact"), [generation, high_water]) => {
+                let (Some(generation), Some(high_water)) =
+                    (positive(generation), positive(high_water))
+                else {
+                    return usage();
+                };
+                match SandboxSelector::open(root)
+                    .and_then(|x| x.sync_exact_selection(pin, generation, high_water))
+                {
+                    Ok(selected) => {
+                        println!("SANDBOX_SELECTOR_SYNC_ACKNOWLEDGED generation={}; COLD DURABILITY NOT TESTED", selected.generation());
+                        ExitCode::SUCCESS
+                    }
+                    Err(SelectorError::SyncUnknown(_) | SelectorError::ObservationUnknown) => {
+                        unknown()
+                    }
+                    Err(_) => refused(),
                 }
             }
             (Some("initialize"), []) => {
