@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-274
+# Current checkpoint: HZ-275
 
-See [HZ-274](HZ-274.md): rebuilt all six optimized Central diagnostics
-from HZ-273 offline and recorded their SHA-256 values. They are unsigned
-build evidence, not a production service release.
+See [HZ-275](HZ-275.md): sandbox release inspection and selection
+check the independent signer pin before resolving a slot. Live
+service qualification remains open.

@@ -321,11 +321,30 @@ impl SandboxSelector {
     pub fn observe_selected(
         &self,
     ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
+        self.observe_selected_with_authority(None)
+    }
+
+    /// Require an independent caller pin before resolving the slot. The
+    /// selector's record supplies the sequence and slot, not signer trust.
+    pub fn observe_selected_for(
+        &self,
+        signer: &[u8; 32],
+    ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
+        self.observe_selected_with_authority(Some(signer))
+    }
+
+    fn observe_selected_with_authority(
+        &self,
+        signer: Option<&[u8; 32]>,
+    ) -> Result<(Selection, crate::release_staging::SandboxInstalledBase), SelectorError> {
         self.require_original_directory()?;
         let selection = self.inspect()?;
+        if signer.is_some_and(|expected| expected != &selection.authority) {
+            return Err(SelectorError::Policy(SelectionError::Record));
+        }
         let base = crate::release_staging::verify_sandbox_slot(
             &self.path,
-            &selection.authority,
+            signer.unwrap_or(&selection.authority),
             selection.current_sequence,
             selection.manifest,
         )
@@ -382,7 +401,7 @@ impl SandboxSelector {
         target: BasePin<'_>,
         rollback: Option<RollbackPin>,
     ) -> Result<Selection, SelectorError> {
-        let current = self.observe_selected_base()?;
+        let (_, current) = self.observe_selected_for(target.signer)?;
         let next = crate::release_staging::verify_sandbox_slot(
             &self.path,
             target.signer,
@@ -482,6 +501,30 @@ mod tests {
             seq,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn pinned_observation_rejects_a_mismatched_record_before_slot_lookup() {
+        use std::os::unix::fs::DirBuilderExt;
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let root = std::env::temp_dir().join(format!("hz-selector-pinned-{id:032x}"));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        let release = signed(1, 7, 2);
+        selector.initialize(&release).unwrap();
+        assert!(matches!(
+            selector.observe_selected_for(&[88; 32]),
+            Err(SelectorError::Policy(SelectionError::Record))
+        ));
+        assert!(matches!(
+            selector.observe_selected_for(&release.authority()),
+            Err(SelectorError::Installed(_))
+        ));
+        drop(selector);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
