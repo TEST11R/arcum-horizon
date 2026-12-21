@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-280
+# Current checkpoint: HZ-281
 
-See [HZ-280](HZ-280.md): local package preflight requires different
-bytes for SSDB, Auth and Sentinel. Signed package custody and real
-service startup remain unqualified.
+See [HZ-281](HZ-281.md): native package preflight refuses incomplete
+executable/path-pin configuration before staging. Signed service
+startup remains unqualified.

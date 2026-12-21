@@ -39,6 +39,15 @@ stage_package() {
     chmod 700 "$target_path"
 }
 
+require_package_pair() {
+    if { [ -n "$2" ] && [ -z "$3" ]; } || { [ -z "$2" ] && [ -n "$3" ]; }; then
+        echo "$1 executable and SHA-256 pin must be provided together; no fixture started" >&2
+        exit 2
+    fi
+}
+require_package_pair SSDB "${SSDB_BIN:-}" "${SSDB_PACKAGE_SHA256:-}"
+require_package_pair Auth "${AUTH_PACKAGE_BIN:-}" "${AUTH_PACKAGE_SHA256:-}"
+require_package_pair Sentinel "${SENTINEL_PACKAGE_BIN:-}" "${SENTINEL_PACKAGE_SHA256:-}"
 if [ -n "${SSDB_BIN:-}" ]; then
     engine="$work/ssdb-package"
     stage_package SSDB "$SSDB_BIN" "${SSDB_PACKAGE_SHA256:-}" "$engine"

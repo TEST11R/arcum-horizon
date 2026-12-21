@@ -19,13 +19,15 @@ with tempfile.TemporaryDirectory(prefix="horizon-role-proof-") as work:
         path.chmod(0o700)
         source.append((str(path), hashlib.sha256(payload).hexdigest()))
 
-    def invoke(mapping, override=None):
+    def invoke(mapping, override=None, omitted=None, mode="--package-preflight-only"):
         env = {"PATH": os.environ["PATH"]}
         for (path_key, digest_key), (path, digest) in zip(roles, mapping):
             env[path_key], env[digest_key] = path, digest
         if override is not None:
             env["AUTH_PACKAGE_SHA256"] = override
-        return subprocess.run(["sh", runner, "--package-preflight-only"], env=env,
+        if omitted is not None:
+            env.pop(omitted)
+        return subprocess.run(["sh", runner, mode], env=env,
                               capture_output=True, text=True, timeout=15)
 
     passed = invoke(source)
@@ -41,4 +43,9 @@ with tempfile.TemporaryDirectory(prefix="horizon-role-proof-") as work:
         assert duplicate.stderr == f"{message} must be distinct package bytes; no fixture started\n"
     wrong = invoke(source, "01" * 32)
     assert wrong.returncode == 2 and wrong.stdout == "" and "SHA-256 mismatch" in wrong.stderr, wrong
+    for role, keys in zip(("SSDB", "Auth", "Sentinel"), roles):
+        for key in keys:
+            orphan = invoke(source, omitted=key, mode="--offline-only")
+            assert orphan.returncode == 2 and orphan.stdout == "", orphan
+            assert orphan.stderr == f"{role} executable and SHA-256 pin must be provided together; no fixture started\n"
 print("PACKAGE-PREFLIGHT-DISTINCT-ROLES-PASS")
