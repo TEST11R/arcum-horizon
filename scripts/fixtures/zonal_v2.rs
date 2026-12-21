@@ -179,7 +179,7 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         terminal_enabled: Cell::new(true),
     };
     let mut runtime =
-        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(4).unwrap());
+        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(8).unwrap());
     let version = Version {
         major: NonZeroU32::MIN,
         minor: 0,
@@ -218,7 +218,7 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
     state
         .observe(&tenant, &provider, NonZeroU64::MIN, true, true)
         .unwrap();
-    state
+    let enabled = state
         .transition(&tenant, &provider, NonZeroU64::MIN, ProviderState::Enabled)
         .unwrap();
     runtime
@@ -314,4 +314,26 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         (TaskState::Completed, Some(13))
     );
     assert_eq!(runtime.native_usage().active_reservations, 0);
+    let previous = submit(&mut runtime, &second, b"second-app-synthetic", 3).unwrap();
+    let (_, state) = runtime.configure();
+    let disabled = state
+        .transition(&tenant, &provider, enabled, ProviderState::Disabled)
+        .unwrap();
+    state
+        .observe(&tenant, &provider, disabled, true, true)
+        .unwrap();
+    let successor = state
+        .transition(&tenant, &provider, disabled, ProviderState::Enabled)
+        .unwrap();
+    assert!(successor > enabled);
+    assert!(
+        runtime
+            .start_native(&second, b"second-app-synthetic", &previous)
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    assert_eq!(
+        execute(&mut runtime, &second, b"second-app-synthetic", 4),
+        Ok(13)
+    );
 }
