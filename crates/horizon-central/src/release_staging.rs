@@ -393,7 +393,7 @@ fn verify_sandbox_package(
     }
     check_package_entries(&directory)?;
     let files = FILES.map(|name| directory.join(name));
-    let release = with_sandbox_artifacts(&files, || {
+    let release = with_sandbox_artifacts(&files, [0o400, 0o400, 0o500, 0o500], || {
         let paths = ReleasePaths {
             manifest: &files[0],
             signature: &files[1],
@@ -421,10 +421,11 @@ fn verify_sandbox_package(
 
 fn with_sandbox_artifacts<T>(
     files: &[PathBuf; 4],
+    modes: [u32; 4],
     verify: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     let mut held = Vec::with_capacity(files.len());
-    for (path, expected_mode) in files.iter().zip([0o400, 0o400, 0o500, 0o500]) {
+    for (path, expected_mode) in files.iter().zip(modes) {
         let file = components::open_operator_staging(path).map_err(Error::Io)?;
         let before = file.metadata().map_err(Error::Io)?;
         if before.mode() & 0o7777 != expected_mode || before.nlink() != 1 {
@@ -490,25 +491,38 @@ pub fn verify_staged_base(
     expected_manifest: [u8; 32],
 ) -> Result<VerifiedRelease, Error> {
     let directory = components::private(directory, true).map_err(Error::Io)?;
-    if fs::metadata(&directory).map_err(Error::Io)?.uid() != rustix::process::geteuid().as_raw() {
+    let before = fs::symlink_metadata(&directory).map_err(Error::Io)?;
+    if !before.is_dir()
+        || before.uid() != rustix::process::geteuid().as_raw()
+        || before.mode() & 0o7777 != 0o700
+    {
         return Err(Error::Manifest);
     }
+    check_package_entries(&directory)?;
     let copies = FILES.map(|name| directory.join(name));
-    let manifest = crate::deployment::record::<MANIFEST_LEN>(
-        components::open_operator_staging(&copies[0]).map_err(Error::Io)?,
-    )
-    .map_err(Error::Io)?;
-    let signature = crate::deployment::record::<64>(
-        components::open_operator_staging(&copies[1]).map_err(Error::Io)?,
-    )
-    .map_err(Error::Io)?;
-    let observed = VerifiedRelease::verify(&manifest, &signature, signer, sequence)
-        .map_err(|e| Error::Verify(OpenError::Release(e)))?;
-    if observed.manifest_digest() != expected_manifest {
+    let observed = with_sandbox_artifacts(&copies, [0o600; 4], || {
+        let manifest = crate::deployment::record::<MANIFEST_LEN>(
+            components::open_operator_staging(&copies[0]).map_err(Error::Io)?,
+        )
+        .map_err(Error::Io)?;
+        let signature = crate::deployment::record::<64>(
+            components::open_operator_staging(&copies[1]).map_err(Error::Io)?,
+        )
+        .map_err(Error::Io)?;
+        let observed = VerifiedRelease::verify(&manifest, &signature, signer, sequence)
+            .map_err(|e| Error::Verify(OpenError::Release(e)))?;
+        if observed.manifest_digest() != expected_manifest {
+            return Err(Error::Manifest);
+        }
+        check_inert_elf(&copies[2], observed.digest(PackageRole::Ssdb))?;
+        check_inert_elf(&copies[3], observed.digest(PackageRole::Auth))?;
+        Ok(observed)
+    })?;
+    check_package_entries(&directory)?;
+    let after = fs::symlink_metadata(&directory).map_err(Error::Io)?;
+    if !same_sandbox_artifact(&before, &after) {
         return Err(Error::Manifest);
     }
-    check_inert_elf(&copies[2], observed.digest(PackageRole::Ssdb))?;
-    check_inert_elf(&copies[3], observed.digest(PackageRole::Auth))?;
     Ok(observed)
 }
 
@@ -543,11 +557,14 @@ mod tests {
                 .write_all(b"opaque sandbox evidence")
                 .unwrap();
         }
-        assert_eq!(with_sandbox_artifacts(&files, || Ok(17)).unwrap(), 17);
+        assert_eq!(
+            with_sandbox_artifacts(&files, [0o400, 0o400, 0o500, 0o500], || Ok(17)).unwrap(),
+            17
+        );
         let before = fs::read(&files[2]).unwrap();
         let replacement = root.join("replacement");
         assert!(matches!(
-            with_sandbox_artifacts(&files, || {
+            with_sandbox_artifacts(&files, [0o400, 0o400, 0o500, 0o500], || {
                 OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -822,6 +839,21 @@ mod tests {
         fs::set_permissions(&installed_auth, fs::Permissions::from_mode(0o500)).unwrap();
         let received = verify_staged_base(staged.directory(), signer, 3, exact).unwrap();
         assert_eq!(received.manifest_digest(), exact);
+        let extra = staged.directory().join("untracked");
+        fs::write(&extra, b"untracked staging data").unwrap();
+        assert!(matches!(
+            verify_staged_base(staged.directory(), signer, 3, exact),
+            Err(Error::Manifest)
+        ));
+        fs::remove_file(extra).unwrap();
+        let signature_link = root.join("staged-signature-link");
+        fs::hard_link(staged.directory().join("base.sig"), &signature_link).unwrap();
+        assert!(matches!(
+            verify_staged_base(staged.directory(), signer, 3, exact),
+            Err(Error::Manifest)
+        ));
+        fs::remove_file(signature_link).unwrap();
+        assert!(verify_staged_base(staged.directory(), signer, 3, exact).is_ok());
         fs::write(staged.directory().join("auth.elf"), b"\x7fELFchanged").unwrap();
         assert!(matches!(
             verify_staged_base(staged.directory(), signer, 3, exact),
