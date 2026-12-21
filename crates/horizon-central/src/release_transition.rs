@@ -398,12 +398,7 @@ impl SandboxSelector {
     }
 
     fn confirm_written(&self, written: Selection) -> Result<Selection, SelectorError> {
-        if self
-            .observe_selected()
-            .map(|(record, _)| record)
-            .ok()
-            != Some(written)
-        {
+        if self.observe_selected().map(|(record, _)| record).ok() != Some(written) {
             return Err(SelectorError::ObservationUnknown);
         }
         Ok(written)
@@ -430,6 +425,7 @@ impl SandboxSelector {
             openat, renameat, renameat_with, unlinkat, AtFlags, Mode, OFlags, RenameFlags,
         };
         use std::io::Write;
+        self.require_original_directory()?;
         let id = crate::fresh_ids()
             .map_err(|_| SelectorError::Io(std::io::Error::other("random unavailable")))?[0];
         let temp = format!(".hz-pending-{:032x}", u128::from_ne_bytes(id));
@@ -464,6 +460,8 @@ impl SandboxSelector {
             return Err(SelectorError::Io(error));
         }
         self.root.sync_all().map_err(SelectorError::SyncUnknown)?;
+        self.require_original_directory()
+            .map_err(|_| SelectorError::ObservationUnknown)?;
         Ok(next)
     }
 }
@@ -484,6 +482,30 @@ mod tests {
             seq,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sandbox_initialization_refuses_a_detached_root_without_writing_either_tree() {
+        use std::os::unix::fs::DirBuilderExt;
+        let id = u128::from_ne_bytes(crate::fresh_ids().unwrap()[0]);
+        let parent = std::env::temp_dir().join(format!("hz-selector-detached-{id:032x}"));
+        let root = parent.join("current");
+        let retired = parent.join("retired");
+        let mut dirs = std::fs::DirBuilder::new();
+        dirs.mode(0o700);
+        dirs.create(&parent).unwrap();
+        dirs.create(&root).unwrap();
+        let mut selector = SandboxSelector::open(&root).unwrap();
+        std::fs::rename(&root, &retired).unwrap();
+        dirs.create(&root).unwrap();
+        assert!(matches!(
+            selector.initialize(&signed(1, 7, 2)),
+            Err(SelectorError::Policy(SelectionError::Stale))
+        ));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&retired).unwrap().count(), 0);
+        drop(selector);
+        std::fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
