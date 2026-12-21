@@ -1,5 +1,4 @@
-# Current checkpoint: HZ-295
+# Current checkpoint: HZ-296
 
-See [HZ-295](HZ-295.md): a provider's own healthy report cannot resume
-waiting work. Trusted health confirmation can restore a qualified
-provider without rotating its generation.
+See [HZ-296](HZ-296.md): the offline zonal fixture verifies that a prior
+app-wide grant cannot substitute for an exact resource binding.

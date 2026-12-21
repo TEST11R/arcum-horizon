@@ -4,12 +4,12 @@
 use horizon_core::catalogue::{Name, Zone, ZoneKey};
 use horizon_core::zonal_v2::{HostPin, Mismatch};
 use mini_horizon_v2::bindings::{
-    BindRequest, BindingError, OperationAuthority, ProviderState, Scope,
+    BindRequest, BindingError, OperationAuthority, ProviderState, ResourceScope, Scope,
 };
 use mini_horizon_v2::bootstrap::{AppVerifier, BootstrapError, Manifest, Requirement, VerifiedApp};
 use mini_horizon_v2::contracts::{
-    CapabilityDescriptor, CapabilityId, ClientDescriptor, ClientId, NativeHostId, OperationId,
-    ProviderDescriptor, ProviderId, PublisherId, SupportedVersions, TenantId, Version,
+    AppResourceId, CapabilityDescriptor, CapabilityId, ClientDescriptor, ClientId, NativeHostId,
+    OperationId, ProviderDescriptor, ProviderId, PublisherId, SupportedVersions, TenantId, Version,
 };
 use mini_horizon_v2::host_request::CheckedAddRequest;
 use mini_horizon_v2::host_startup::HostStartupConfig;
@@ -51,6 +51,16 @@ impl OperationAuthority for Authority {
         } else {
             Err(BindingError::Denied)
         }
+    }
+    fn resource_grant_revision(&self, scope: &Scope) -> Result<NonZeroU64, BindingError> {
+        if scope.client.as_str() != "fixture.second"
+            || !scope.resource.as_ref().is_some_and(|resource| {
+                resource.id.as_str() == "fixture.counter" && resource.generation == NonZeroU64::MIN
+            })
+        {
+            return Err(BindingError::Denied);
+        }
+        self.grant_revision(scope)
     }
 }
 
@@ -212,7 +222,7 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         terminal_enabled: Cell::new(true),
     };
     let mut runtime =
-        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(10).unwrap());
+        LocalRuntime::with_native_host(&auth, &auth, native_host, NonZeroUsize::new(12).unwrap());
     let version = Version {
         major: NonZeroU32::MIN,
         minor: 0,
@@ -459,4 +469,76 @@ fn exact_zone_and_installed_v2_host_then_separate_app_grants() {
         app.observe(&paused).unwrap(),
         (TaskState::Completed, Some(13))
     );
+    let exact = ResourceScope {
+        id: AppResourceId::new("fixture.counter").unwrap(),
+        generation: NonZeroU64::MIN,
+    };
+    let old_or_other = ResourceScope {
+        generation: NonZeroU64::new(2).unwrap(),
+        ..exact.clone()
+    };
+    let request = || BindRequest {
+        capability: &requirement.capability,
+        operation: requirement.operations.first().unwrap(),
+    };
+    let input = CheckedAdd { left: 6, right: 7 };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let request_id = NonZeroU64::new(9).unwrap();
+    let app_wide = app.bind(request()).unwrap();
+    let (_, state) = runtime.configure();
+    state.require_resources(&tenant, &[request()]).unwrap();
+    let mut app = runtime.client(&second, b"second-app-synthetic").unwrap();
+    assert!(app.bind(request()).is_err());
+    assert!(app.bind_resource(request(), old_or_other.clone()).is_err());
+    assert!(
+        app.submit_for_resource(&exact, app_wide, request_id, input, deadline)
+            .is_err()
+    );
+    let scoped = app.bind_resource(request(), exact.clone()).unwrap();
+    let scoped_ticket = app
+        .submit_for_resource(&exact, scoped, request_id, input, deadline)
+        .unwrap();
+    assert!(
+        runtime
+            .start_native(&second, b"second-app-synthetic", &scoped_ticket)
+            .is_err()
+    );
+    assert!(
+        runtime
+            .start_native_for_resource(
+                &second,
+                b"second-app-synthetic",
+                &old_or_other,
+                &scoped_ticket
+            )
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
+    let Start::Started(scoped_attempt) = runtime
+        .start_native_for_resource(&second, b"second-app-synthetic", &exact, &scoped_ticket)
+        .unwrap()
+    else {
+        panic!("the scoped request must start only for its exact resource");
+    };
+    assert!(
+        runtime
+            .finish_native_for_resource(
+                &second,
+                b"second-app-synthetic",
+                &old_or_other,
+                &scoped_attempt
+            )
+            .is_err()
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 1);
+    assert_eq!(
+        runtime.finish_native_for_resource(
+            &second,
+            b"second-app-synthetic",
+            &exact,
+            &scoped_attempt
+        ),
+        Ok(TaskState::Completed)
+    );
+    assert_eq!(runtime.native_usage().active_reservations, 0);
 }
