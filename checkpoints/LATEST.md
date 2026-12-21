@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-282
+# Current checkpoint: HZ-283
 
-See [HZ-282](HZ-282.md): the stock native restore API refused a second
-restore to an existing destination and preserved its newer row.
-Live service startup and rollback remain unqualified.
+See [HZ-283](HZ-283.md): a native reconnect to an already enrolled
+name is refused without consuming the isolated restored copy. Live
+service readiness remains unqualified.

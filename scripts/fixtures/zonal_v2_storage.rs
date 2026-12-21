@@ -143,6 +143,21 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
         "restore destination already exists"
     );
     assert!(open().get(table, marker_id).unwrap().is_none());
+    let original_principal = app.principal;
+    assert_eq!(
+        reconnect(&db, "zones-restore", name)
+            .unwrap_err()
+            .to_string(),
+        "application is already enrolled"
+    );
+    assert_eq!(load_app(&db, name).unwrap().principal, original_principal);
+    assert_eq!(source_generation(), baseline_generation);
+    let still_available =
+        TableTransaction::open(restored.join("flat"), restored_scope, &restored_key).unwrap();
+    let still_restored = still_available.get(table, marker_id).unwrap().unwrap();
+    assert_eq!(still_restored.values, destination_only);
+    assert_eq!(still_restored.version, marker_version);
+    drop(still_available);
     reconnect(&db, "zones-restore", "zones-copy").unwrap();
     let copy = load_app(&db, "zones-copy").unwrap();
     let copy_scope = copy.data_scope(&engine).unwrap();
