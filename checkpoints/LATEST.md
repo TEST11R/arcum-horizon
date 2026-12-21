@@ -1,4 +1,4 @@
-# Current checkpoint: HZ-305
+# Current checkpoint: HZ-306
 
-See [HZ-305](HZ-305.md): preview the same protected sandbox upgrade
-checks as selection without modifying the record.
+See [HZ-306](HZ-306.md): preview a pinned sandbox rollback using the
+same transition checks as the write, without changing selection.

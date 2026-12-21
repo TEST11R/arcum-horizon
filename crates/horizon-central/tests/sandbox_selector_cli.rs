@@ -144,6 +144,29 @@ fn exact_signed_inert_slots_survive_cli_upgrade_and_rollback() {
     assert!(success(cli("select", root, &signer, &["8", &next, "1"])).contains("generation=2"));
     assert!(success(cli("inspect", root, &signer, &[]))
         .contains(&format!("manifest={next} generation=2")));
+    let upgraded = fs::read(&selected).unwrap();
+    refused(cli(
+        "preview-rollback",
+        root,
+        &signer,
+        &["7", &first, "2", &first, "7"],
+    ));
+    refused(cli(
+        "preview-rollback",
+        root,
+        &signer,
+        &["7", &first, "2", &next, "8"],
+    ));
+    assert_eq!(
+        success(cli(
+            "preview-rollback",
+            root,
+            &signer,
+            &["7", &first, "2", &next, "7"]
+        )),
+        "SANDBOX_SELECTION_PREVIEW next_generation=3; NO WRITE OR DEPLOYMENT\n"
+    );
+    assert_eq!(fs::read(&selected).unwrap(), upgraded);
     assert!(success(cli(
         "rollback",
         root,

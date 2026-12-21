@@ -96,6 +96,19 @@ mod linux {
         }
     }
 
+    fn preview(result: Result<Selection, SelectorError>) -> ExitCode {
+        match result {
+            Ok(next) => {
+                println!(
+                    "SANDBOX_SELECTION_PREVIEW next_generation={}; NO WRITE OR DEPLOYMENT",
+                    next.generation()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(_) => refused(),
+        }
+    }
+
     pub fn main() -> ExitCode {
         let args: Vec<_> = env::args_os().skip(1).take(11).collect();
         let usage = || {
@@ -109,7 +122,7 @@ mod linux {
             eprintln!(
                 "       horizon-release-sandbox select|preview-select ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION"
             );
-            eprintln!("       horizon-release-sandbox rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE");
+            eprintln!("       horizon-release-sandbox rollback|preview-rollback ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION CURRENT_DIGEST MIN_SEQUENCE");
             eprintln!("       horizon-release-sandbox inspect ROOT SIGNER");
             eprintln!("       horizon-release-sandbox inspect-exact ROOT SIGNER SEQ DIGEST EXPECTED_GENERATION [EXPECTED_HIGH_WATER]");
             ExitCode::from(2)
@@ -207,18 +220,10 @@ mod linux {
                 let Some(generation) = positive(generation) else {
                     return usage();
                 };
-                match SandboxSelector::open(root).and_then(|selector| {
-                    selector.preview_installed_transition(generation, pin, None)
-                }) {
-                    Ok(next) => {
-                        println!(
-                            "SANDBOX_SELECTION_PREVIEW next_generation={}; NO WRITE OR DEPLOYMENT",
-                            next.generation()
-                        );
-                        ExitCode::SUCCESS
-                    }
-                    Err(_) => refused(),
-                }
+                preview(
+                    SandboxSelector::open(root)
+                        .and_then(|x| x.preview_installed_transition(generation, pin, None)),
+                )
             }
             (Some("select"), [generation]) => {
                 let Some(generation) = positive(generation) else {
@@ -229,7 +234,7 @@ mod linux {
                         .and_then(|mut x| x.select_installed(generation, pin, None)),
                 )
             }
-            (Some("rollback"), [generation, current, minimum]) => {
+            (Some("rollback" | "preview-rollback"), [generation, current, minimum]) => {
                 let (Some(generation), Some(current_manifest), Some(minimum_sequence)) =
                     (positive(generation), digest(current), positive(minimum))
                 else {
@@ -240,10 +245,16 @@ mod linux {
                     target_manifest: manifest,
                     minimum_sequence,
                 };
-                selection(
-                    SandboxSelector::open(root)
-                        .and_then(|mut x| x.select_installed(generation, pin, Some(rollback))),
-                )
+                if action == "preview-rollback" {
+                    preview(SandboxSelector::open(root).and_then(|x| {
+                        x.preview_installed_transition(generation, pin, Some(rollback))
+                    }))
+                } else {
+                    selection(
+                        SandboxSelector::open(root)
+                            .and_then(|mut x| x.select_installed(generation, pin, Some(rollback))),
+                    )
+                }
             }
             _ => usage(),
         }
