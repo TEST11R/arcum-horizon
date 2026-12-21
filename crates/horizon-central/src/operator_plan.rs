@@ -462,7 +462,7 @@ impl TrustedOperatorPlan {
     pub fn backup_preflight(
         &self,
         pin_path: &Path,
-    ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+    ) -> Result<crate::backup_preflight::CatalogueBackupObservation, TrustedPlanError> {
         self.backup_preflight_with_scope(pin_path, false)
     }
 
@@ -472,7 +472,7 @@ impl TrustedOperatorPlan {
     pub fn identity_bound_backup_preflight(
         &self,
         pin_path: &Path,
-    ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+    ) -> Result<crate::backup_preflight::CatalogueBackupObservation, TrustedPlanError> {
         self.backup_preflight_with_scope(pin_path, true)
     }
 
@@ -480,7 +480,7 @@ impl TrustedOperatorPlan {
         &self,
         pin_path: &Path,
         require_identity: bool,
-    ) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+    ) -> Result<crate::backup_preflight::CatalogueBackupObservation, TrustedPlanError> {
         use crate::backup_preflight::BackupExpectation;
         let file = crate::components::open_controlled(pin_path).map_err(TrustedPlanError::Io)?;
         let expected = BackupExpectation::read(file).map_err(TrustedPlanError::Backup)?;
@@ -545,7 +545,7 @@ impl TrustedOperatorPlan {
 pub(crate) fn verify_catalogue_backup_while_held(
     held: &crate::deployment::HeldCatalogue<'_>,
     expected: &crate::backup_preflight::BackupExpectation,
-) -> Result<crate::backup_preflight::VerifiedBackup, TrustedPlanError> {
+) -> Result<crate::backup_preflight::CatalogueBackupObservation, TrustedPlanError> {
     let source = || held.witness().map_err(TrustedPlanError::Preflight);
     let before = source()?;
     if !expected.matches_held_source(&before) {
@@ -556,7 +556,8 @@ pub(crate) fn verify_catalogue_backup_while_held(
     if source()? != before {
         return Err(TrustedPlanError::BackupScope);
     }
-    artifact.finish().map_err(TrustedPlanError::Backup)
+    let verified = artifact.finish().map_err(TrustedPlanError::Backup)?;
+    Ok(crate::backup_preflight::CatalogueBackupObservation::observed(verified, expected))
 }
 
 fn match_auth_base(expected: &[u8; 32], configured: &[u8; 32]) -> Result<(), TrustedPlanError> {

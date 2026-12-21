@@ -1273,12 +1273,24 @@ mod tests {
         let expectation =
             crate::backup_preflight::BackupExpectation::read(plan.as_bytes()).unwrap();
         assert!(expectation.matches_held_source(&before));
+        use crate::backup_preflight::CatalogueBackupBinding;
+        let strict = verify_catalogue_backup_while_held(&held, &expectation).unwrap();
+        assert_eq!(strict.pin(), expectation.pin);
         assert_eq!(
-            verify_catalogue_backup_while_held(&held, &expectation)
-                .unwrap()
-                .pin(),
-            expectation.pin
+            strict.binding(),
+            CatalogueBackupBinding::NativeStorageIdentity
         );
+        let legacy = plan
+            .lines()
+            .filter(|line| !line.starts_with("source_"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replacen("HZBACK2", "HZBACK1", 1)
+            + "\n";
+        let legacy = crate::backup_preflight::BackupExpectation::read(legacy.as_bytes()).unwrap();
+        let weaker = verify_catalogue_backup_while_held(&held, &legacy).unwrap();
+        assert_eq!(weaker.pin(), strict.pin());
+        assert_eq!(weaker.binding(), CatalogueBackupBinding::TenantAndSchema);
         let wrong_bytes = plan.replace(&digest, &"09".repeat(32));
         let wrong_bytes =
             crate::backup_preflight::BackupExpectation::read(wrong_bytes.as_bytes()).unwrap();

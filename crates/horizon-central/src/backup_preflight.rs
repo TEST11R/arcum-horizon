@@ -160,6 +160,39 @@ impl VerifiedBackup {
     }
 }
 
+/// Scope actually compared during an offline Catalogue backup readback.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CatalogueBackupBinding {
+    TenantAndSchema,
+    NativeStorageIdentity,
+}
+
+/// An observation only. Neither binding permits a restore or startup.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CatalogueBackupObservation {
+    artifact: VerifiedBackup,
+    binding: CatalogueBackupBinding,
+}
+
+impl CatalogueBackupObservation {
+    pub(crate) fn observed(artifact: VerifiedBackup, expected: &BackupExpectation) -> Self {
+        let binding = if expected.has_storage_identity() {
+            CatalogueBackupBinding::NativeStorageIdentity
+        } else {
+            CatalogueBackupBinding::TenantAndSchema
+        };
+        Self { artifact, binding }
+    }
+
+    pub fn pin(self) -> BackupPin {
+        self.artifact.pin()
+    }
+
+    pub fn binding(self) -> CatalogueBackupBinding {
+        self.binding
+    }
+}
+
 fn file_identity(md: &Metadata) -> (u64, u64, u64, i64, i64) {
     (md.dev(), md.ino(), md.len(), md.ctime(), md.ctime_nsec())
 }

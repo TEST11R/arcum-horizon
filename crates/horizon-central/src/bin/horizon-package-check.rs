@@ -306,7 +306,9 @@ fn application_submission_config(args: &[std::ffi::OsString]) -> ExitCode {
 
 #[cfg(target_os = "linux")]
 fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool) -> ExitCode {
-    use horizon_central::operator_plan::TrustedOperatorPlan;
+    use horizon_central::{
+        backup_preflight::CatalogueBackupBinding, operator_plan::TrustedOperatorPlan,
+    };
     use std::path::Path;
     let [plan, expected] = args else {
         eprintln!(
@@ -328,7 +330,7 @@ fn catalogue_backup(args: &[std::ffi::OsString], require_identity: bool) -> Exit
                 pin.bytes
             );
             print_digest(pin.sha256);
-            if require_identity {
+            if verified.binding() == CatalogueBackupBinding::NativeStorageIdentity {
                 print!(" binding=storage_identity");
             }
             println!("; NO RESTORE, STARTUP OR ROW TEST");
