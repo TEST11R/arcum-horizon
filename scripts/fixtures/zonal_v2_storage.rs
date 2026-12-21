@@ -86,6 +86,53 @@ fn zonal_v2_retirement_survives_reopen_and_reserves_all_identities() {
     };
     let baseline_generation = source_generation();
 
+    // Same-engine native backup from a different synthetic application.
+    // Match its generation to the source to isolate the scope difference.
+    let foreign_name = "zones-foreign";
+    enroll(&db, foreign_name, Profile::Private).unwrap();
+    let foreign_table =
+        nonzero(create_table(&db, foreign_name, "horizon-zones", &specs).unwrap()).unwrap();
+    let foreign = load_app(&db, foreign_name).unwrap();
+    let foreign_scope = foreign.data_scope(&engine).unwrap();
+    let foreign_key = secret_key(&foreign.dir(&db).join("flat.key")).unwrap();
+    let foreign_path = foreign.flat_dir(&db);
+    let foreign_generation = || {
+        Rack::open_scoped(&foreign_path, foreign_scope, &foreign_key)
+            .unwrap()
+            .generation()
+    };
+    assert_ne!(foreign_scope.identity, scope.identity);
+    assert_eq!(foreign_scope.epoch, scope.epoch);
+    while foreign_generation() < baseline_generation {
+        let generation = foreign_generation();
+        let label = format!("foreign-{generation}");
+        let mut step = TableTransaction::open(&foreign_path, foreign_scope, &foreign_key).unwrap();
+        step.put(
+            foreign_table,
+            nonzero(generation + 1000).unwrap(),
+            None,
+            &[
+                Value::Text(&label),
+                Value::Text(&label),
+                Value::Text(&label),
+                Value::Integer(1),
+                Value::Boolean(true),
+            ],
+        )
+        .unwrap();
+        step.commit().unwrap();
+    }
+    assert_eq!(foreign_generation(), baseline_generation);
+    let foreign_archive = temp.path().join("foreign.backup");
+    backup(&db, foreign_name, &foreign_archive).unwrap();
+    assert!(restore(&db, name, &foreign_archive, "zones-wrong-source").is_err());
+    assert!(!db.join("restores/zones-wrong-source/flat").exists());
+    assert!(reconnect(&db, "zones-wrong-source", "zones-cross-copy").is_err());
+    assert!(!db.join("apps/zones-cross-copy").exists());
+    assert_eq!(source_generation(), baseline_generation);
+    assert_eq!(foreign_generation(), baseline_generation);
+    restore(&db, foreign_name, &foreign_archive, "zones-foreign-valid").unwrap();
+
     // Damage a copy of this synthetic artifact, never the valid backup.
     let damaged = temp.path().join("damaged.backup");
     let mut bytes = fs::read(&artifact).unwrap();

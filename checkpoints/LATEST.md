@@ -1,5 +1,5 @@
-# Current checkpoint: HZ-283
+# Current checkpoint: HZ-284
 
-See [HZ-283](HZ-283.md): a native reconnect to an already enrolled
-name is refused without consuming the isolated restored copy. Live
-service readiness remains unqualified.
+See [HZ-284](HZ-284.md): stock SSDB restore refused a same-generation
+archive from another application. Correctly scoped restore remained
+available in the disposable lab.
