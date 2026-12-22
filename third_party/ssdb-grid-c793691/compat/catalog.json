@@ -1,0 +1,45 @@
+{
+  "library": "libssdb",
+  "library_version": "0.1.0",
+  "engine_version": "0.1.0",
+  "storage_generation": 1,
+  "engine": "ssdb",
+  "frozen_hello": "NSOU\\x01",
+  "negotiation_marker": "0xffffffff",
+  "offer_bytes": 20,
+  "selection_bytes": 10,
+  "endian": "big",
+  "contracts": [
+    {
+      "version": 1,
+      "features": [
+        {"bit": 0, "name": "READ", "operations": ["Read"]},
+        {"bit": 1, "name": "MUTATE", "operations": ["Insert", "Update", "Remove"]},
+        {"bit": 2, "name": "FILTER", "operations": ["Match", "Count", "Locate"]},
+        {"bit": 3, "name": "RELATION", "operations": ["Relate"]},
+        {"bit": 4, "name": "TRAVERSE", "operations": ["Traverse"]},
+        {"bit": 5, "name": "ATOMIC_BATCH", "operations": ["Commit"]}
+      ]
+    },
+    {
+      "version": 2,
+      "features": [
+        {"bit": 0, "name": "READ", "operations": ["Read"]},
+        {"bit": 1, "name": "MUTATE", "operations": ["Insert", "Update", "Remove"]},
+        {"bit": 2, "name": "FILTER", "operations": ["Match", "Count", "Locate"]},
+        {"bit": 3, "name": "RELATION", "operations": ["Relate"]},
+        {"bit": 4, "name": "TRAVERSE", "operations": ["Traverse"]},
+        {"bit": 5, "name": "ATOMIC_BATCH", "operations": ["Commit"]},
+        {"bit": 6, "name": "INTEGER_RANGE", "operations": ["DurableIntegerRangePage"]},
+        {"bit": 7, "name": "PROJECTION_PAGE", "operations": ["PlacementStamp", "ProjectionPage"]}
+      ]
+    }
+  ],
+  "upgrade": {
+    "frozen_v1": "Send no negotiation marker. Hello and request bytes stay on the existing v1 path.",
+    "negotiated": "After the hello, send 0xffffffff and the 20-byte offer. Do not send a caller proof if selection fails.",
+    "selection": "10 bytes: contract version as u16, then the selected feature mask as u64. All zero is a denial.",
+    "library": "0.y upgrades stay on that minor. From 1.0, the major must match and the version must be at least the app minimum.",
+    "retry": "Never resend a rejected negotiation as a frozen v1 session."
+  }
+}

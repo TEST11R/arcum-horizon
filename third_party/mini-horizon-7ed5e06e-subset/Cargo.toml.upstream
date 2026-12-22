@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mh-contracts",
+    "crates/mh-profile",
+    "crates/mh-session",
+    "crates/mh-relay",
+    "crates/mh-agent",
+    "crates/mh-workload",
+    "crates/mh-central",
+    "crates/mh-anp",
+    "crates/mh-zero",
+    "crates/mh-ssdb",
+    "crates/mh-amf",
+    "crates/mh-sdk",
+    "crates/mh-link",
+    "crates/mh-mcp",
+    "crates/mh-sidecar",
+    "crates/mh-effect",
+    "crates/mh-release",
+    "crates/mh-host",
+    "crates/mh-product",
+    "crates/mh-hybrid",
+    "crates/mh-quic",
+    "crates/horizon-peer",
+    "crates/horizon-central",
+    "crates/horizon-mcp",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.88"
+
+[workspace.dependencies]
+mh-contracts = { path = "crates/mh-contracts" }
+mh-profile = { path = "crates/mh-profile" }
+mh-session = { path = "crates/mh-session" }
+mh-relay = { path = "crates/mh-relay" }
+mh-agent = { path = "crates/mh-agent" }
+mh-workload = { path = "crates/mh-workload" }
+mh-central = { path = "crates/mh-central" }
+mh-anp = { path = "crates/mh-anp" }
+mh-zero = { path = "crates/mh-zero" }
+mh-ssdb = { path = "crates/mh-ssdb" }
+mh-amf = { path = "crates/mh-amf" }
+mh-sdk = { path = "crates/mh-sdk" }
+mh-link = { path = "crates/mh-link" }
+mh-mcp = { path = "crates/mh-mcp" }
+mh-sidecar = { path = "crates/mh-sidecar" }
+mh-effect = { path = "crates/mh-effect" }
+mh-release = { path = "crates/mh-release" }
+mh-host = { path = "crates/mh-host" }
+mh-product = { path = "crates/mh-product" }
+mh-hybrid = { path = "crates/mh-hybrid" }
+mh-quic = { path = "crates/mh-quic" }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+aws-lc-rs = "=1.19.0"
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "aws_lc_rs"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["aws_lc_rs"] }
+anp-core = { git = "https://github.com/TEST11R/arcum-protocol-build", rev = "55ee28ca5fd86043597c435e3f8d1b4ceb2bfdf7" }
+anp-transport-quic = { git = "https://github.com/TEST11R/arcum-protocol-build", rev = "55ee28ca5fd86043597c435e3f8d1b4ceb2bfdf7" }
+amf-contracts = { git = "https://github.com/TEST11R/arcum-amf", rev = "887d72711da3967452a97adaa844ce6a74e16eac" }
+amf-guard = { git = "https://github.com/TEST11R/arcum-amf", rev = "887d72711da3967452a97adaa844ce6a74e16eac" }
+amf-storage = { git = "https://github.com/TEST11R/arcum-amf", rev = "887d72711da3967452a97adaa844ce6a74e16eac" }
+amf-core = { git = "https://github.com/TEST11R/arcum-amf", rev = "887d72711da3967452a97adaa844ce6a74e16eac" }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = "deny"

@@ -9,7 +9,8 @@ publish = false
 
 [dependencies]
 horizon-core = { path = "../horizon-core" }
-mh-release = { git = "https://github.com/TEST11R/mini-horizon", rev = "2366bee760597e47dd683b11d387522b5d18d7a5" }
+mh-release = { path = "../../third_party/mini-horizon-7ed5e06e-subset/crates/mh-release" }
 ring = "=0.17.14"
 horizon-store = { path = "../horizon-store" }
 horizon-auth = { path = "../horizon-auth" }
+mh-contracts = { path = "../../third_party/mini-horizon-7ed5e06e-subset/crates/mh-contracts" }

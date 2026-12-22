@@ -1,0 +1,13 @@
+[package]
+name = "mh-zero"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mh-contracts.workspace = true
+
+[lints]
+workspace = true

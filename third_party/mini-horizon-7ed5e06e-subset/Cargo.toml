@@ -1,0 +1,26 @@
+# Build shim (Grok, 2026-12-11): subset of upstream mini-horizon@7ed5e06e workspace.
+# Upstream root manifest kept verbatim as Cargo.toml.upstream (blob 22e9e83f). Only these members
+# were fetched because they have no private git deps (arcum-amf / arcum-protocol-build).
+[workspace]
+resolver = "2"
+members = ["crates/mh-contracts", "crates/mh-zero", "crates/mh-release"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.88"
+
+[workspace.dependencies]
+mh-contracts = { path = "crates/mh-contracts" }
+mh-zero = { path = "crates/mh-zero" }
+mh-release = { path = "crates/mh-release" }
+aws-lc-rs = "=1.19.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = "deny"
