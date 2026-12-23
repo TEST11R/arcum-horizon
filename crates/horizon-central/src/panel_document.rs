@@ -306,6 +306,86 @@ mod route_tests {
     }
 
     #[test]
+    fn late_permit_expiry_discards_rendered_panel_before_http_reply() {
+        use horizon_core::catalogue::{AppKey, ServiceKey, ZoneKey};
+        use std::cell::Cell;
+
+        let n = |value| Name::parse(value).unwrap();
+        let app = AppKey {
+            zone: ZoneKey {
+                tenant: n("fixture-tenant"),
+                zone: n("fixture-zone"),
+            },
+            app: n("fixture-app"),
+            deployment: n("fixture-deployment"),
+        };
+        let a = ServiceKey {
+            app: app.clone(),
+            service: n("fixture-current"),
+        };
+        let b = ServiceKey {
+            app: app.clone(),
+            service: n("fixture-missing"),
+        };
+        let selection = NamedServices::new(&[&a, &b]).unwrap();
+        let req = request("GET", "/horizon");
+
+        for expires_during_render in [false, true] {
+            let active = Cell::new(true);
+            let response = named_panel_response(&req, true, || {
+                gated_named(
+                    &app.zone.tenant,
+                    &selection,
+                    |index, service| {
+                        assert_eq!(service, selection.keys()[index]);
+                        Ok(index)
+                    },
+                    |index| *index == 0 || active.get(),
+                    |allowed| {
+                        assert!(allowed());
+                        let document = render(&[
+                            PanelService {
+                                requested_name: a.service.clone(),
+                                status: ServiceStatus::Current { revision: 42 },
+                            },
+                            PanelService {
+                                requested_name: b.service.clone(),
+                                status: ServiceStatus::NotAvailable,
+                            },
+                        ]);
+                        // The renderer finished but the document has not been
+                        // placed into an HTTP response yet.
+                        if expires_during_render {
+                            active.set(false);
+                        }
+                        Ok(document)
+                    },
+                )
+            });
+
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            if expires_during_render {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                assert_eq!(response.body(), "Panel access denied");
+                assert_eq!(
+                    response.headers()[header::CONTENT_TYPE],
+                    "text/plain; charset=utf-8"
+                );
+            } else {
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(
+                    response.headers()[header::CONTENT_SECURITY_POLICY],
+                    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                );
+                let body = response.body();
+                assert!(body.contains("fixture-current</th><td>Current</td><td>42</td>"));
+                assert!(body.contains("fixture-missing</th><td>Not available</td><td>—</td>"));
+                assert!(!body.contains("fixture-deployment"));
+            }
+        }
+    }
+
+    #[test]
     fn successful_reply_is_html_and_cannot_be_cached_or_embedded() {
         let req = request("GET", "/horizon/services");
         let response = named_panel_response(&req, true, || Ok(render(&[])));
