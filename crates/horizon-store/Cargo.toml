@@ -7,7 +7,18 @@ edition = "2021"
 rust-version = "1.88"
 publish = false
 
+[features]
+legacy-sqlite-preview = ["dep:rusqlite", "dep:serde", "dep:serde_json"]
+
+[[bin]]
+name = "horizon-legacy-preflight"
+path = "src/bin/horizon-legacy-preflight.rs"
+required-features = ["legacy-sqlite-preview"]
+
 [dependencies]
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
+rusqlite = { version = "=0.32.1", optional = true, features = ["bundled"] }
 horizon-core = { path = "../horizon-core" }
 libssdb = { path = "../../third_party/ssdb-grid-c793691", default-features = false, features = ["client"] }
 sha2 = { version = "=0.11.3", default-features = false }

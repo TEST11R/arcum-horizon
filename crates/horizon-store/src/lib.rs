@@ -17,10 +17,13 @@ use std::{
 pub mod evidence;
 pub mod gateway_registry;
 pub mod intent;
+#[cfg(feature = "legacy-sqlite-preview")]
+pub mod legacy_catalogue_review;
 pub mod membership;
 pub mod migration_audit;
 pub mod migration_evidence;
 pub mod nonce;
+pub mod panel_services;
 pub mod publication;
 pub mod worker_approval;
 pub mod zone;

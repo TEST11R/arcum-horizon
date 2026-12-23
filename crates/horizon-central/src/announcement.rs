@@ -679,6 +679,53 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn legacy_snapshot_rehearses_only_a_fresh_scoped_read_publication() {
+        use horizon_store::legacy_catalogue_review::ReviewedCatalogue;
+        use std::{fs, path::PathBuf};
+        let folder=std::env::temp_dir().join(format!("hz-publication-rehearsal-{}",std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        struct Clean(PathBuf);
+        impl Drop for Clean { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
+        let _clean=Clean(folder.clone());
+        let path=folder.join("synthetic.db");
+        let db=rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE rm_apps(id TEXT PRIMARY KEY, namespace TEXT, status TEXT);
+             INSERT INTO rm_apps VALUES('old-router','owner','approved');
+             CREATE TABLE rm_service_catalogues(app_router_id TEXT PRIMARY KEY, tenant_id TEXT, revision INTEGER, entries_json TEXT);").unwrap();
+        let json=r#"[{"serviceId":"items","kind":"http","operations":["GET /items","POST /items"],"writeOperations":["POST /items"],"maxPayloadBytes":512,"state":"LOCAL_ONLY","remoteAnpEnabled":false,"agpEnabled":false}]"#;
+        db.execute("INSERT INTO rm_service_catalogues VALUES('old-router','owner',7,?1)",[json]).unwrap();
+        drop(db);
+        let n=|s|Name::parse(s).unwrap();
+        let app=AppKey{zone:ZoneKey{tenant:n("owner"),zone:n("zone")}, app:n("app"),deployment:n("new")};
+        let snapshot=ReviewedCatalogue::inspect(&path,&n("old-router"),&app).unwrap();
+        assert!(snapshot.candidates([0;32]).is_err());
+        let rows=snapshot.candidates(snapshot.fingerprint()).unwrap();
+        assert_eq!(rows.len(),1);
+        let c=&rows[0];
+        assert_eq!(c.manifest().operations.iter().map(OperationName::as_str).collect::<Vec<_>>(),["GET /items"]);
+        assert_eq!(snapshot.source_revision(),7);
+        let key=Ed25519KeyPair::from_seed_unchecked(&[64;32]).unwrap(); // disposable test key only
+        let publisher=PublisherBinding{app:app.clone(),principal:n("test-publisher"),signing_key:key.public_key().as_ref().try_into().unwrap()};
+        let next=Announcement{key:c.key(),manifest:c.manifest(),revision:1,issued_at:100,expires_at:130,nonce:[9;16]};
+        let signature=key.sign(&next.signing_bytes(&publisher.principal).unwrap());
+        let sig=signature.as_ref().try_into().unwrap();
+        assert!(next.verify(&app.zone.tenant,&publisher,sig,110).is_ok());
+        assert!(next.verify(&app.zone.tenant,&publisher,sig,130).is_err());
+        let other_tenant=n("wrong");
+        assert!(next.verify(&other_tenant,&publisher,sig,110).is_err());
+        let mut substituted=c.manifest().clone();
+        substituted.operations.insert(OperationName::parse("POST /items").unwrap());
+        let bad=Announcement{manifest:&substituted,..next};
+        assert!(bad.verify(&app.zone.tenant,&publisher,sig,110).is_err());
+        let db=rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE rm_service_catalogues SET revision=8",[]).unwrap();
+        let later=ReviewedCatalogue::inspect(&path,&n("old-router"),&app).unwrap();
+        assert!(later.candidates(snapshot.fingerprint()).is_err());
+        // Only the canonical signing/validation path ran. No SSDB mutation
+        // or real publication authority was used.
+    }
+
+    #[test]
     fn signature_binds_exact_scope_version_window_and_metadata() {
         let n = |s| Name::parse(s).unwrap();
         let key = ServiceKey {

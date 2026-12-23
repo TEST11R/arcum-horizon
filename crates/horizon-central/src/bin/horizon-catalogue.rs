@@ -3,7 +3,10 @@
 #[cfg(target_os = "linux")]
 mod linux {
     use horizon_auth::Proofs;
-    use horizon_central::{operator_plan::pinned_auth_client, Catalogue, ReadError};
+    use horizon_central::{
+        operator_plan::pinned_auth_client, panel_document::respond_to_named_panel, Catalogue,
+        NamedCatalogueRead, ReadError,
+    };
     use horizon_core::{
         advisory::{OperationName, OperationSelection},
         catalogue::{AppKey, Name, Protocol, ServiceKey, ZoneKey},
@@ -16,7 +19,7 @@ mod linux {
         process::ExitCode,
     };
 
-    const USAGE: &str = "usage: horizon-catalogue ORIGIN AUDIENCE TRUST_DOMAIN CA_PEM CA_SHA256 CONNECTION classic|membership TENANT PRINCIPAL ZONE APP DEPLOYMENT SERVICE mcp|http|custom OPERATION REVISION PAYLOAD_BYTES";
+    const USAGE: &str = "usage: horizon-catalogue ORIGIN AUDIENCE TRUST_DOMAIN CA_PEM CA_SHA256 CONNECTION classic|membership TENANT PRINCIPAL ZONE APP DEPLOYMENT SERVICE mcp|http|custom OPERATION REVISION PAYLOAD_BYTES\n       horizon-catalogue --panel ORIGIN AUDIENCE TRUST_DOMAIN CA_PEM CA_SHA256 CONNECTION classic|membership TENANT PRINCIPAL ZONE APP DEPLOYMENT SERVICE";
     const LIMITS: [usize; 3] = [512, 8192, 8192];
 
     fn read_credentials() -> Option<String> {
@@ -92,8 +95,12 @@ mod linux {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         };
-        let [origin, audience, domain, ca, ca_digest, connection, layout, tenant, principal, zone, app, deployment, service, protocol, operation, revision, payload] =
-            args.as_slice()
+        let (panel, parameters) = match args.split_first() {
+            Some((flag, rest)) if flag == "--panel" => (true, rest),
+            _ => (false, args.as_slice()),
+        };
+        let [origin, audience, domain, ca, ca_digest, connection, layout, tenant, principal, zone, app, deployment, service, tail @ ..] =
+            parameters
         else {
             return usage();
         };
@@ -108,9 +115,6 @@ mod linux {
             Some(app),
             Some(deployment),
             Some(service),
-            Some(operation),
-            Some(revision),
-            Some(payload_bytes),
         ) = (
             origin.to_str(),
             audience.to_str(),
@@ -121,17 +125,28 @@ mod linux {
             name(app),
             name(deployment),
             name(service),
-            operation.to_str().and_then(OperationName::parse),
-            argument_number(revision),
-            argument_number(payload),
         )
         else {
             return usage();
         };
-        let protocol = match protocol.to_str() {
-            Some("mcp") => Protocol::Mcp,
-            Some("http") => Protocol::Http,
-            Some("custom") => Protocol::Custom,
+        let operation = match (panel, tail) {
+            (true, []) => None,
+            (false, [protocol, operation, revision, payload]) => {
+                let protocol = match protocol.to_str() {
+                    Some("mcp") => Protocol::Mcp,
+                    Some("http") => Protocol::Http,
+                    Some("custom") => Protocol::Custom,
+                    _ => return usage(),
+                };
+                let (Some(operation), Some(revision), Some(payload)) = (
+                    operation.to_str().and_then(OperationName::parse),
+                    argument_number(revision),
+                    argument_number(payload),
+                ) else {
+                    return usage();
+                };
+                Some((protocol, operation, revision, payload))
+            }
             _ => return usage(),
         };
         let is_membership = match layout.to_str() {
@@ -150,14 +165,18 @@ mod linux {
             },
             service,
         };
-        let selection = OperationSelection {
-            key: &key,
-            operation: &operation,
-            protocol,
-            revision,
-            payload_bytes,
-        };
-        if !selection.is_well_formed() {
+        let selection = operation
+            .as_ref()
+            .map(
+                |(protocol, operation, revision, payload_bytes)| OperationSelection {
+                    key: &key,
+                    operation,
+                    protocol: *protocol,
+                    revision: *revision,
+                    payload_bytes: *payload_bytes,
+                },
+            );
+        if selection.as_ref().is_some_and(|s| !s.is_well_formed()) {
             return usage();
         }
         let Some(ca_digest) = ca_digest.to_str().and_then(parse_digest) else {
@@ -186,6 +205,39 @@ mod linux {
         let proof = Proofs {
             introspect: Some(introspect),
             authorize: Some(authorize),
+        };
+        if panel {
+            let request = http::Request::get("/horizon/services")
+                .body(())
+                .expect("fixed route");
+            let reads = [NamedCatalogueRead {
+                key: &key,
+                proofs: proof,
+            }];
+            let response =
+                respond_to_named_panel(&catalogue, &request, Some((token, &principal, &reads)));
+            return match response.status() {
+                http::StatusCode::OK => {
+                    let mut out = io::stdout().lock();
+                    if out
+                        .write_all(response.body().as_bytes())
+                        .and_then(|()| out.flush())
+                        .is_ok()
+                    {
+                        ExitCode::SUCCESS
+                    } else {
+                        unavailable()
+                    }
+                }
+                http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN => {
+                    eprintln!("CATALOGUE_DENIED");
+                    ExitCode::from(3)
+                }
+                _ => unavailable(),
+            };
+        }
+        let Some(selection) = selection else {
+            return usage();
         };
         match catalogue.lookup_operation(token, &principal, selection, proof) {
             Ok(Some(listed)) => {
