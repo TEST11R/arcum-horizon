@@ -2,11 +2,13 @@
 # Disposable native SSDB proof only. Never use a production connection or data directory.
 set -eu
 mode=${1:-full}
-case "$mode" in full|--compile-only|--schema-only|--offline-recovery|--nonce-ids-only|--zonal-v2-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--offline-recovery|--nonce-ids-only|--zonal-v2-only]" >&2; exit 2;; esac
+case "$mode" in full|--compile-only|--schema-only|--offline-recovery|--offline-format-boundary|--nonce-ids-only|--zonal-v2-only) ;; *) echo "usage: $0 [--compile-only|--schema-only|--offline-recovery|--offline-format-boundary|--nonce-ids-only|--zonal-v2-only]" >&2; exit 2;; esac
 [ "$#" -le 1 ] || exit 2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
-case "$SSDB_SOURCE$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
+if [ "$mode" != --offline-format-boundary ]; then
+    SSDB_SOURCE=$(realpath "${SSDB_SOURCE:?set SSDB_SOURCE to the pinned SSDB workspace}")
+    case "$SSDB_SOURCE$root" in *\"*|*\\*) echo "unsupported source path" >&2; exit 2;; esac
+fi
 if [ "$mode" != --compile-only ]; then
     SSDB_BIN=$(realpath "${SSDB_BIN:?set SSDB_BIN to a separately built canonical engine}")
     test -f "$SSDB_BIN" && test -x "$SSDB_BIN" || {
@@ -48,6 +50,44 @@ if [ "$mode" != --compile-only ]; then
         echo "SSDB CLI staging digest mismatch; no fixture started" >&2
         exit 2
     }
+fi
+# The Rust migration preview can read the old SQLite format, but it is
+# never an SSDB recovery artifact. Exercise the exact engine CLI without
+# a listener, keys leaving the engine, or a dependency on the Rust test harness.
+if [ "$mode" = --offline-format-boundary ]; then
+    "$SSDB_BIN" init "$db" >/dev/null
+    "$SSDB_BIN" enroll "$db" format-source private >/dev/null
+    "$SSDB_BIN" table "$db" format-source create horizon-services "!text" integer integer bytes integer boolean >/dev/null
+    python3 - "$dir/legacy.sqlite" <<'PY_SQLITE'
+import sqlite3
+import sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("CREATE TABLE workers(id TEXT PRIMARY KEY, rank TEXT, transport TEXT, status TEXT, token_hash TEXT)")
+    db.execute("INSERT INTO workers(id, rank, transport, status) VALUES ('fixture', 'local', 'native', 'ready')")
+PY_SQLITE
+    legacy_before=$(sha256sum < "$dir/legacy.sqlite")
+    "$SSDB_BIN" backup "$db" format-source "$dir/catalogue.native" >/dev/null
+    archive_before=$(sha256sum < "$dir/catalogue.native")
+    if "$SSDB_BIN" restore "$db" format-source "$dir/legacy.sqlite" legacycopy >"$dir/format.out" 2>"$dir/format.err"; then
+        echo "legacy SQLite unexpectedly accepted as a native SSDB archive" >&2
+        exit 1
+    fi
+    test ! -s "$dir/format.out"
+    grep -Fq 'backup manifest or ciphertext failed verification' "$dir/format.err"
+    test ! -e "$db/restores/legacycopy/flat"
+    if "$SSDB_BIN" reconnect "$db" legacycopy legacycopy >"$dir/reconnect.out" 2>"$dir/reconnect.err"; then
+        echo "rejected legacy archive unexpectedly reconnectable" >&2
+        exit 1
+    fi
+    test ! -e "$db/apps/legacycopy"
+    test "$(sha256sum < "$dir/legacy.sqlite")" = "$legacy_before"
+    "$SSDB_BIN" restore "$db" format-source "$dir/catalogue.native" nativecopy >/dev/null
+    descriptor=$("$SSDB_BIN" reconnect "$db" nativecopy nativecopy)
+    test -f "$descriptor"
+    test "$(sha256sum < "$dir/catalogue.native")" = "$archive_before"
+    test -z "$(find "$db" -type s -print -quit)"
+    echo "HZ-CATALOGUE-OFFLINE-FORMAT-PASS (legacy SQLite refused; native empty-catalogue restore; no serving)"
+    exit 0
 fi
 sh "$root/scripts/fixtures/stage-libssdb.sh" "$SSDB_SOURCE" "$dir/verified" with-lock
 mkdir "$dir/src"
