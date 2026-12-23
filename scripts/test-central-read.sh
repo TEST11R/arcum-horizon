@@ -104,6 +104,7 @@ cp -R "$root/crates/horizon-central/src/bin" "$work/src/"
 mkdir -p "$work/tests"
 cp "$root/crates/horizon-central/tests/sandbox_selector_cli.rs" "$work/tests/"
 cp "$root/crates/horizon-store/src/"*.rs "$work/store/src/"
+cp -R "$root/crates/horizon-store/src/bin" "$work/store/src/"
 cp -R "$root/crates/horizon-store/src/nonce" "$work/store/src/"
 cp -R "$root/crates/horizon-store/src/worker_approval" "$work/store/src/"
 cp "$root/crates/horizon-auth/examples/lab_probe.rs" "$work/examples/"
@@ -123,43 +124,46 @@ store = (root/'crates/horizon-store/Cargo.toml').read_text()
 for crate in ('auth','core','store'):
     old = f'path = "../horizon-{crate}"'
     local = work/'store' if crate == 'store' else root/f'crates/horizon-{crate}'
-    central = exact(central, old, dep(local))
+    if crate == 'store':
+        # The migration rehearsal dev dependency uses the same private store.
+        if central.count(old) != 2:
+            raise SystemExit("missing or ambiguous horizon-store dependency")
+        central = central.replace(old, dep(local))
+    else:
+        central = exact(central, old, dep(local))
 store = exact(store, 'path = "../horizon-core"', dep(root/'crates/horizon-core'))
-store = exact(store, f'git = "https://github.com/TEST11R/ssdb-grid", rev = "{pin}"', dep(ssdb/'libssdb'))
+store = exact(store, 'path = "../../third_party/ssdb-grid-c793691"', dep(ssdb/'libssdb'))
 lock = (root/'crates/horizon-central/Cargo.lock').read_text()
 prefix = '[[package]]\nname = "libssdb"\nversion = "0.1.0"\n'
-lock = exact(lock, prefix + f'source = "git+https://github.com/TEST11R/ssdb-grid?rev={pin}#{pin}"\n', prefix)
+if lock.count(prefix) != 1 or 'source = "git+https://github.com/TEST11R/ssdb-grid?' in lock:
+    raise SystemExit("unexpected native libssdb lock identity")
 (work/'Cargo.toml').write_text(central)
 (work/'store/Cargo.toml').write_text(store)
 (work/'Cargo.lock').write_text(lock)
 PY
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$work/target"}
 release_tools() {
-    # Pin the staged sources in artifact metadata without activation.
+    # Always request the rustc host triple: the ambient Cargo target config must
+    # not silently choose a nested output while we hash stale host binaries.
+    native_target=$(rustc -vV | sed -n 's/^host: //p')
+    case "$(uname -m):$native_target" in
+        x86_64:x86_64-unknown-linux-gnu|x86_64:x86_64-unknown-linux-musl|aarch64:aarch64-unknown-linux-gnu|aarch64:aarch64-unknown-linux-musl) ;;
+        *) echo "unsupported native target: $native_target" >&2; exit 2 ;;
+    esac
+    if [ -n "${CARGO_BUILD_TARGET:-}" ] && [ "$CARGO_BUILD_TARGET" != "$native_target" ]; then
+        echo "release build refuses non-native CARGO_BUILD_TARGET" >&2; exit 2
+    fi
     remap_flags=$(printf '%s\037%s' "--remap-path-prefix=$work=/horizon/verified" "--remap-path-prefix=$root=/horizon/source")
     args=
     for tool do
         args="$args --bin $tool"
     done
-    # All tool names are fixed by this script.
+    # All tool names are fixed by this script. Cargo's JSON messages identify
+    # the built executable; receipt validation is atomic across all tools.
     # shellcheck disable=SC2086
-    CARGO_ENCODED_RUSTFLAGS="$remap_flags" cargo build --manifest-path "$work/Cargo.toml" --locked --offline --release $args
-    for tool do
-        binary="$CARGO_TARGET_DIR/release/$tool"
-        [ -f "$binary" ] && [ -x "$binary" ]
-        hash=$(sha256sum "$binary")
-        printf 'LOCAL-RELEASE-BINARY %s %s\n' "$tool" "${hash%% *}"
-    done
-    python3 - "$CARGO_TARGET_DIR/release" "$work" "$root" "$@" <<'CHECK_RELEASE_PATHS'
-from pathlib import Path
-import sys
-release = Path(sys.argv[1])
-markers = [value.encode() + b"/" for value in sys.argv[2:4]]
-for name in sys.argv[4:]:
-    if any(marker in (release / name).read_bytes() for marker in markers):
-        raise SystemExit(f"Unmapped source path in {name}")
-print("HZ-RELEASE-SOURCE-PATHS-REMAPPED")
-CHECK_RELEASE_PATHS
+    CARGO_ENCODED_RUSTFLAGS="$remap_flags" cargo build --manifest-path "$work/Cargo.toml" --target "$native_target" --locked --offline --release --message-format=json-render-diagnostics $args >"$work/release-artifacts.json"
+    release_dir="$CARGO_TARGET_DIR/$native_target/release"
+    python3 "$root/scripts/fixtures/release-artifacts.py" "$work/release-artifacts.json" "$release_dir" "$native_target" "$work" "$root" "$@"
 }
 if [ "$build_only" = yes ]; then
     release_tools horizon-package-check horizon-catalogue horizon-commission \
@@ -464,10 +468,10 @@ if [ "$release" = yes ]; then
         horizon-release-sandbox horizon-intent-prepare horizon-intent-reconcile
     # Exercise fresh-process recovery through the actual optimized inspector,
     # not just the debug CLI. The writer remains a test-only process.
-    HZ_SANDBOX_RELEASE_INSPECTOR="$CARGO_TARGET_DIR/release/horizon-release-sandbox" \
+    HZ_SANDBOX_RELEASE_INSPECTOR="$release_dir/horizon-release-sandbox" \
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
         --ignored --exact release_transition::tests::fresh_cli_distinguishes_selector_fault_visibility
-    HZ_PREPARATION_CHECK_BIN="$CARGO_TARGET_DIR/release/horizon-package-check" \
+    HZ_PREPARATION_CHECK_BIN="$release_dir/horizon-package-check" \
         cargo test --manifest-path "$work/Cargo.toml" --locked --offline --lib -- \
         --exact release_staging::tests::stages_matching_signed_bytes_without_activation_and_refuses_wrong_pin
     echo "HZ-CENTRAL-OFFLINE-RELEASE-PASS (unsigned local diagnostics; no service)"
