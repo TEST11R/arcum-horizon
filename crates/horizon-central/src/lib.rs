@@ -82,6 +82,16 @@ pub enum ReadError {
     Unavailable,
 }
 
+/// Catalogue configuration may name only the catalogue plane. A workforce
+/// audience is not a catalogue read. This does not call Auth or SSDB.
+pub fn require_catalogue_plane(
+    audience: &str,
+    planes: &horizon_core::planes::DeploymentPlanes,
+) -> Result<(), ReadError> {
+    horizon_core::planes::catalogue_audience_on_plane(audience, planes)
+        .map_err(|_| ReadError::Denied)
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct CatalogueEntry {
     pub revision: i64,
@@ -873,6 +883,23 @@ mod tests {
                 || Err(ReadError::Unavailable)
             ),
             Err(ReadError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn catalogue_plane_rejects_the_workforce_audience() {
+        let planes = horizon_core::planes::DeploymentPlanes::era_lab();
+        assert_eq!(
+            super::require_catalogue_plane(&planes.catalogue.auth_audience, &planes),
+            Ok(())
+        );
+        assert_eq!(
+            super::require_catalogue_plane(&planes.workforce.auth_audience, &planes),
+            Err(ReadError::Denied)
+        );
+        assert_eq!(
+            super::require_catalogue_plane("https://central.arcum.local/other", &planes),
+            Err(ReadError::Denied)
         );
     }
 }

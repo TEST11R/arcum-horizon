@@ -1247,6 +1247,16 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let cfg = parse_args()?;
+    // Identity labels only. The loopback token file is not Arcum Auth, and
+    // this check does not open SSDB or admit a worker.
+    let planes = horizon_core::planes::DeploymentPlanes::era_lab();
+    if planes.app.zone.tenant.as_str() != TENANT
+        || planes.app.zone.zone.as_str() != ZONE_NAME
+        || planes.app.app.as_str() != APP_NAME
+        || planes.app.deployment.as_str() != DEPLOYMENT_NAME
+    {
+        return Err("workforce identity drifted from the HZ-335 plane binding".into());
+    }
     let token = read_secret_file(&cfg.token_file)?;
     fs::create_dir_all(&cfg.state_dir).map_err(|e| e.to_string())?;
     fs::set_permissions(&cfg.state_dir, fs::Permissions::from_mode(0o700)).ok();
@@ -1324,6 +1334,20 @@ mod tests {
         assert!(parse_loopback_bind("127.0.0.1:18775").is_ok());
         assert!(parse_loopback_bind("0.0.0.0:18775").is_err());
         assert!(parse_loopback_bind("192.168.1.10:18775").is_err());
+    }
+
+    #[test]
+    fn era_lab_plane_matches_service_identity() {
+        let planes = horizon_core::planes::DeploymentPlanes::era_lab();
+        assert_eq!(planes.app.zone.tenant.as_str(), TENANT);
+        assert_eq!(planes.app.zone.zone.as_str(), ZONE_NAME);
+        assert_eq!(planes.app.app.as_str(), APP_NAME);
+        assert_eq!(planes.app.deployment.as_str(), DEPLOYMENT_NAME);
+        assert!(horizon_core::planes::catalogue_audience_on_plane(
+            &planes.workforce.auth_audience,
+            &planes
+        )
+        .is_err());
     }
 
     #[test]

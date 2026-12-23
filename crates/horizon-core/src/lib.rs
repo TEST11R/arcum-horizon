@@ -6,6 +6,7 @@ pub mod catalogue;
 pub mod gateway;
 pub mod gateway_fence;
 pub mod managed;
+pub mod planes;
 pub mod policy;
 pub mod workforce;
 pub mod zonal_v2;
