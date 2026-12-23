@@ -60,6 +60,7 @@ pub mod release_staging;
 #[cfg(target_os = "linux")]
 pub mod release_transition;
 pub mod supervisor;
+pub mod control_plane;
 pub mod panel_document;
 #[cfg(target_os = "linux")]
 pub mod v2_readback;

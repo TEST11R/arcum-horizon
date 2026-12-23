@@ -4,6 +4,7 @@
 pub mod accounting;
 pub mod heartbeat;
 pub mod placement;
+pub mod service_auth;
 use horizon_core::{
     catalogue::{Family, Name, WorkerDefinition},
     workforce::{assess, Approval, Denial, Lease, Observation, Scope, Worker},

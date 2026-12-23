@@ -10,8 +10,10 @@
 //!
 //! AI work, NOT RELEASE, not independently reviewed by a human specialist.
 
+use horizon_auth::{Client, WorkforceAction};
 use horizon_core::{
     catalogue::{AppKey, Family, Name, Rank, WorkerDefinition, WorkerTypeKey, Zone, ZoneKey},
+    planes::DeploymentPlanes,
     workforce::{assess, heartbeat_current, Approval, Denial, Observation, Scope, Worker, Workload},
 };
 use horizon_store::worker_approval::{
@@ -19,7 +21,9 @@ use horizon_store::worker_approval::{
     Fence, Registry,
 };
 use horizon_workforce::{
-    commitment, heartbeat, signing_payload, Authority, Budget, Error as WfError, OwnerRecord,
+    commitment, heartbeat,
+    service_auth::{authorize_mutation, screen_audience, MutationTicket},
+    signing_payload, Authority, Budget, Error as WfError, OwnerRecord,
 };
 use mh_release::{verify_signed, ReleaseSigner, SignedRelease};
 use ring::{
@@ -61,6 +65,14 @@ struct Config {
     state_dir: PathBuf,
     token_file: PathBuf,
     ssdb_bin: PathBuf,
+    auth_origin: Option<String>,
+    auth_trust_domain: Option<String>,
+    auth_ca: Option<PathBuf>,
+}
+
+struct AuthHold {
+    planes: DeploymentPlanes,
+    client: Option<Client>,
 }
 
 fn parse_args() -> Result<Config, String> {
@@ -69,6 +81,9 @@ fn parse_args() -> Result<Config, String> {
     let mut state_dir: Option<PathBuf> = None;
     let mut token_file: Option<PathBuf> = None;
     let mut ssdb_bin: Option<PathBuf> = None;
+    let mut auth_origin: Option<String> = None;
+    let mut auth_trust_domain: Option<String> = None;
+    let mut auth_ca: Option<PathBuf> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -88,6 +103,18 @@ fn parse_args() -> Result<Config, String> {
                 i += 1;
                 ssdb_bin = args.get(i).map(PathBuf::from);
             }
+            "--auth-origin" => {
+                i += 1;
+                auth_origin = args.get(i).cloned();
+            }
+            "--auth-trust-domain" => {
+                i += 1;
+                auth_trust_domain = args.get(i).cloned();
+            }
+            "--auth-ca" => {
+                i += 1;
+                auth_ca = args.get(i).map(PathBuf::from);
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
         i += 1;
@@ -99,6 +126,9 @@ fn parse_args() -> Result<Config, String> {
         state_dir: state_dir.ok_or("missing --state")?,
         token_file: token_file.ok_or("missing --token-file")?,
         ssdb_bin: ssdb_bin.ok_or("missing --ssdb-bin")?,
+        auth_origin,
+        auth_trust_domain,
+        auth_ca,
     })
 }
 
@@ -1102,7 +1132,84 @@ impl EngineState {
     }
 }
 
-fn handle_client(mut stream: TcpStream, state: &Arc<Mutex<EngineState>>, token: &str) {
+fn workforce_action(action: &str) -> Option<WorkforceAction> {
+    match action {
+        "approve" => Some(WorkforceAction::Assign),
+        "revoke" => Some(WorkforceAction::Revoke),
+        "heartbeat" => Some(WorkforceAction::Heartbeat),
+        "assess" => Some(WorkforceAction::Preview),
+        _ => None,
+    }
+}
+
+fn open_auth(cfg: &Config, planes: DeploymentPlanes) -> Result<AuthHold, String> {
+    let client = match (&cfg.auth_origin, &cfg.auth_trust_domain) {
+        (None, None) => None,
+        (Some(origin), Some(domain)) => {
+            let trust = Name::parse(domain).map_err(|_| "invalid --auth-trust-domain".to_string())?;
+            let audience = planes.workforce.auth_audience.as_str();
+            let client = if let Some(path) = &cfg.auth_ca {
+                let pem = fs::read(path).map_err(|e| format!("auth ca: {e}"))?;
+                Client::with_ca(origin, audience, trust, &pem)
+                    .map_err(|_| "auth client rejected the CA or origin".to_string())?
+            } else {
+                Client::new(origin, audience, trust)
+                    .map_err(|_| "auth client rejected the origin".to_string())?
+            };
+            Some(client)
+        }
+        _ => return Err("--auth-origin and --auth-trust-domain must be set together".into()),
+    };
+    Ok(AuthHold { planes, client })
+}
+
+fn mutation_gate(
+    auth: &AuthHold,
+    action: WorkforceAction,
+    audience: Option<&str>,
+    principal_name: Option<&str>,
+    auth_token: Option<&str>,
+    introspect: Option<&str>,
+    authorize: Option<&str>,
+    digest_hex: Option<&str>,
+) -> Result<(), (u16, String)> {
+    let Some(audience) = audience else {
+        return Err((401, "{\"error\":\"auth-audience-required\"}".into()));
+    };
+    if screen_audience(audience, &auth.planes).is_err() {
+        return Err((403, "{\"error\":\"workforce-audience-required\"}".into()));
+    }
+    let Some(client) = auth.client.as_ref() else {
+        return Err((401, "{\"error\":\"auth-origin-required\"}".into()));
+    };
+    let (Some(principal_name), Some(auth_token), Some(introspect), Some(authorize), Some(digest_hex)) =
+        (principal_name, auth_token, introspect, authorize, digest_hex)
+    else {
+        return Err((401, "{\"error\":\"auth-proof-required\"}".into()));
+    };
+    let principal = Name::parse(principal_name)
+        .map_err(|_| (400, "{\"error\":\"invalid principal\"}".to_string()))?;
+    let tenant = Name::parse(TENANT).expect("static tenant");
+    let digest = hex_decode(digest_hex)
+        .map_err(|_| (400, "{\"error\":\"invalid digest\"}".to_string()))?;
+    let digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| (400, "{\"error\":\"invalid digest\"}".to_string()))?;
+    let ticket = MutationTicket {
+        audience,
+        action,
+        digest,
+        principal: &principal,
+        tenant: &tenant,
+        token: auth_token,
+        introspect,
+        authorize,
+    };
+    authorize_mutation(client, &ticket)
+        .map_err(|_| (403, "{\"error\":\"auth-denied\"}".to_string()))
+}
+
+fn handle_client(mut stream: TcpStream, state: &Arc<Mutex<EngineState>>, token: &str, auth: &AuthHold) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let Ok(cloned) = stream.try_clone() else {
@@ -1120,6 +1227,12 @@ fn handle_client(mut stream: TcpStream, state: &Arc<Mutex<EngineState>>, token: 
     }
     let (method, raw_path) = (parts[0], parts[1]);
     let mut auth_header: Option<String> = None;
+    let mut audience_header: Option<String> = None;
+    let mut principal_header: Option<String> = None;
+    let mut auth_token_header: Option<String> = None;
+    let mut introspect_header: Option<String> = None;
+    let mut authorize_header: Option<String> = None;
+    let mut digest_header: Option<String> = None;
     let mut content_len: usize = 0;
     for _ in 0..64 {
         let mut line = String::new();
@@ -1133,6 +1246,18 @@ fn handle_client(mut stream: TcpStream, state: &Arc<Mutex<EngineState>>, token: 
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.eq_ignore_ascii_case("authorization") {
                 auth_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("x-horizon-audience") {
+                audience_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("x-horizon-principal") {
+                principal_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("x-horizon-auth-token") {
+                auth_token_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("x-horizon-introspect") {
+                introspect_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("x-horizon-authorize") {
+                authorize_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("x-horizon-digest") {
+                digest_header = Some(v.trim().to_string());
             } else if k.eq_ignore_ascii_case("content-length") {
                 content_len = v.trim().parse().unwrap_or(0);
             }
@@ -1196,6 +1321,25 @@ fn handle_client(mut stream: TcpStream, state: &Arc<Mutex<EngineState>>, token: 
                 (404, "{\"error\":\"not found\"}".into())
             } else {
                 let (wid, action) = (segs[0], segs[1]);
+                let Some(wf_action) = workforce_action(action) else {
+                    return write_http(
+                        &mut stream,
+                        404,
+                        "{\"error\":\"unsupported action; engine supports only approve, revoke, heartbeat, assess\"}",
+                    );
+                };
+                if let Err((status, body)) = mutation_gate(
+                    auth,
+                    wf_action,
+                    audience_header.as_deref(),
+                    principal_header.as_deref(),
+                    auth_token_header.as_deref(),
+                    introspect_header.as_deref(),
+                    authorize_header.as_deref(),
+                    digest_header.as_deref(),
+                ) {
+                    return write_http(&mut stream, status, &body);
+                }
                 let guard = state.lock().unwrap();
                 let res = match action {
                     "approve" => guard.approve_worker(wid),
@@ -1257,6 +1401,7 @@ fn run() -> Result<(), String> {
     {
         return Err("workforce identity drifted from the HZ-335 plane binding".into());
     }
+    let auth = Arc::new(open_auth(&cfg, planes)?);
     let token = read_secret_file(&cfg.token_file)?;
     fs::create_dir_all(&cfg.state_dir).map_err(|e| e.to_string())?;
     fs::set_permissions(&cfg.state_dir, fs::Permissions::from_mode(0o700)).ok();
@@ -1320,7 +1465,8 @@ fn run() -> Result<(), String> {
         let Ok(stream) = incoming else { continue };
         let st = Arc::clone(&state);
         let tok = token.clone();
-        std::thread::spawn(move || handle_client(stream, &st, &tok));
+        let gate = Arc::clone(&auth);
+        std::thread::spawn(move || handle_client(stream, &st, &tok, &gate));
     }
     Ok(())
 }
@@ -1348,6 +1494,39 @@ mod tests {
             &planes
         )
         .is_err());
+    }
+
+    #[test]
+    fn mutation_without_auth_origin_is_denied() {
+        let planes = horizon_core::planes::DeploymentPlanes::era_lab();
+        let auth = AuthHold {
+            planes: planes.clone(),
+            client: None,
+        };
+        let err = mutation_gate(
+            &auth,
+            horizon_auth::WorkforceAction::Assign,
+            Some(planes.workforce.auth_audience.as_str()),
+            Some("zero-portal"),
+            Some("token-token-token"),
+            Some("intro-proof-value"),
+            Some("authz-proof-value"),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        )
+        .unwrap_err();
+        assert_eq!(err.0, 401);
+        let catalogue = mutation_gate(
+            &auth,
+            horizon_auth::WorkforceAction::Assign,
+            Some(planes.catalogue.auth_audience.as_str()),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(catalogue.0, 403);
     }
 
     #[test]

@@ -1,6 +1,8 @@
-# Current checkpoint: HZ-335
+# Current checkpoint: HZ-336
 
-See [HZ-335](HZ-335.md). Catalogue and workforce planes are now a
-fail-closed contract in `horizon-core`. This does not merge Cargo
-workspaces, start SSDB, or replace the workforce loopback token with
-Arcum Auth. H01–H11 stay open.
+See [HZ-336](HZ-336.md). Catalogue and workforce stay on separate
+audiences. Mini Horizon links fail closed across partition. Terminal
+enrollment cannot replace Ship permissions. Provider selection fails
+closed on a trust failure. Workforce mutations call the Auth client and
+deny when that client is not configured. No live Auth, SSDB, Sentinel,
+ANP, or Terminal V4 process was started. H01–H11 stay open.
