@@ -103,7 +103,7 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).take(10).collect();
     if args
         .first()
-        .is_some_and(|flag| flag == "--catalogue-review")
+        .is_some_and(|flag| flag == "--catalogue-review" || flag == "--catalogue-review-json")
     {
         match legacy_catalogue_review::run_preview(&args) {
             Ok(report) => println!("{report}"),

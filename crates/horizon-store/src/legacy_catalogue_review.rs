@@ -259,8 +259,9 @@ pub fn run_preview(args: &[OsString]) -> Result<String> {
     let [flag, path, router, tenant, zone, app, deployment, tail @ ..] = args else {
         return Err("expected an offline copy and explicit router and target scope".into());
     };
-    if flag != "--catalogue-review" {
-        return Err("expected --catalogue-review".into());
+    let json_export = flag == "--catalogue-review-json";
+    if flag != "--catalogue-review" && !json_export {
+        return Err("expected --catalogue-review or --catalogue-review-json".into());
     }
     let read_name = |s: &OsString| {
         s.to_str()
@@ -307,6 +308,50 @@ pub fn run_preview(args: &[OsString]) -> Result<String> {
         FencedCapacity::FitsOneByCount => "fits_by_count",
         FencedCapacity::ExceedsOne => "requires_rollout_plan",
     };
+    if json_export {
+        // Use only typed filtered candidates from this same reviewed snapshot.
+        // The export is a human review artifact, not a native publication.
+        let mut reviewed = report.candidates.iter().collect::<Vec<_>>();
+        reviewed.sort_by(|a, b| a.key.service.cmp(&b.key.service));
+        let services = reviewed
+            .into_iter()
+            .map(|item| {
+                let protocol = match item.manifest.protocol {
+                    Protocol::Http => "http",
+                    Protocol::Mcp => "mcp",
+                    Protocol::Custom => "custom",
+                };
+                serde_json::json!({
+                    "service_id": item.key.service.as_str(),
+                    "protocol": protocol,
+                    "max_payload_bytes": item.manifest.max_payload_bytes,
+                    "candidate_read_operations": item.manifest.operations.iter().map(OperationName::as_str).collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        return Ok(serde_json::to_string(&serde_json::json!({
+            "format": "horizon.catalogue-review.v1",
+            "review_only": true,
+            "checksum_purpose": "comparison_only_not_provenance_or_authority",
+            "review_digest": fingerprint,
+            "source_router": router.as_str(),
+            "legacy_revision": report.source_revision,
+            "destination": {
+                "tenant": scope.zone.tenant.as_str(),
+                "zone": scope.zone.zone.as_str(),
+                "app": scope.app.as_str(),
+                "deployment": scope.deployment.as_str()
+            },
+            "candidate_services": services,
+            "candidate_read_operation_count": reads,
+            "excluded_write_operations": report.write_operations_excluded,
+            "write_only_services": report.write_only_services,
+            "over_native_limit": report.over_native_limit,
+            "fenced_capacity": capacity,
+            "requires_fresh_publication": true,
+            "ssdb_writes": 0
+        }))?);
+    }
     Ok(format!("legacy_revision={} candidate_services={} candidate_read_operations={} excluded_write_operations={} write_only_services={} over_native_limit={} requires_fresh_publication=true ssdb_writes=0 fenced_capacity={capacity} review_digest={fingerprint}",
         report.source_revision, report.candidates.len(), reads, report.write_operations_excluded,
         report.write_only_services, report.over_native_limit))
@@ -415,9 +460,66 @@ mod tests {
         let same = scope("tenant-a");
         assert_eq!(review(&path, &router, &same).unwrap().0.candidates.len(), 1);
         assert!(review(&path, &router, &scope("tenant-b")).is_err());
+        let args = |tenant: &str| {
+            [
+                "--catalogue-review-json",
+                path.to_str().unwrap(),
+                "router",
+                tenant,
+                "zone",
+                "app",
+                "lab",
+            ]
+            .map(OsString::from)
+            .to_vec()
+        };
+        let output = run_preview(&args("tenant-a")).unwrap();
+        assert_eq!(output, run_preview(&args("tenant-a")).unwrap());
+        let document: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(document["format"], "horizon.catalogue-review.v1");
+        assert_eq!(document["destination"]["tenant"], "tenant-a");
+        assert_eq!(document["legacy_revision"], 1);
+        assert_eq!(
+            document["candidate_services"][0]["candidate_read_operations"],
+            json!(["list"])
+        );
+        assert!(run_preview(&args("tenant-b")).is_err());
+        let expected = document["review_digest"].as_str().unwrap();
+        let mut pinned = args("tenant-a");
+        pinned.extend(["--expect-digest", expected].map(OsString::from));
+        assert_eq!(run_preview(&pinned).unwrap(), output);
+        // Different read operation at the same revision and count must be visible
+        // to the reviewer, while excluded names remain absent.
+        let replacement = json!([value(
+            "visible",
+            &["inspect", "excluded-write"],
+            &["excluded-write"]
+        )])
+        .to_string();
+        db.execute(
+            "UPDATE rm_service_catalogues SET entries_json=?1",
+            [replacement],
+        )
+        .unwrap();
+        assert!(run_preview(&pinned).is_err());
+        let changed = run_preview(&args("tenant-a")).unwrap();
+        let next: serde_json::Value = serde_json::from_str(&changed).unwrap();
+        assert_ne!(document["review_digest"], next["review_digest"]);
+        assert_eq!(
+            next["candidate_read_operation_count"],
+            document["candidate_read_operation_count"]
+        );
+        assert_eq!(
+            next["candidate_services"][0]["candidate_read_operations"],
+            json!(["inspect"])
+        );
+        assert_eq!(next["excluded_write_operations"], 1);
+        assert!(!changed.contains("excluded-write"));
+        assert!(!changed.contains("entries_json"));
         db.execute("UPDATE rm_apps SET status='revoked' WHERE id='router'", [])
             .unwrap();
         assert!(review(&path, &router, &same).is_err());
+        assert!(run_preview(&args("tenant-a")).is_err());
         // Even an apparently valid approved row must not mask a duplicate
         // identity in a manually copied or malformed legacy schema.
         db.execute_batch(
