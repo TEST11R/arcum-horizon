@@ -4,7 +4,7 @@
 //! observations they have already verified.
 use horizon_core::{
     catalogue::Name,
-    federation::{LinkBook, LinkError, ZonePeer},
+    federation::{LinkBook, LinkError, LinkStatus, ZonePeer},
     planes::DeploymentPlanes,
     selection::{select, ProviderOffer, SelectError},
     terminal::{enroll, TerminalEnrollment, TerminalError, TerminalRequest},
@@ -39,13 +39,17 @@ pub fn register_mini(
 }
 
 pub fn place_terminal(
+    book: &LinkBook,
     request: TerminalRequest,
     offers: &[ProviderOffer],
 ) -> Result<(TerminalEnrollment, Name), ControlError> {
     let enrollment = enroll(request).map_err(ControlError::Terminal)?;
-    let provider = select(offers)
-        .map_err(ControlError::Selection)?
-        .clone();
+    match book.status(&enrollment.app.zone.tenant, &enrollment.app.zone.zone) {
+        LinkStatus::Live => {}
+        LinkStatus::Partitioned => return Err(ControlError::Link(LinkError::Partitioned)),
+        LinkStatus::Unknown => return Err(ControlError::Link(LinkError::UnknownPeer)),
+    }
+    let provider = select(offers).map_err(ControlError::Selection)?.clone();
     Ok((enrollment, provider))
 }
 
@@ -91,7 +95,7 @@ mod tests {
             audience_ok: true,
         }];
         assert_eq!(
-            place_terminal(request.clone(), &bad),
+            place_terminal(&book, request.clone(), &bad),
             Err(ControlError::Selection(SelectError::TrustFailed))
         );
         let ready = [ProviderOffer {
@@ -102,8 +106,20 @@ mod tests {
             isolation_ok: true,
             audience_ok: true,
         }];
-        let (enrolled, provider) = place_terminal(request, &ready).unwrap();
+        let (enrolled, provider) = place_terminal(&book, request, &ready).unwrap();
         assert!(!enrolled.ship_permissions_replaced);
         assert_eq!(provider.as_str(), "zone-a");
+        book.partition(&name("owner"), &name("lab")).unwrap();
+        let again = TerminalRequest {
+            tenant: name("owner"),
+            zone: name("lab"),
+            app: name("terminal-v4"),
+            deployment: name("era"),
+            ship_replaced: false,
+        };
+        assert_eq!(
+            place_terminal(&book, again, &ready),
+            Err(ControlError::Link(LinkError::Partitioned))
+        );
     }
 }
