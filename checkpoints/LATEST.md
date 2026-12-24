@@ -1,7 +1,7 @@
-# Current checkpoint: HZ-337
+# Current checkpoint: HZ-338
 
-See [HZ-337](HZ-337.md). Two-zone delivery fails closed on partition,
-replay, and identical endpoints. Terminal placement now requires a live
-Mini Horizon link. Sentinel freshness is computed from observation time.
-No live Auth, SSDB, Sentinel, ANP, or Terminal V4 process was started.
-H01–H11 stay open.
+See [HZ-338](HZ-338.md). ANP attempts fail closed on an unknown outcome.
+Reconnect classification does not replay partitioned traffic. Release
+admission refuses an unsigned or previously failed digest. `arcum-http`
+on the file rack reports `sealed-file`, which the Horizon client rejects,
+so no allow was claimed. H01–H11 stay open.
